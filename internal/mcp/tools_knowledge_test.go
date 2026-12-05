@@ -107,7 +107,9 @@ func setupKnowledge(t *testing.T) (*testEnv, *fakeKnowledge) {
 }
 
 // knowledgeResult checks the call succeeded and that the text block carries
-// the same JSON as the structured content, then returns the latter.
+// the same JSON as the structured content, then returns the latter. The SDK
+// client decodes structured numbers as json.Number, so the text is decoded the
+// same way.
 func knowledgeResult(t *testing.T, res *mcp.CallToolResult, err error) map[string]any {
 	t.Helper()
 
@@ -117,8 +119,11 @@ func knowledgeResult(t *testing.T, res *mcp.CallToolResult, err error) map[strin
 	structured, ok := res.StructuredContent.(map[string]any)
 	require.True(t, ok, "structured content is %T", res.StructuredContent)
 
+	dec := json.NewDecoder(strings.NewReader(resultText(res)))
+	dec.UseNumber()
+
 	var text map[string]any
-	require.NoError(t, json.Unmarshal([]byte(resultText(res)), &text))
+	require.NoError(t, dec.Decode(&text))
 	assert.Equal(t, structured, text)
 
 	return structured
@@ -363,7 +368,7 @@ func TestKnowledgeTools_PassThrough(t *testing.T) {
 	assert.Equal(t, answer["items"], got["items"])
 	assert.Equal(t, answer["related"], got["related"])
 	assert.Equal(t, answer["missing"], got["missing"])
-	assert.EqualValues(t, 1, got["x_top"])
+	assert.Equal(t, json.Number("1"), got["x_top"])
 	assert.Equal(t, "knowledge:intent", got["source"])
 	assert.NotContains(t, got, "reason", "a provider-sent reason is dropped")
 
