@@ -1,4 +1,4 @@
-import '@testing-library/jest-dom';
+import '@testing-library/jest-dom/vitest';
 import { afterEach } from 'vitest';
 
 // jsdom does not implement ResizeObserver; provide a no-op stub so components
