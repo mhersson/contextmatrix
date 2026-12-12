@@ -419,7 +419,7 @@ func bucketSparkline(cards []*board.Card, now time.Time, tz *time.Location) Metr
 // breakdown at all (predates cost_source and was rate-table priced).
 func costHasEstimates(c *board.Card) bool {
 	for _, b := range c.UsageBreakdown {
-		if b.CostSource == "estimated" {
+		if b.CostSource == board.CostSourceEstimated {
 			return true
 		}
 	}
@@ -533,7 +533,7 @@ func aggregateCostsWithParentIndex(cards []*board.Card, byID map[string]*board.C
 				mc.PromptTokens += b.PromptTokens
 				mc.CompletionTokens += b.CompletionTokens
 				mc.EstimatedCostUSD += b.CostUSD
-				mc.HasEstimates = mc.HasEstimates || b.CostSource == "estimated"
+				mc.HasEstimates = mc.HasEstimates || b.CostSource == board.CostSourceEstimated
 				mc.Subscription = mc.Subscription || b.CostBasis == protocol.CostBasisSubscription
 
 				if !modelAccounted[model] {

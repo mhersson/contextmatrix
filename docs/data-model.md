@@ -462,18 +462,30 @@ merging every `report_usage` call for that tuple. It attributes cost after relea
 (when `assigned_agent` is cleared) and across several agents or models on
 one card. Empty-agent buckets roll up to the dashboard's `unassigned` label.
 
-- `cost_source` is `actual` when the cost came from the provider
-  (`actual_cost_usd` on `report_usage`) or `estimated` when priced from the
-  rate table. Actual is authoritative: `RecalculateCosts` re-prices only
-  `estimated` buckets, and a bucket that ever received an actual cost stays
-  `actual`.
+- `cost_source` is `actual` when the cost was reported (`actual_cost_usd` on
+  `report_usage`: the gateway's cost, or Claude Code's figure on a
+  subscription report), `estimated` when priced from a published price (a
+  published price of 0 prices at `$0`), and `none` when nothing priced it.
+  Actual is authoritative: `RecalculateCosts` re-prices only `estimated`
+  buckets, and a bucket that ever received an actual cost stays `actual`.
 - `cost_basis` is `subscription` for usage served by a flat-rate Claude Code
-  subscription and empty for metered usage. A subscription bucket is always
-  `estimated`, priced from the rate table (see
-  [Claude Code cost](remote-execution.md#cost)), and is not billed spend: MCP
-  rejects an `actual_cost_usd` with it and the service ignores one. It counts
-  on `contextmatrix_llm_subscription_cost_usd_total`, never on
+  subscription, `unpriced` for metered usage with neither a gateway cost nor
+  a published price, and empty for priced metered usage. CM sets `unpriced`
+  itself; `report_usage` refuses it as input.
+- `report_usage` never prices a subscription report from a rate table. Its
+  bucket holds Claude Code's own figure (`cost_source: actual`), API-equivalent, not billed (see
+  [Claude Code cost](remote-execution.md#cost)). A report without a figure
+  adds its tokens at `$0` and opens its bucket with `cost_source: none`; an
+  existing bucket keeps its source. Subscription cost counts on
+  `contextmatrix_llm_subscription_cost_usd_total`, never on
   `contextmatrix_llm_cost_usd_total`.
+- An `unpriced` bucket holds its tokens at `$0` with `cost_source: none`, so
+  the card's cost total leaves that usage out. It adds nothing to
+  `contextmatrix_llm_cost_usd_total`, and each report with tokens that names a
+  model counts on `contextmatrix_report_usage_unknown_model_total`. Priced and
+  unpriced usage of one model are two buckets.
+- A report with four zero token counts and no positive cost opens no bucket;
+  it still adds to a matching bucket that exists.
 - Token counts are caller-reported in every mode; CM never measures tokens.
   `counts_source` is `collector` when the counts came from a backend reading
   the gateway's measured usage (`source: "collector"`, which
@@ -497,8 +509,8 @@ one card. Empty-agent buckets roll up to the dashboard's `unassigned` label.
   call, sorted; `main` and unknown words are not recorded. On a shared board,
   a pre-role server merges buckets on `(agent, model)` and drops `role` and
   `steps` when it writes, and a server older than `cost_basis` drops that
-  field, turning subscription buckets into metered ones, so upgrade every
-  instance that writes the board together.
+  field, turning subscription and unpriced buckets into metered ones, so
+  upgrade every instance that writes the board together.
 - The cumulative `TokenUsage` stays equal to the bucket sum: each report
   increments both. Cards with no buckets fall back to `assigned_agent` for
   their rollup.

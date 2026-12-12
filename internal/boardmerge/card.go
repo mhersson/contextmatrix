@@ -523,7 +523,7 @@ func mergeBuckets(b, o, t []board.UsageBucket) []board.UsageBucket {
 // cost measured by the provider and counts read by the collector stay that way
 // however the other side labelled its own delta.
 func copyBucketExtras(dst *board.UsageBucket, ours, theirs board.UsageBucket) {
-	dst.CostSource = stickiest(ours.CostSource, theirs.CostSource, "actual")
+	dst.CostSource = stickiest(ours.CostSource, theirs.CostSource, board.CostSourceActual)
 	dst.CountsSource = stickiest(ours.CountsSource, theirs.CountsSource, "collector")
 }
 

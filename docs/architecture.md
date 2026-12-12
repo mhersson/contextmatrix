@@ -599,8 +599,9 @@ metrics; unmatched routes collapse to `path="unmatched"`, and SSE endpoints
 are excluded from the latency histogram. Alert-worthy counters:
 `contextmatrix_rollback_failures_total`,
 `contextmatrix_parent_autotransition_errors_total`,
-`contextmatrix_report_usage_unknown_model_total` (labeled by model; a
-`report_usage` for a model absent from the rate table),
+`contextmatrix_report_usage_unknown_model_total` (labeled by model; metered
+`report_usage` tokens with no gateway cost and no published price, stored
+unpriced),
 `contextmatrix_chat_usage_unknown_model_total` (frames priced from the rate
 table only), and
 `contextmatrix_chat_cost_summary_errors_total`.

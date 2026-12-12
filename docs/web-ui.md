@@ -63,8 +63,8 @@ Every view updates live from one Server-Sent Events stream per tab
   or more rows, the role subtotal;
   then one block per costed subtask with its card id (click to open) and
   model rows. Colour means role and nothing else. `*` marks amounts that
-  include rate-table estimates; `≈` marks Claude subscription usage, an
-  API-equivalent estimate priced from the rate table, with the tooltip
+  include rate-table estimates; `≈` marks Claude subscription usage, Claude
+  Code's API-equivalent figure, with the tooltip
   "API-equivalent estimate at list price; billed by the Claude subscription".
   A total that holds subscription usage reads "$X total · $Y of it
   subscription estimate", or "≈ $Y API-equivalent" when all of it is. Roles come from the phase the

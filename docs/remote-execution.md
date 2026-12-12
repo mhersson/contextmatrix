@@ -960,11 +960,13 @@ any worker implementation, including custom worker images:
   difference.
 - Pass `actual_cost_usd` whenever the gateway reports a per-call cost.
   Without it CM prices the counts from `token_costs` and the served catalog.
-- On a Claude Code subscription run pass `cost_basis: "subscription"`, never
-  `actual_cost_usd`, and the last-seen windows in `subscription_usage` (see
+- On a Claude Code subscription run pass `cost_basis: "subscription"`,
+  Claude Code's own figure in `actual_cost_usd` when Claude Code reported
+  one, and the last-seen windows in `subscription_usage` (see
   [Claude Code cost](#cost)).
-- Pass `model` as the gateway's vendor-prefixed slug, or the bare Claude Code ID (`claude-sonnet-5-5`) on a subscription run. A slug neither source
-  can price costs $0, logs a warning, and increments
+- Pass `model` as the gateway's vendor-prefixed slug, or the bare Claude Code ID (`claude-sonnet-5-5`) on a subscription run. Metered usage of a slug
+  neither source can price is stored unpriced (`cost_basis: unpriced`, left
+  out of the card's cost total), logs a warning, and increments
   `contextmatrix_report_usage_unknown_model_total`.
 
 The full collector protocol, including transcript deduplication and
@@ -1105,8 +1107,12 @@ A subscription usage limit parks work and never falls back to the endpoint.
 - Subscription usage carries `cost_basis: "subscription"` and no billed
   cost, on `report_usage` (see [MCP](mcp.md#usage-and-models)) and on chat
   usage frames (see [`GET /logs`](#get-backend_urllogs)).
-- CM prices it as an estimate (`cost_source: estimated` on a card bucket) by
-  the usual order (see
+- On a card, `report_usage` carries Claude Code's own figure in
+  `actual_cost_usd` when Claude Code reported one. CM stores it as an
+  API-equivalent cost, not billed (`cost_source: actual` on the card
+  bucket), and never prices a card's subscription report from a rate table:
+  a report without a figure adds its tokens at `$0`.
+- CM prices a chat subscription frame as an estimate by the usual order (see
   [token cost rates](configuration.md#token-cost-rates)): a
   `token_costs` row keyed on the Claude Code ID first, then the catalog: the
   served catalog's rate when it knows the name, else the Claude Code
@@ -1119,10 +1125,11 @@ A subscription usage limit parks work and never falls back to the endpoint.
   API-equivalent estimates (see [web UI](web-ui.md#board-view)), and the
   dashboard reports the subscription part beside each total (see the
   [API reference](api-reference.md#get-apiprojectsprojectdashboard)).
-- Prometheus counts the estimate on
+- Prometheus counts the card figure on
   `contextmatrix_llm_subscription_cost_usd_total` (`project`, `model`,
-  `phase`, `run_mode`) and `contextmatrix_chat_subscription_cost_usd_total`
-  (`project`, `model`), never on `contextmatrix_llm_cost_usd_total` or
+  `phase`, `run_mode`) and the chat estimate on
+  `contextmatrix_chat_subscription_cost_usd_total` (`project`, `model`),
+  never on `contextmatrix_llm_cost_usd_total` or
   `contextmatrix_chat_cost_usd_total`.
 
 ## Security Model

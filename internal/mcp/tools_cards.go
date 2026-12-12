@@ -155,12 +155,12 @@ type reportUsageInput struct {
 	CompletionTokens    int64    `json:"completion_tokens" jsonschema:"required,number of completion tokens used"`
 	CacheReadTokens     int64    `json:"cache_read_tokens,omitempty" jsonschema:"number of cache-read tokens (billed at 0.10× base input rate)"`
 	CacheCreationTokens int64    `json:"cache_creation_tokens,omitempty" jsonschema:"number of cache-creation tokens (billed at 1.25× base input rate)"`
-	ActualCostUSD       *float64 `json:"actual_cost_usd,omitempty" jsonschema:"authoritative provider-reported cost in USD for this delta; omit to use the server rate table"`
+	ActualCostUSD       *float64 `json:"actual_cost_usd,omitempty" jsonschema:"authoritative provider-reported cost in USD for this delta, or with cost_basis subscription Claude Code's own API-equivalent figure when Claude Code reported one; omit on metered usage to use the server rate table"`
 	Source              string   `json:"source,omitempty" jsonschema:"self (default; the caller's estimate) or collector (only for a harness that measured the counts itself; omit if unsure)"`
 	Phase               string   `json:"phase,omitempty" jsonschema:"FSM phase this usage belongs to (plan|execute|judge|document|review|integrate|pr_gates|done); omit to use the card's current phase; persisted on the usage bucket as its role"`
 	Step                string   `json:"step,omitempty" jsonschema:"model-call kind within the phase (main|gate|brainstorm|verify_propose|mob_seat|mob_moderator|checkpoint|judge); omit for the primary phase call"`
 	DurationMS          int64    `json:"duration_ms,omitempty" jsonschema:"wall time of the model step in milliseconds; used for latency metrics only"`
-	CostBasis           string   `json:"cost_basis,omitempty" jsonschema:"subscription when a flat-rate subscription served the calls; omit for metered usage"`
+	CostBasis           string   `json:"cost_basis,omitempty" jsonschema:"subscription when a flat-rate subscription served the calls (never priced from a rate table); omit for metered usage"`
 
 	SubscriptionUsage []subscriptionUsageInput `json:"subscription_usage,omitempty" jsonschema:"last-seen subscription windows; only with cost_basis subscription"`
 }
@@ -178,11 +178,6 @@ func parseSubscriptionUsage(cardID string, input reportUsageInput) ([]protocol.S
 	if input.CostBasis != "" && input.CostBasis != protocol.CostBasisSubscription {
 		return nil, fmt.Errorf("report usage for %s: cost_basis must be %q or empty (got %q)",
 			cardID, protocol.CostBasisSubscription, input.CostBasis)
-	}
-
-	if input.CostBasis == protocol.CostBasisSubscription && input.ActualCostUSD != nil {
-		return nil, fmt.Errorf("report usage for %s: actual_cost_usd is not allowed with cost_basis %q",
-			cardID, protocol.CostBasisSubscription)
 	}
 
 	if len(input.SubscriptionUsage) > 0 && input.CostBasis != protocol.CostBasisSubscription {
@@ -784,7 +779,8 @@ func registerReportUsage(server *mcp.Server, svc *service.CardService, recorder 
 			"while agent_id still satisfies the claim check, and source to mark whether the counts are " +
 			"estimated (default) or harness-measured. phase and step are persisted on the card's usage bucket " +
 			"as its role (pr_gates and integrate count as gates) and step list, besides labelling metrics. " +
-			"Subscription runs send cost_basis \"subscription\" (never actual_cost_usd) and the last-seen windows in subscription_usage. " +
+			"Subscription runs send cost_basis \"subscription\", Claude Code's own figure in actual_cost_usd when Claude Code reported one, " +
+			"and the last-seen windows in subscription_usage. " +
 			"Call this on heartbeat and when completing a task.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, input reportUsageInput) (*mcp.CallToolResult, *CardSummary, error) {
 		// Reject negative token counts at the handler boundary. The service

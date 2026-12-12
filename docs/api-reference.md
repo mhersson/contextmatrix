@@ -1408,7 +1408,7 @@ omitted when zero or empty; the rest are always present.
 | `worker_status?`                                                | string                  | `queued`, `running`, `completed`, `failed`, `killed`, `parked`                                                                                                      |
 | `phase?`                                                        | string                  |                                                                                                                                                                     |
 | `token_usage?`                                                  | object                  | `{model?, prompt_tokens, completion_tokens, cache_read_tokens?, cache_creation_tokens?, estimated_cost_usd}`                                                        |
-| `usage_breakdown?`                                              | object[]                | Per `(agent, model, role, cost_basis)` buckets: `{agent, model, role?, steps?, prompt_tokens, completion_tokens, cache_read_tokens?, cache_creation_tokens?, cost_usd, cost_source, counts_source?, cost_basis?}` |
+| `usage_breakdown?`                                              | object[]                | Per `(agent, model, role, cost_basis)` buckets: `{agent, model, role?, steps?, prompt_tokens, completion_tokens, cache_read_tokens?, cache_creation_tokens?, cost_usd, cost_source, counts_source?, cost_basis?}`; `cost_source` is `actual`, `estimated` or `none`, `cost_basis` is `subscription` or `unpriced` (see [usage breakdown](data-model.md#usage-breakdown)) |
 | `subtask_cost_usd?`, `subtask_cost_has_estimates?`              | float, bool             | Computed on `GET .../cards/{id}` only                                                                                                                               |
 | `subtask_usage?`                                                | object[]                | Computed on `GET .../cards/{id}` only: `{card_id, buckets}` per costed direct subtask, in id order                                                                  |
 | `park_resets_at?`                                               | RFC 3339                | Computed on read while `worker_status` is `parked`: when the subscription usage limit that parked the run resets                                                    |
@@ -1954,8 +1954,8 @@ present except `subscription_cost_usd`; `card_count` counts cards with a
 ```
 
 `subscription_cost_usd` is the part of `estimated_cost_usd` from
-subscription-basis buckets: an API-equivalent estimate of flat-rate Claude
-subscription usage, not billed spend. It is omitted when zero.
+subscription-basis buckets: Claude Code's API-equivalent figure for flat-rate
+subscription usage, not billed. It is omitted when zero.
 
 ### GET /api/projects/{project}/dashboard
 
@@ -2005,7 +2005,7 @@ subscription usage, not billed spend. It is omitted when zero.
   any contributing bucket has `cost_source: estimated`; omitted when false.
 - `total_subscription_cost_usd`, `chat_subscription_cost_usd`, each
   `card_costs_30d` row's `subscription_cost_usd` and each `model_costs_30d`
-  row's `subscription` say how much of a total is an API-equivalent estimate of
+  row's `subscription` say how much of a total is API-equivalent cost of
   flat-rate subscription usage rather than billed spend; the totals still
   include it. All are omitted when zero or false. A model row is flagged when
   any of its cost is subscription usage. The chat part is capped per session at

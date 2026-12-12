@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	protocol "github.com/mhersson/contextmatrix-protocol"
+
 	"github.com/mhersson/contextmatrix/internal/board"
 	"github.com/mhersson/contextmatrix/internal/clock"
 	"github.com/mhersson/contextmatrix/internal/events"
@@ -321,6 +323,30 @@ func byModelOf(card *board.Card) map[string]board.UsageBucket {
 	}
 
 	return m
+}
+
+// seedZeroCostEstimate stores u as the card's only bucket, a $0 estimate
+// awaiting a rate, with the card's cumulative tokens equal to the bucket's.
+func seedZeroCostEstimate(t *testing.T, svc *CardService, id, cardModel string, u board.UsageBucket) {
+	t.Helper()
+
+	ctx := context.Background()
+
+	card, err := svc.GetCard(ctx, "test-project", id)
+	require.NoError(t, err)
+
+	u.CostUSD = 0
+	u.CostSource = board.CostSourceEstimated
+
+	card.TokenUsage = &board.TokenUsage{
+		Model:               cardModel,
+		PromptTokens:        u.PromptTokens,
+		CompletionTokens:    u.CompletionTokens,
+		CacheReadTokens:     u.CacheReadTokens,
+		CacheCreationTokens: u.CacheCreationTokens,
+	}
+	card.UsageBreakdown = []board.UsageBucket{u}
+	require.NoError(t, svc.store.UpdateCard(ctx, "test-project", card))
 }
 
 // bucketCostSum returns the sum of CostUSD across all UsageBreakdown buckets.
@@ -1115,13 +1141,9 @@ func TestRecalculateCostsResolvesRatesOutsideWriteMu(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// No rate installed yet → zero-cost "estimated" bucket to re-price later.
-	_, err = svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
-		AgentID:      "agent-1",
-		Model:        "catalog-model",
-		PromptTokens: 1_000_000,
+	seedZeroCostEstimate(t, svc, card.ID, "catalog-model", board.UsageBucket{
+		Agent: "agent-1", Model: "catalog-model", PromptTokens: 1_000_000,
 	})
-	require.NoError(t, err)
 
 	var underLock atomic.Bool
 
@@ -1728,33 +1750,54 @@ func withSubscriptionRate(svc *CardService) ModelRate {
 	return rate
 }
 
+// countingSubscriptionRate prices subscriptionModel at a catalog rate and
+// counts every catalog lookup, so a test can prove a report was never priced.
+func countingSubscriptionRate(svc *CardService) *atomic.Int64 {
+	var lookups atomic.Int64
+
+	svc.SetCatalogRateLookup(func(model string) (ModelRate, bool) {
+		lookups.Add(1)
+
+		if model == subscriptionModel {
+			return ModelRate{Prompt: 0.00001, Completion: 0.00005}, true
+		}
+
+		return ModelRate{}, false
+	})
+
+	return &lookups
+}
+
 func TestReportUsage_SubscriptionBasis(t *testing.T) {
 	svc, _, cleanup := setupTestWithCosts(t)
 	defer cleanup()
 
-	rate := withSubscriptionRate(svc)
+	lookups := countingSubscriptionRate(svc)
 	ctx := context.Background()
 
 	card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{Title: "sub", Type: "task", Priority: "medium"})
 	require.NoError(t, err)
 
-	// A stray actual cost must not make the bucket billed spend.
-	stray := 9.99
+	// Claude Code's own figure is stored as reported, never re-priced from
+	// the rate the catalog has for the model.
+	figure := 0.42
 	got, err := svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
 		AgentID: "agent-sub", Model: subscriptionModel,
 		PromptTokens: 1000, CompletionTokens: 500,
-		CostBasis: "subscription", ActualCostUSD: &stray,
+		CostBasis: protocol.CostBasisSubscription, ActualCostUSD: &figure,
 	})
 	require.NoError(t, err)
 
 	require.Len(t, got.UsageBreakdown, 1)
 
 	b := got.UsageBreakdown[0]
-	want := PriceTokens(rate, 1000, 0, 0, 500)
-
-	assert.Equal(t, "subscription", b.CostBasis)
-	assert.Equal(t, "estimated", b.CostSource)
-	assert.InDelta(t, want, b.CostUSD, 1e-9)
+	assert.Equal(t, protocol.CostBasisSubscription, b.CostBasis)
+	assert.Equal(t, board.CostSourceActual, b.CostSource)
+	assert.InDelta(t, figure, b.CostUSD, 1e-9)
+	assert.Equal(t, int64(1000), b.PromptTokens)
+	assert.Equal(t, int64(500), b.CompletionTokens)
+	assert.InDelta(t, figure, got.TokenUsage.EstimatedCostUSD, 1e-9)
+	assert.Zero(t, lookups.Load(), "a subscription report is never priced from a rate table")
 
 	// A metered report for the same agent/model/role is a separate bucket.
 	got, err = svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
@@ -1763,16 +1806,105 @@ func TestReportUsage_SubscriptionBasis(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, got.UsageBreakdown, 2)
-	assert.Equal(t, "subscription", got.UsageBreakdown[0].CostBasis)
+	assert.Equal(t, protocol.CostBasisSubscription, got.UsageBreakdown[0].CostBasis)
 	assert.Empty(t, got.UsageBreakdown[1].CostBasis)
+	assert.Equal(t, board.CostSourceEstimated, got.UsageBreakdown[1].CostSource)
 	assert.Equal(t, int64(1000), got.UsageBreakdown[0].PromptTokens)
+}
+
+func TestReportUsage_SubscriptionWithoutFigure(t *testing.T) {
+	svc, _, cleanup := setupTestWithCosts(t)
+	defer cleanup()
+
+	lookups := countingSubscriptionRate(svc)
+	ctx := context.Background()
+
+	card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{Title: "sub no figure", Type: "task", Priority: "medium"})
+	require.NoError(t, err)
+
+	unknownBase := testutil.ToFloat64(metrics.ReportUsageUnknownModelTotal.WithLabelValues(subscriptionModel))
+
+	got, err := svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
+		AgentID: "agent-sub", Model: subscriptionModel,
+		PromptTokens: 1000, CompletionTokens: 500,
+		CostBasis: protocol.CostBasisSubscription,
+	})
+	require.NoError(t, err)
+
+	require.Len(t, got.UsageBreakdown, 1)
+
+	b := got.UsageBreakdown[0]
+	assert.Equal(t, protocol.CostBasisSubscription, b.CostBasis)
+	assert.Equal(t, board.CostSourceNone, b.CostSource)
+	assert.Zero(t, b.CostUSD)
+	assert.Equal(t, int64(1000), b.PromptTokens)
+	assert.Equal(t, int64(500), b.CompletionTokens)
+	assert.Zero(t, got.TokenUsage.EstimatedCostUSD)
+	assert.Zero(t, lookups.Load(), "a subscription report is never priced from a rate table")
+	assert.InDelta(t, unknownBase,
+		testutil.ToFloat64(metrics.ReportUsageUnknownModelTotal.WithLabelValues(subscriptionModel)), 1e-9)
+
+	// A later figure lands in the same bucket and makes it actual.
+	figure := 0.3
+	got, err = svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
+		AgentID: "agent-sub", Model: subscriptionModel,
+		PromptTokens: 200, CompletionTokens: 100,
+		CostBasis: protocol.CostBasisSubscription, ActualCostUSD: &figure,
+	})
+	require.NoError(t, err)
+
+	require.Len(t, got.UsageBreakdown, 1)
+
+	b = got.UsageBreakdown[0]
+	assert.Equal(t, board.CostSourceActual, b.CostSource)
+	assert.InDelta(t, figure, b.CostUSD, 1e-9)
+	assert.Equal(t, int64(1200), b.PromptTokens)
+	assert.InDelta(t, figure, got.TokenUsage.EstimatedCostUSD, 1e-9)
+}
+
+func TestReportUsage_SubscriptionWithoutFigureKeepsBucketSource(t *testing.T) {
+	svc, _, cleanup := setupTestWithCosts(t)
+	defer cleanup()
+
+	lookups := countingSubscriptionRate(svc)
+	ctx := context.Background()
+
+	card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{Title: "sub legacy", Type: "task", Priority: "medium"})
+	require.NoError(t, err)
+
+	cur, err := svc.GetCard(ctx, "test-project", card.ID)
+	require.NoError(t, err)
+
+	cur.TokenUsage = &board.TokenUsage{Model: subscriptionModel, PromptTokens: 100, CompletionTokens: 50, EstimatedCostUSD: 0.05}
+	cur.UsageBreakdown = []board.UsageBucket{{
+		Agent: "agent-sub", Model: subscriptionModel, PromptTokens: 100, CompletionTokens: 50,
+		CostUSD: 0.05, CostSource: board.CostSourceEstimated, CostBasis: protocol.CostBasisSubscription,
+	}}
+	require.NoError(t, svc.store.UpdateCard(ctx, "test-project", cur))
+
+	got, err := svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
+		AgentID: "agent-sub", Model: subscriptionModel,
+		PromptTokens: 1000, CompletionTokens: 500,
+		CostBasis: protocol.CostBasisSubscription,
+	})
+	require.NoError(t, err)
+
+	require.Len(t, got.UsageBreakdown, 1)
+
+	b := got.UsageBreakdown[0]
+	assert.Equal(t, board.CostSourceEstimated, b.CostSource)
+	assert.InDelta(t, 0.05, b.CostUSD, 1e-9)
+	assert.Equal(t, int64(1100), b.PromptTokens)
+	assert.InDelta(t, 0.05, got.TokenUsage.EstimatedCostUSD, 1e-9)
+	assert.Zero(t, lookups.Load())
 }
 
 func TestReportUsage_SubscriptionMetrics(t *testing.T) {
 	svc, _, cleanup := setupTestWithCosts(t)
 	defer cleanup()
 
-	rate := withSubscriptionRate(svc)
+	withSubscriptionRate(svc)
+
 	ctx := context.Background()
 
 	card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{Title: "sub metrics", Type: "task", Priority: "medium"})
@@ -1782,18 +1914,298 @@ func TestReportUsage_SubscriptionMetrics(t *testing.T) {
 	estBase := testutil.ToFloat64(metrics.LLMCostUSDTotal.WithLabelValues("test-project", subscriptionModel, "execute", "normal", "estimated"))
 	actBase := testutil.ToFloat64(metrics.LLMCostUSDTotal.WithLabelValues("test-project", subscriptionModel, "execute", "normal", "actual"))
 
+	figure := 0.25
 	_, err = svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
 		AgentID: "agent-sub", Model: subscriptionModel, Phase: "execute",
-		PromptTokens: 1000, CompletionTokens: 500, CostBasis: "subscription",
+		PromptTokens: 1000, CompletionTokens: 500, CostBasis: protocol.CostBasisSubscription,
+		ActualCostUSD: &figure,
 	})
 	require.NoError(t, err)
 
-	assert.InDelta(t, subBase+PriceTokens(rate, 1000, 0, 0, 500),
+	// A report without a figure adds nothing.
+	_, err = svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
+		AgentID: "agent-sub", Model: subscriptionModel, Phase: "execute",
+		PromptTokens: 1000, CompletionTokens: 500, CostBasis: protocol.CostBasisSubscription,
+	})
+	require.NoError(t, err)
+
+	assert.InDelta(t, subBase+figure,
 		testutil.ToFloat64(metrics.LLMSubscriptionCostUSDTotal.WithLabelValues("test-project", subscriptionModel, "execute", "normal")), 1e-9)
 	assert.InDelta(t, estBase,
 		testutil.ToFloat64(metrics.LLMCostUSDTotal.WithLabelValues("test-project", subscriptionModel, "execute", "normal", "estimated")), 1e-9)
 	assert.InDelta(t, actBase,
 		testutil.ToFloat64(metrics.LLMCostUSDTotal.WithLabelValues("test-project", subscriptionModel, "execute", "normal", "actual")), 1e-9)
+}
+
+// unpricedLookup serves "vendor/model:free" at a published price of 0 and
+// answers no rate for every other model, as the catalog does for a served
+// model without a published price.
+func unpricedLookup(model string) (ModelRate, bool) {
+	if model == "vendor/model:free" {
+		return ModelRate{}, true
+	}
+
+	return ModelRate{}, false
+}
+
+func TestReportUsage_MeteredWithoutPriceIsUnpriced(t *testing.T) {
+	tests := []struct {
+		name  string
+		model string
+	}{
+		{name: "served model without a published price", model: "vendor/unpriced"},
+		{name: "no model named"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, _, cleanup := setupTestWithCosts(t)
+			defer cleanup()
+
+			svc.SetCatalogRateLookup(unpricedLookup)
+
+			ctx := context.Background()
+
+			card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{Title: "unpriced", Type: "task", Priority: "medium"})
+			require.NoError(t, err)
+
+			unknownBase := testutil.ToFloat64(metrics.ReportUsageUnknownModelTotal.WithLabelValues(tt.model))
+
+			got, err := svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
+				AgentID: "agent-u", Model: tt.model,
+				PromptTokens: 1000, CompletionTokens: 500, CacheReadTokens: 300,
+			})
+			require.NoError(t, err)
+
+			require.Len(t, got.UsageBreakdown, 1)
+
+			b := got.UsageBreakdown[0]
+			assert.Equal(t, board.CostBasisUnpriced, b.CostBasis)
+			assert.Equal(t, board.CostSourceNone, b.CostSource)
+			assert.Zero(t, b.CostUSD)
+			assert.Equal(t, tt.model, b.Model)
+			assert.Equal(t, int64(1000), b.PromptTokens)
+			assert.Equal(t, int64(500), b.CompletionTokens)
+			assert.Equal(t, int64(300), b.CacheReadTokens)
+			assert.Zero(t, got.TokenUsage.EstimatedCostUSD)
+
+			wantUnknown := unknownBase
+			if tt.model != "" {
+				wantUnknown++
+			}
+
+			assert.InDelta(t, wantUnknown,
+				testutil.ToFloat64(metrics.ReportUsageUnknownModelTotal.WithLabelValues(tt.model)), 1e-9)
+		})
+	}
+}
+
+func TestReportUsage_FreeModelIsPricedAtZero(t *testing.T) {
+	svc, _, cleanup := setupTestWithCosts(t)
+	defer cleanup()
+
+	svc.SetCatalogRateLookup(unpricedLookup)
+
+	ctx := context.Background()
+
+	card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{Title: "free", Type: "task", Priority: "medium"})
+	require.NoError(t, err)
+
+	const model = "vendor/model:free"
+
+	unknownBase := testutil.ToFloat64(metrics.ReportUsageUnknownModelTotal.WithLabelValues(model))
+
+	got, err := svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
+		AgentID: "agent-f", Model: model, PromptTokens: 1000, CompletionTokens: 500,
+	})
+	require.NoError(t, err)
+
+	require.Len(t, got.UsageBreakdown, 1)
+
+	b := got.UsageBreakdown[0]
+	assert.Empty(t, b.CostBasis)
+	assert.Equal(t, board.CostSourceEstimated, b.CostSource)
+	assert.Zero(t, b.CostUSD)
+	assert.Equal(t, int64(1000), b.PromptTokens)
+	assert.Zero(t, got.TokenUsage.EstimatedCostUSD)
+	assert.InDelta(t, unknownBase,
+		testutil.ToFloat64(metrics.ReportUsageUnknownModelTotal.WithLabelValues(model)), 1e-9)
+}
+
+func TestReportUsage_PricedAndUnpricedUsageOfOneModelAreTwoBuckets(t *testing.T) {
+	svc, _, cleanup := setupTestWithCosts(t)
+	defer cleanup()
+
+	const model = "vendor/flaky-price"
+
+	var priced atomic.Bool
+
+	priced.Store(true)
+	svc.SetCatalogRateLookup(func(m string) (ModelRate, bool) {
+		if m == model && priced.Load() {
+			return ModelRate{Prompt: 1e-6, Completion: 2e-6}, true
+		}
+
+		return ModelRate{}, false
+	})
+
+	ctx := context.Background()
+
+	card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{Title: "two buckets", Type: "task", Priority: "medium"})
+	require.NoError(t, err)
+
+	_, err = svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
+		AgentID: "agent-t", Model: model, PromptTokens: 1000, CompletionTokens: 500,
+	})
+	require.NoError(t, err)
+
+	priced.Store(false)
+
+	got, err := svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
+		AgentID: "agent-t", Model: model, PromptTokens: 300, CompletionTokens: 100,
+	})
+	require.NoError(t, err)
+
+	require.Len(t, got.UsageBreakdown, 2)
+
+	want := PriceTokens(ModelRate{Prompt: 1e-6, Completion: 2e-6}, 1000, 0, 0, 500)
+
+	metered, unpriced := got.UsageBreakdown[0], got.UsageBreakdown[1]
+	assert.Empty(t, metered.CostBasis)
+	assert.Equal(t, board.CostSourceEstimated, metered.CostSource)
+	assert.InDelta(t, want, metered.CostUSD, 1e-12)
+	assert.Equal(t, int64(1000), metered.PromptTokens)
+
+	assert.Equal(t, board.CostBasisUnpriced, unpriced.CostBasis)
+	assert.Equal(t, board.CostSourceNone, unpriced.CostSource)
+	assert.Zero(t, unpriced.CostUSD)
+	assert.Equal(t, int64(300), unpriced.PromptTokens)
+	assert.Equal(t, metered.Agent, unpriced.Agent)
+	assert.Equal(t, metered.Role, unpriced.Role)
+
+	assert.InDelta(t, want, got.TokenUsage.EstimatedCostUSD, 1e-12)
+	assert.Equal(t, int64(1300), got.TokenUsage.PromptTokens)
+}
+
+func TestReportUsage_ZeroTokenReportOpensNoBucket(t *testing.T) {
+	zero := 0.0
+
+	tests := []struct {
+		name  string
+		input ReportUsageInput
+	}{
+		{name: "no model", input: ReportUsageInput{}},
+		{name: "priced model", input: ReportUsageInput{Model: "claude-sonnet-4-6"}},
+		{name: "model without a price", input: ReportUsageInput{Model: "vendor/unpriced-idle"}},
+		{name: "subscription without a figure", input: ReportUsageInput{Model: subscriptionModel, CostBasis: protocol.CostBasisSubscription}},
+		{name: "actual cost of zero", input: ReportUsageInput{Model: "claude-sonnet-4-6", ActualCostUSD: &zero}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, _, cleanup := setupTestWithCosts(t)
+			defer cleanup()
+
+			svc.SetCatalogRateLookup(unpricedLookup)
+
+			ctx := context.Background()
+
+			card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{Title: "idle", Type: "task", Priority: "medium"})
+			require.NoError(t, err)
+
+			unknownBase := testutil.ToFloat64(metrics.ReportUsageUnknownModelTotal.WithLabelValues(tt.input.Model))
+
+			in := tt.input
+			in.AgentID = "agent-idle"
+
+			got, err := svc.ReportUsage(ctx, "test-project", card.ID, in)
+			require.NoError(t, err)
+
+			require.NotNil(t, got.TokenUsage)
+			assert.Equal(t, tt.input.Model, got.TokenUsage.Model)
+			assert.Empty(t, got.UsageBreakdown)
+			assert.Zero(t, got.TokenUsage.EstimatedCostUSD)
+			assert.InDelta(t, unknownBase,
+				testutil.ToFloat64(metrics.ReportUsageUnknownModelTotal.WithLabelValues(tt.input.Model)), 1e-9)
+		})
+	}
+
+	t.Run("a positive cost opens a bucket", func(t *testing.T) {
+		svc, _, cleanup := setupTestWithCosts(t)
+		defer cleanup()
+
+		ctx := context.Background()
+
+		card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{Title: "cost only", Type: "task", Priority: "medium"})
+		require.NoError(t, err)
+
+		cost := 0.07
+		got, err := svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
+			AgentID: "agent-idle", Model: "openai/gpt-5.5", ActualCostUSD: &cost,
+		})
+		require.NoError(t, err)
+
+		require.Len(t, got.UsageBreakdown, 1)
+		assert.Equal(t, board.CostSourceActual, got.UsageBreakdown[0].CostSource)
+		assert.InDelta(t, cost, got.UsageBreakdown[0].CostUSD, 1e-9)
+		assert.InDelta(t, cost, got.TokenUsage.EstimatedCostUSD, 1e-9)
+	})
+}
+
+// costSeriesFor counts the contextmatrix_llm_cost_usd_total series that carry
+// the given model label.
+func costSeriesFor(t *testing.T, model string) int {
+	t.Helper()
+
+	ch := make(chan prometheus.Metric)
+
+	go func() {
+		metrics.LLMCostUSDTotal.Collect(ch)
+		close(ch)
+	}()
+
+	n := 0
+
+	for m := range ch {
+		pb := &dto.Metric{}
+		require.NoError(t, m.Write(pb))
+
+		for _, l := range pb.GetLabel() {
+			if l.GetName() == "model" && l.GetValue() == model {
+				n++
+			}
+		}
+	}
+
+	return n
+}
+
+func TestReportUsage_UnpricedAddsNothingToCostCounter(t *testing.T) {
+	svc, _, cleanup := setupTestWithCosts(t)
+	defer cleanup()
+
+	svc.SetCatalogRateLookup(unpricedLookup)
+
+	ctx := context.Background()
+
+	card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{Title: "unpriced metrics", Type: "task", Priority: "medium"})
+	require.NoError(t, err)
+
+	const model = "vendor/unpriced-metrics"
+
+	promptBase := testutil.ToFloat64(metrics.LLMTokensTotal.WithLabelValues("test-project", model, "execute", "prompt"))
+	callsBase := testutil.ToFloat64(metrics.LLMCallsTotal.WithLabelValues("test-project", model, "execute", "normal"))
+
+	_, err = svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
+		AgentID: "agent-m", Model: model, Phase: "execute", PromptTokens: 100, CompletionTokens: 50,
+	})
+	require.NoError(t, err)
+
+	assert.Zero(t, costSeriesFor(t, model), "unpriced usage adds no cost series")
+	assert.InDelta(t, promptBase+100,
+		testutil.ToFloat64(metrics.LLMTokensTotal.WithLabelValues("test-project", model, "execute", "prompt")), 1e-9)
+	assert.InDelta(t, callsBase+1,
+		testutil.ToFloat64(metrics.LLMCallsTotal.WithLabelValues("test-project", model, "execute", "normal")), 1e-9)
 }
 
 func TestRecalculateCosts_KeepsBasis(t *testing.T) {

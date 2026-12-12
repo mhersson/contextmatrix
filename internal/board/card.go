@@ -186,9 +186,22 @@ type TokenUsage struct {
 	EstimatedCostUSD    float64 `yaml:"estimated_cost_usd"             json:"estimated_cost_usd"`
 }
 
+// Cost basis and cost source values a usage bucket stores. The metered basis
+// is empty and the subscription basis is protocol.CostBasisSubscription.
+const (
+	// CostBasisUnpriced marks metered usage that had neither a gateway cost
+	// nor a published price. CM stores it; report_usage never accepts it.
+	CostBasisUnpriced = "unpriced"
+
+	CostSourceActual    = "actual"
+	CostSourceEstimated = "estimated"
+	CostSourceNone      = "none"
+)
+
 // UsageBucket is one merged (agent, model) row of token/cost attribution.
-// CostSource records whether CostUSD came from the provider (actual) or the
-// local rate table (estimated); recalculation must never overwrite actual.
+// CostSource records whether CostUSD came from the provider or Claude Code
+// (actual), from a published price (estimated), or from neither (none);
+// recalculation must never overwrite actual.
 type UsageBucket struct {
 	Agent string `yaml:"agent" json:"agent"`
 	Model string `yaml:"model" json:"model"`
@@ -209,8 +222,9 @@ type UsageBucket struct {
 	// collector reading real usage frames ("collector") or from the agent's own
 	// estimate (empty = self-reported). Sticky once "collector".
 	CountsSource string `yaml:"counts_source,omitempty" json:"counts_source,omitempty"`
-	// CostBasis separates flat-rate subscription usage ("subscription") from
-	// metered usage (empty). It is part of the bucket identity.
+	// CostBasis separates flat-rate subscription usage ("subscription") and
+	// metered usage with no price ("unpriced") from priced metered usage
+	// (empty). It is part of the bucket identity.
 	CostBasis string `yaml:"cost_basis,omitempty" json:"cost_basis,omitempty"`
 }
 

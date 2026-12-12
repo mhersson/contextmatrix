@@ -2061,6 +2061,42 @@ func TestReportUsageActualCost_MCP(t *testing.T) {
 	assert.InDelta(t, 0.77, bucket.CostUSD, 1e-9)
 }
 
+func TestReportUsageUnpriced_MCP(t *testing.T) {
+	// Metered usage with neither a gateway cost nor a price lands in an
+	// unpriced bucket instead of a $0 estimate.
+	env := setupMCPWithCosts(t)
+
+	card := createTestCard(t, env, "Unpriced usage test", "task", "medium")
+
+	result := callTool(t, env, "report_usage", map[string]any{
+		"project":           "test-project",
+		"card_id":           card.ID,
+		"agent_id":          "agent-unpriced",
+		"model":             "vendor/no-price",
+		"prompt_tokens":     int64(100),
+		"completion_tokens": int64(50),
+	})
+	require.False(t, result.IsError)
+
+	getResult := callTool(t, env, "get_card", map[string]any{
+		"project": "test-project",
+		"card_id": card.ID,
+	})
+	require.False(t, getResult.IsError)
+
+	var fetched board.Card
+	unmarshalResult(t, getResult, &fetched)
+
+	require.Len(t, fetched.UsageBreakdown, 1)
+	bucket := fetched.UsageBreakdown[0]
+	assert.Equal(t, "vendor/no-price", bucket.Model)
+	assert.Equal(t, "unpriced", bucket.CostBasis)
+	assert.Equal(t, "none", bucket.CostSource)
+	assert.Zero(t, bucket.CostUSD)
+	assert.Equal(t, int64(100), bucket.PromptTokens)
+	assert.Zero(t, fetched.TokenUsage.EstimatedCostUSD)
+}
+
 func TestCreateProject_MCP(t *testing.T) {
 	env := setupMCP(t)
 

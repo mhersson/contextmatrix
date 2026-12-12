@@ -1618,21 +1618,18 @@ func TestRecalculateCostsWithCacheTiers(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Create a card and report usage without a model (cost stays $0).
 	card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{
 		Title: "cache recalculate test", Type: "task", Priority: "medium",
 	})
 	require.NoError(t, err)
 
-	// Report tokens without a model so that cost = $0 but counters are stored.
-	_, err = svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
-		AgentID:             "agent-1",
+	seedZeroCostEstimate(t, svc, card.ID, "", board.UsageBucket{
+		Agent:               "agent-1",
 		PromptTokens:        1000,
 		CacheReadTokens:     80000,
 		CacheCreationTokens: 4000,
 		CompletionTokens:    2000,
 	})
-	require.NoError(t, err)
 
 	// Confirm cost is $0 before recalculation.
 	before, err := svc.GetCard(ctx, "test-project", card.ID)
@@ -1669,13 +1666,9 @@ func TestRecalculateCostsSkipsZeroCacheFields(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
-		AgentID:          "agent-1",
-		PromptTokens:     5000,
-		CompletionTokens: 1000,
-		// CacheReadTokens and CacheCreationTokens are zero (absent).
+	seedZeroCostEstimate(t, svc, card.ID, "", board.UsageBucket{
+		Agent: "agent-1", PromptTokens: 5000, CompletionTokens: 1000,
 	})
-	require.NoError(t, err)
 
 	// The card has $0 cost (no model). RecalculateCosts with a known model
 	// should still update it - but cost should use the basic formula
@@ -1758,17 +1751,18 @@ func TestAggregateUsage_SubscriptionPart(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "subscription_cost_usd", "omitted without subscription usage")
 
+	figure := 0.0105
 	_, err = svc.ReportUsage(ctx, "test-project", sub.ID, ReportUsageInput{
 		AgentID: "a2", Model: "claude-sonnet-4-6", PromptTokens: 1000, CompletionTokens: 500,
-		CostBasis: protocol.CostBasisSubscription,
+		CostBasis: protocol.CostBasisSubscription, ActualCostUSD: &figure,
 	})
 	require.NoError(t, err)
 
 	usage, err = svc.AggregateUsage(ctx, "test-project")
 	require.NoError(t, err)
 
-	// Metered 2000*3e-6 + 1000*15e-6 = 0.021; subscription 1000*3e-6 + 500*15e-6 = 0.0105.
-	assert.InDelta(t, 0.0315, usage.EstimatedCostUSD, 1e-9, "the total keeps the subscription estimate")
+	// Metered 2000*3e-6 + 1000*15e-6 = 0.021; subscription figure 0.0105.
+	assert.InDelta(t, 0.0315, usage.EstimatedCostUSD, 1e-9, "the total keeps the subscription figure")
 	assert.InDelta(t, 0.0105, usage.SubscriptionCostUSD, 1e-9)
 }
 
@@ -3232,48 +3226,19 @@ func TestRecalculateCosts(t *testing.T) {
 		Title: "Zero cost card 1", Type: "task", Priority: "medium",
 	})
 	require.NoError(t, err)
-	_, err = svc.ReportUsage(ctx, "test-project", card1.ID, ReportUsageInput{
-		AgentID:          "agent-1",
-		PromptTokens:     10000,
-		CompletionTokens: 2000,
-		// No Model - cost stays $0
+	seedZeroCostEstimate(t, svc, card1.ID, "", board.UsageBucket{
+		Agent: "agent-1", PromptTokens: 10000, CompletionTokens: 2000,
 	})
-	require.NoError(t, err)
 
-	// card2: has token usage and a stored model but $0 cost (model was set but rate lookup
-	// failed at the time). Simulate by directly reporting usage without a model, then patching
-	// the stored model name via a second report with the model set but zero tokens so the
-	// cost formula yields $0. Actually: report with model+tokens and then clear cost via
-	// another report with zero tokens. Simpler: just use ReportUsage without a model for
-	// token counts and manually verify that card has the stored model by seeding via a
-	// store update - but that bypasses the service. Instead, just test the case where
-	// card.TokenUsage.Model is already set (non-empty) on a $0 card: report with model name
-	// but also confirm RecalculateCosts uses it.
-	// We'll report usage with a Model so TokenUsage.Model is set, but then create a fresh
-	// card whose TokenUsage we manually set via a separate ReportUsage call. To get a card
-	// whose model is stored but cost is $0, we call ReportUsage with a model that IS in
-	// the cost map - but that would produce a non-zero cost. So instead, report without
-	// a model (cost=$0, model="") and rely on defaultModel for recalculation.
-	// card2 tests the path where card.TokenUsage.Model is already set:
+	// card2: $0 cost on a model-less bucket, with the card's stored model as
+	// the fallback that prices it.
 	card2, err := svc.CreateCard(ctx, "test-project", CreateCardInput{
 		Title: "Zero cost card 2 (with stored model)", Type: "task", Priority: "medium",
 	})
 	require.NoError(t, err)
-	// Report once with opus model but no tokens to set model field only
-	_, err = svc.ReportUsage(ctx, "test-project", card2.ID, ReportUsageInput{
-		AgentID: "agent-1",
-		Model:   "claude-opus-4-6",
-		// 0 tokens → cost $0, but model gets stored
+	seedZeroCostEstimate(t, svc, card2.ID, "claude-opus-4-6", board.UsageBucket{
+		Agent: "agent-1", PromptTokens: 1000, CompletionTokens: 500,
 	})
-	require.NoError(t, err)
-	// Report again without model to accumulate tokens (cost still $0 because model not provided in this call)
-	_, err = svc.ReportUsage(ctx, "test-project", card2.ID, ReportUsageInput{
-		AgentID:          "agent-1",
-		PromptTokens:     1000,
-		CompletionTokens: 500,
-		// No model: no cost delta
-	})
-	require.NoError(t, err)
 
 	// card3: already has a non-zero cost - must NOT be touched
 	card3, err := svc.CreateCard(ctx, "test-project", CreateCardInput{
@@ -3355,13 +3320,9 @@ func TestRecalculateCostsSkipsUnknownModel(t *testing.T) {
 		Title: "Unknown model card", Type: "task", Priority: "medium",
 	})
 	require.NoError(t, err)
-	// Report without a model so cost is $0
-	_, err = svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
-		AgentID:          "agent-1",
-		PromptTokens:     1000,
-		CompletionTokens: 500,
+	seedZeroCostEstimate(t, svc, card.ID, "", board.UsageBucket{
+		Agent: "agent-1", PromptTokens: 1000, CompletionTokens: 500,
 	})
-	require.NoError(t, err)
 
 	// Use an unknown default model - card should be skipped
 	result, err := svc.RecalculateCosts(ctx, "test-project", "unknown-model-xyz")
@@ -3388,13 +3349,9 @@ func TestRecalculateCostsCacheOnlyCard(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Report cache tokens only (no prompt/completion) without a model so cost stays $0.
-	_, err = svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
-		AgentID:             "agent-1",
-		CacheReadTokens:     80000,
-		CacheCreationTokens: 4000,
+	seedZeroCostEstimate(t, svc, card.ID, "", board.UsageBucket{
+		Agent: "agent-1", CacheReadTokens: 80000, CacheCreationTokens: 4000,
 	})
-	require.NoError(t, err)
 
 	// Confirm cost is $0 before recalculation.
 	before, err := svc.GetCard(ctx, "test-project", card.ID)
@@ -3413,76 +3370,6 @@ func TestRecalculateCostsCacheOnlyCard(t *testing.T) {
 	after, err := svc.GetCard(ctx, "test-project", card.ID)
 	require.NoError(t, err)
 	assert.InDelta(t, wantCost, after.TokenUsage.EstimatedCostUSD, 1e-9)
-}
-
-// TestReportUsageUnknownModelEndToEnd verifies the full unknown-model round-trip:
-// tokens accumulate with $0 cost, then RecalculateCosts backfills once the model
-// is added to the cost map (via a fresh service with the model included).
-func TestReportUsageUnknownModelEndToEnd(t *testing.T) {
-	// Phase 1: service with no cost map (all models unknown).
-	svc, tmpDir, cleanup := setupTest(t)
-	defer cleanup()
-
-	ctx := context.Background()
-
-	card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{
-		Title: "Unknown model e2e", Type: "task", Priority: "medium",
-	})
-	require.NoError(t, err)
-
-	// Report with a model that is not in the (empty) cost map.
-	updated, err := svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
-		AgentID:          "agent-1",
-		Model:            "claude-opus-4-7",
-		PromptTokens:     5000,
-		CompletionTokens: 1000,
-	})
-	require.NoError(t, err)
-	require.NotNil(t, updated.TokenUsage)
-
-	// Tokens must accumulate even though model is unknown.
-	assert.Equal(t, int64(5000), updated.TokenUsage.PromptTokens)
-	assert.Equal(t, int64(1000), updated.TokenUsage.CompletionTokens)
-
-	// Cost must remain $0 because the model has no rate.
-	assert.InDelta(t, 0.0, updated.TokenUsage.EstimatedCostUSD, 1e-9)
-
-	// Model name must still be stored for later recalculation.
-	assert.Equal(t, "claude-opus-4-7", updated.TokenUsage.Model)
-
-	// Phase 2: rebuild the service with the model now in the cost map and
-	// call RecalculateCosts - cost should be backfilled from stored tokens.
-	boardsDir := filepath.Join(tmpDir, "boards")
-	store2, err := storage.NewFilesystemStore(boardsDir)
-	require.NoError(t, err)
-
-	gitMgr2, err := gitops.NewManager(boardsDir, "", "test", gitopsTestProvider(t))
-	require.NoError(t, err)
-
-	bus2 := events.NewBus()
-	lockMgr2 := lock.NewManager(store2, 30*time.Minute)
-
-	costsWithOpus := map[string]ModelRate{
-		"claude-opus-4-7": {Prompt: 0.000005, Completion: 0.000025},
-	}
-
-	svc2 := newTestCardService(t, store2, bus2, costsWithOpus, &BoardsRepo{
-		Git:           gitMgr2,
-		Dir:           boardsDir,
-		GitAutoCommit: true,
-		Lock:          lockMgr2,
-	})
-
-	result, err := svc2.RecalculateCosts(ctx, "test-project", "")
-	require.NoError(t, err)
-	assert.Equal(t, 1, result.CardsUpdated)
-
-	// Expected: 5000*0.000005 + 1000*0.000025 = 0.025 + 0.025 = 0.05
-	assert.InDelta(t, 0.05, result.TotalCostRecalculated, 1e-6)
-
-	backfilled, err := svc2.GetCard(ctx, "test-project", card.ID)
-	require.NoError(t, err)
-	assert.InDelta(t, 0.05, backfilled.TokenUsage.EstimatedCostUSD, 1e-6)
 }
 
 // TestReportUsageZeroTokenNoOp confirms that a zero-token report still writes

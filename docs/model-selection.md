@@ -331,7 +331,8 @@ rather than swapping in a fresh unpriced one; only a first-ever refresh
 adopts the served set unpriced so pickers and pin validation work.
 
 Every model still unpriced for card costs after both fills is logged at
-WARN, once per refresh, naming the slug: its card costs will report as 0. Every
+WARN, once per refresh, naming the slug: its card usage will be stored
+unpriced, outside the cost total. Every
 candidate still unpriced after all three sources is logged separately: the
 selector will treat it as free and it will win any price comparison it
 enters. Both warnings are the tripwire for a gateway changing its pricing
