@@ -160,7 +160,7 @@ export function AdminSentinelPage() {
           />
           <Switch
             label="Analyse every run"
-            hint="Applies only while Friction analysis is on. One model pass per finished run; on the endpoint channel it stops at half the daily spend cap."
+            hint="Applies only while Friction analysis is on. One model pass per finished run; on the endpoint channel it stops at half the daily spend cap, which counts only priced usage."
             checked={draft.analyse_every_run}
             disabled={!draft.enabled || !draft.friction}
             onChange={(analyse_every_run) => set({ analyse_every_run })}
@@ -174,21 +174,21 @@ export function AdminSentinelPage() {
           />
           <NumberField
             label="Daily spend cap (USD)"
-            hint="Applies on the endpoint channel to investigations, reruns and analyses, counting work still in flight. 0 stops all three; analyses also wait while today's spend is at half the cap or more."
+            hint="Applies on the endpoint channel to investigations, reruns and analyses, counting work still in flight. 0 stops all three; analyses also wait while today's spend is at half the cap or more. It binds only on priced usage: usage with no provider cost and no known price adds nothing to today's spend."
             step={1}
             value={draft.daily_cap_usd}
             onChange={(daily_cap_usd) => set({ daily_cap_usd })}
           />
           <NumberField
             label="Investigation ceiling (USD per investigation)"
-            hint="The most one investigation may cost."
+            hint="The most one investigation may cost. On the endpoint channel it binds only on priced usage."
             step={0.5}
             value={draft.investigate_ceiling_usd}
             onChange={(investigate_ceiling_usd) => set({ investigate_ceiling_usd })}
           />
           <NumberField
             label="Analysis ceiling (USD)"
-            hint="The most one analysis may cost on the endpoint channel. Claude Code uses the investigation ceiling."
+            hint="The most one analysis may cost on the endpoint channel, where it binds only on priced usage. Claude Code uses the investigation ceiling."
             step={0.5}
             value={draft.analyse_ceiling_usd}
             onChange={(analyse_ceiling_usd) => set({ analyse_ceiling_usd })}

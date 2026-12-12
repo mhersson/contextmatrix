@@ -5,7 +5,7 @@ import { SessionsPage } from './SessionsPage';
 import { api } from '../../api/client';
 import { PlaybooksProvider } from '../../hooks/usePlaybooks';
 import type { AttentionItem, ChatSession, PlaybookSummary } from '../../types';
-import { SUBSCRIPTION_TOOLTIP } from '../../lib/subscription';
+import { SUBSCRIPTION_TOOLTIP, UNPRICED_MARK, markTitle } from '../../lib/subscription';
 
 const toast = vi.hoisted(() => ({ showToast: vi.fn() }));
 vi.mock('../../hooks/useToast', () => ({ useToast: () => toast }));
@@ -274,6 +274,41 @@ describe('SessionsPage', () => {
     await screen.findByText('Recipe box');
 
     expect(within(row('Shopping list')).getByText('≈ $1.42')).toHaveAttribute('title', SUBSCRIPTION_TOOLTIP);
+  });
+
+  it('a blueprint whose usage had no price reads "no price", and one with a priced part carries the mark', async () => {
+    store = store.map((s) =>
+      s.id === 'b1' ? { ...s, spent_usd: 0, has_unpriced: true } : s.id === 'b3' ? { ...s, has_unpriced: true } : s,
+    );
+    renderAt();
+    await screen.findByText('Recipe box');
+
+    const unpriced = row('Shopping list');
+    expect(within(unpriced).getByTestId('no-price')).toBeInTheDocument();
+    expect(within(unpriced).queryByText(/\$/)).toBeNull();
+
+    const mixed = within(row('Uptime endpoint')).getByText(`$0.38${UNPRICED_MARK}`);
+    expect(mixed).toHaveAttribute('title', markTitle(UNPRICED_MARK));
+    expect(within(row('Uptime endpoint')).queryByTestId('no-price')).toBeNull();
+
+    // Unrecorded spend stays unknown whatever the flag.
+    expect(within(row('Recipe box')).queryByTestId('no-price')).toBeNull();
+  });
+
+  it('a chat whose usage had no price reads "no price" instead of $0', async () => {
+    store = store.map((s) => (s.id === 'c1' ? { ...s, estimated_cost_usd: undefined, has_unpriced: true } : s));
+    renderAt('/sessions?tab=chats');
+    const fix = await screen.findByText('Fix login');
+    const r = fix.closest('tr') as HTMLElement;
+    expect(within(r).getByTestId('no-price')).toBeInTheDocument();
+    expect(within(r).queryByText(/\$/)).toBeNull();
+  });
+
+  it('shows no "no price" state or mark without the flag', async () => {
+    renderAt();
+    await screen.findByText('Recipe box');
+    expect(screen.queryByTestId('no-price')).toBeNull();
+    expect(screen.queryByText(new RegExp(UNPRICED_MARK))).toBeNull();
   });
 
   it('the pin toggle patches the session without opening it', async () => {

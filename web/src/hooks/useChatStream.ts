@@ -265,6 +265,7 @@ export function useChatStream(
             ...(isChatStatus(raw.status) && { status: raw.status }),
             ...(typeof raw.estimated_cost_usd === 'number' && { estimated_cost_usd: raw.estimated_cost_usd }),
             ...(typeof raw.subscription_cost_usd === 'number' && { subscription_cost_usd: raw.subscription_cost_usd }),
+            ...(typeof raw.has_unpriced === 'boolean' && { has_unpriced: raw.has_unpriced }),
             ...(typeof raw.prompt_tokens === 'number' && { prompt_tokens: raw.prompt_tokens }),
             ...(typeof raw.completion_tokens === 'number' && { completion_tokens: raw.completion_tokens }),
             ...(typeof raw.cache_read_tokens === 'number' && { cache_read_tokens: raw.cache_read_tokens }),

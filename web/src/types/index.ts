@@ -870,6 +870,8 @@ export interface SentinelStatus {
   analysing: number;
   healed_today: number;
   spent_today_usd: number;
+  /** Some of today's endpoint spend had no price: spent_today_usd leaves it out and the daily cap did not apply to it. */
+  unpriced_today?: boolean;
   daily_cap_usd: number;
   headroom: number;
   windows?: Pick<LLMChannelUsage, 'window' | 'utilization'>[];
@@ -903,6 +905,8 @@ export interface SentinelAnalysisView {
   stage: string;
   reason: string;
   spend_usd: number;
+  /** The analysis had usage with no price, which spend_usd leaves out and the cost cap did not apply to. */
+  unpriced?: boolean;
   created_at: string;
 }
 
@@ -948,6 +952,8 @@ export interface SentinelHealView {
   change?: SentinelChangeView;
   dropped: string[];
   spend_usd: number;
+  /** A charge of the heal had usage with no price, which spend_usd leaves out and the cost cap did not apply to. */
+  unpriced?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -1163,6 +1169,8 @@ export interface ChatSession {
   estimated_cost_usd?: number;
   /** The part of estimated_cost_usd that is a subscription estimate. */
   subscription_cost_usd?: number;
+  /** Once set, never cleared: the session had usage with no price, which its cost (spent_usd for a blueprint) leaves out. */
+  has_unpriced?: boolean;
   /** The LLM channel the session runs on: set at creation and at every cold open, kept while live. */
   llm_channel?: LLMChannel;
   /** Pinned sessions stay in the sidebar; omitted when false. */
@@ -1506,6 +1514,7 @@ export interface ChatSessionUpdate {
   // Cost and token counters - new running totals after each usage frame.
   estimated_cost_usd?: number;
   subscription_cost_usd?: number;
+  has_unpriced?: boolean;
   prompt_tokens?: number;
   completion_tokens?: number;
   cache_read_tokens?: number;

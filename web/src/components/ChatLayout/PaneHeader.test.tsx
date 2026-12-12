@@ -6,7 +6,7 @@ import { setChatLiveData, clearChatLiveData } from '../../hooks/useChatLiveData'
 import { PLAIN_LANGUAGE, UNATTENDED } from '../../pages/Chat/blueprintForm';
 import { useChatModels } from '../../utils/chatModels';
 import { publishSheetButton, registerSheetToggle } from '../Blueprint/sheetButtonStore';
-import { SUBSCRIPTION_TOOLTIP } from '../../lib/subscription';
+import { NO_PRICE_TOOLTIP, SUBSCRIPTION_TOOLTIP, UNPRICED_MARK, markTitle } from '../../lib/subscription';
 
 // Mock useChatModels so PaneContextUsage can render a model label without
 // an API call. The default return covers 'endpoint' mode (model-x, 200k tokens)
@@ -282,6 +282,64 @@ describe('PaneContextUsage subscription cost', () => {
     render(<PaneHeader {...baseProps} chat={activeChat()} />);
     expect(screen.getByText('$0.50')).not.toHaveAttribute('title');
     expect(screen.getByText('$0.50')).not.toHaveClass('chat-pane-cost--labelled');
+  });
+});
+
+describe('PaneContextUsage usage with no price', () => {
+  it('shows "no price" for a chat whose usage had none, even at $0', () => {
+    act(() => setChatLiveData('chat-1', { model: 'model-x', hasUnpriced: true }));
+    render(<PaneHeader {...baseProps} chat={activeChat()} />);
+    const noPrice = screen.getByTestId('no-price');
+    expect(noPrice.parentElement).toHaveAttribute('title', NO_PRICE_TOOLTIP);
+    expect(screen.queryByText(/\$/)).not.toBeInTheDocument();
+  });
+
+  it('marks the amount of a chat with a priced part and names the mark in its tooltip', () => {
+    act(() => setChatLiveData('chat-1', { model: 'model-x', estimatedCostUsd: 0.5, hasUnpriced: true, promptTokens: 10 }));
+    render(<PaneHeader {...baseProps} chat={activeChat()} />);
+    const cost = screen.getByText(`$0.50${UNPRICED_MARK}`);
+    expect(cost.getAttribute('title')?.split('\n')).toContain(markTitle(UNPRICED_MARK));
+    expect(screen.queryByTestId('no-price')).not.toBeInTheDocument();
+  });
+
+  it('puts the mark after a subscription share', () => {
+    act(() =>
+      setChatLiveData('chat-1', {
+        model: 'model-x',
+        estimatedCostUsd: 1.5,
+        subscriptionCostUsd: 0.5,
+        llmChannel: 'endpoint',
+        hasUnpriced: true,
+      }),
+    );
+    render(<PaneHeader {...baseProps} chat={activeChat()} />);
+    const cost = screen.getByText(`$1.50 (≈ $0.50 subscription)${UNPRICED_MARK}`);
+    expect(cost.getAttribute('title')?.split('\n')).toEqual(
+      expect.arrayContaining([SUBSCRIPTION_TOOLTIP, markTitle(UNPRICED_MARK)]),
+    );
+  });
+
+  it("reads a blueprint's recorded $0 as no price, and shows nothing before its spend loads", () => {
+    const architect = { ...activeChat(), kind: 'architect' as const };
+    act(() => setChatLiveData('chat-1', { model: 'model-x', hasUnpriced: true }));
+    const { rerender } = render(<PaneHeader {...baseProps} chat={architect} />);
+    expect(screen.queryByTestId('no-price')).not.toBeInTheDocument();
+
+    act(() => setChatLiveData('chat-1', { blueprintSpentUsd: 0 }));
+    rerender(<PaneHeader {...baseProps} chat={architect} />);
+    expect(screen.getByTestId('no-price')).toBeInTheDocument();
+
+    act(() => setChatLiveData('chat-1', { blueprintSpentUsd: 0.4 }));
+    rerender(<PaneHeader {...baseProps} chat={architect} />);
+    expect(screen.getByText(`$0.40${UNPRICED_MARK}`)).toBeInTheDocument();
+  });
+
+  it('shows neither the state nor the mark without the flag', () => {
+    act(() => setChatLiveData('chat-1', { model: 'model-x', estimatedCostUsd: 0.5 }));
+    render(<PaneHeader {...baseProps} chat={activeChat()} />);
+    expect(screen.getByText('$0.50')).toBeInTheDocument();
+    expect(screen.queryByTestId('no-price')).not.toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(UNPRICED_MARK))).not.toBeInTheDocument();
   });
 });
 

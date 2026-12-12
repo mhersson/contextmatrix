@@ -6,7 +6,15 @@ import { useChatLiveData } from '../../hooks/useChatLiveData';
 import { useMenuDismiss } from '../../hooks/useMenuDismiss';
 import { toggleSheet, useSheetButton } from '../Blueprint/sheetButtonStore';
 import { contextPct, formatCostTooltip, modelMaxTokens, useChatModels, usageColor } from '../../utils/chatModels';
-import { SUBSCRIPTION_TOOLTIP, sessionCostText, sessionSubscriptionUSD } from '../../lib/subscription';
+import {
+  NO_PRICE_TOOLTIP,
+  SUBSCRIPTION_TOOLTIP,
+  UNPRICED_MARK,
+  UNPRICED_TOOLTIP,
+  sessionCostText,
+  sessionSubscriptionUSD,
+} from '../../lib/subscription';
+import { NoPrice } from '../NoPrice';
 import {
   PANE_SOURCE_MIME,
   CHAT_DRAG_START_EVENT,
@@ -210,7 +218,8 @@ export function PaneHeader({
  * reads the architect's list (`?kind=architect`), which can be on another LLM
  * channel mode. A blueprint session shows the architect's spend from its view
  * instead of the estimate.
- * A subscription share reads as an API-equivalent estimate (≈).
+ * A subscription share reads as an API-equivalent estimate (≈). A cost that
+ * leaves out usage with no price carries †, or reads "no price" at $0.
  */
 function PaneContextUsage({ chatId, fallbackModel, blueprint }: { chatId: string; fallbackModel?: string; blueprint: boolean }) {
   const live = useChatLiveData(chatId);
@@ -229,9 +238,12 @@ function PaneContextUsage({ chatId, fallbackModel, blueprint }: { chatId: string
     ? `Context: ${tokens.toLocaleString()} / ${max.toLocaleString()} tokens (${pct}%)`
     : `Context: ${tokens.toLocaleString()} tokens`;
 
+  const unpriced = live?.hasUnpriced === true;
   // A blueprint shows what the architect recorded, so nothing until its view loads; never CM's token estimate.
-  const cost = spent ?? (blueprint ? undefined : live?.estimatedCostUsd);
-  const showCost = cost != null && cost > 0;
+  // A chat's cost is omitted at $0, so an unpriced chat reads it as 0.
+  const cost = spent ?? (blueprint ? undefined : (live?.estimatedCostUsd ?? (unpriced ? 0 : undefined)));
+  const showCost = cost != null && (cost > 0 || unpriced);
+  const noPrice = showCost && unpriced && cost === 0;
   const tokensTooltip = showCost
     ? formatCostTooltip({
         promptTokens: live?.promptTokens,
@@ -248,13 +260,27 @@ function PaneContextUsage({ chatId, fallbackModel, blueprint }: { chatId: string
         channel: live?.llmChannel,
       })
     : 0;
-  const costText = showCost ? sessionCostText(cost, subscription, (v) => `$${v.toFixed(2)}`) : '';
+  const amountText = showCost ? sessionCostText(cost, subscription, (v) => `$${v.toFixed(2)}`) : '';
+  const costText = unpriced ? `${amountText}${UNPRICED_MARK}` : amountText;
   // A labelled cost may be cut short, so its tooltip opens with the whole label.
-  const costTooltip =
-    subscription > 0 ? [costText, SUBSCRIPTION_TOOLTIP, tokensTooltip].filter(Boolean).join('\n') : tokensTooltip;
+  const costTooltip = noPrice
+    ? [NO_PRICE_TOOLTIP, tokensTooltip].filter(Boolean).join('\n')
+    : [
+        subscription > 0 && costText,
+        subscription > 0 && SUBSCRIPTION_TOOLTIP,
+        unpriced && UNPRICED_TOOLTIP,
+        tokensTooltip,
+      ]
+        .filter(Boolean)
+        .join('\n');
   const costPrefix = spent !== undefined ? 'Spent' : 'Estimated cost';
-  const costName =
-    subscription > 0 ? `${costPrefix} ${costText}, ${SUBSCRIPTION_TOOLTIP}` : `${costPrefix} ${cost?.toFixed(2)} dollars`;
+  const amountName =
+    subscription > 0 ? `${costPrefix} ${amountText}, ${SUBSCRIPTION_TOOLTIP}` : `${costPrefix} ${cost?.toFixed(2)} dollars`;
+  const costName = noPrice
+    ? `${costPrefix}: no price`
+    : unpriced
+      ? `${amountName}, ${UNPRICED_TOOLTIP}`
+      : amountName;
 
   return (
     <>
@@ -272,7 +298,7 @@ function PaneContextUsage({ chatId, fallbackModel, blueprint }: { chatId: string
           style={{ color: 'var(--grey1)' }}
           aria-label={costName}
           title={costTooltip || undefined}
-        >{costText}</span>
+        >{noPrice ? <NoPrice /> : costText}</span>
       )}
     </>
   );

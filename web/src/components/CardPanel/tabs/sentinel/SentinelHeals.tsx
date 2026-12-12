@@ -1,7 +1,8 @@
 import type { SentinelHealView } from '../../../../types';
-import { formatAge, formatCost, formatExactTime } from '../../../../lib/format';
+import { formatAge, formatExactTime } from '../../../../lib/format';
 import { lineDiff, verifyLines, type DiffLine } from '../../../../lib/sentinel';
-import { CaretHeader, DetailLabel, Empty, ExpandRow, Pill, Table } from './SentinelParts';
+import { CapNote } from '../../../CapNote';
+import { CaretHeader, DetailLabel, Empty, ExpandRow, Pill, Spend, Table } from './SentinelParts';
 
 // Foreground text on the tint: the coloured --green/--red text fell below 3:1 in light palettes.
 const DIFF_STYLE: Record<DiffLine['kind'], { background?: string; mark: string }> = {
@@ -73,7 +74,9 @@ function HealDetail({ heal }: { heal: SentinelHealView }) {
       )}
       <div className="snt-narrow">
         <DetailLabel>Spend</DetailLabel>
-        <p className="snt-num">{formatCost(heal.spend_usd)}</p>
+        <p className="snt-num">
+          <Spend usd={heal.spend_usd} unpriced={heal.unpriced} />
+        </p>
       </div>
     </>
   );
@@ -89,7 +92,8 @@ function HealRow({ heal, defaultOpen }: { heal: SentinelHealView; defaultOpen: b
       cells={
         <>
           <td className="snt-mono" title={cause}>
-            {cause}
+            <div className="snt-clip">{cause}</div>
+            {heal.unpriced && <CapNote />}
           </td>
           <td>
             <Pill state={heal.stage} />
@@ -97,7 +101,9 @@ function HealRow({ heal, defaultOpen }: { heal: SentinelHealView; defaultOpen: b
           <td className="snt-num snt-right" title={formatExactTime(heal.created_at)}>
             {formatAge(heal.created_at)}
           </td>
-          <td className="snt-num snt-right snt-wide">{formatCost(heal.spend_usd)}</td>
+          <td className="snt-num snt-right snt-wide">
+            <Spend usd={heal.spend_usd} unpriced={heal.unpriced} />
+          </td>
         </>
       }
     >

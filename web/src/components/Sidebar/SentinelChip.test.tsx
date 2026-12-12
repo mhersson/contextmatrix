@@ -137,6 +137,28 @@ describe('SentinelChip', () => {
     expect(screen.getByText('five_hour 62% of 85%')).toBeInTheDocument();
     expect(screen.queryByText(/ of \$20\.00 today/)).toBeNull();
   });
+
+  it('notes under the daily line that the cap did not apply to usage with no price', async () => {
+    getMock.mockResolvedValue(info({ unpriced_today: true }));
+    const { unmount } = renderStrip();
+    fireEvent.click(await screen.findByRole('button', { name: /Sentinel/ }));
+    expect(screen.getByTestId('sentinel-cap-note')).toBeInTheDocument();
+    unmount();
+
+    getMock.mockResolvedValue(info());
+    renderStrip();
+    fireEvent.click(await screen.findByRole('button', { name: /Sentinel/ }));
+    expect(screen.getByText('$1.20 of $20.00 today')).toBeInTheDocument();
+    expect(screen.queryByTestId('sentinel-cap-note')).toBeNull();
+  });
+
+  it('has no cap note on Claude Code, where the daily line is not shown', async () => {
+    getMock.mockResolvedValue(info({ mode: 'claude_code', unpriced_today: true, windows: [{ window: 'five_hour', utilization: 0.62 }] }));
+    renderStrip();
+    fireEvent.click(await screen.findByRole('button', { name: /Sentinel/ }));
+    expect(screen.getByText('five_hour 62% of 85%')).toBeInTheDocument();
+    expect(screen.queryByTestId('sentinel-cap-note')).toBeNull();
+  });
 });
 
 describe('SentinelRailIcon', () => {

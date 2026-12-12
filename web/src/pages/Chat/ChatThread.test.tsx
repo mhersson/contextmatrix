@@ -151,6 +151,10 @@ describe('ChatThread subscription usage', () => {
     return <output aria-label="live">{`${live?.llmChannel}:${live?.subscriptionCostUsd}`}</output>;
   }
 
+  function UnpricedProbe() {
+    return <output aria-label="unpriced">{String(useChatLiveData('bp-1')?.hasUnpriced)}</output>;
+  }
+
   beforeEach(() => {
     vi.clearAllMocks();
     clearChatLiveData('bp-1');
@@ -198,6 +202,33 @@ describe('ChatThread subscription usage', () => {
       </>,
     );
     await waitFor(() => expect(screen.getByLabelText('live')).toHaveTextContent('claude_code:0.9'));
+  });
+
+  it.each([
+    ['chat', 'chat' as const],
+    ['blueprint', 'architect' as const],
+  ])('publishes the no-price flag a %s session update carries', async (_name, kind) => {
+    vi.mocked(api.getChat).mockResolvedValue({ ...session, kind });
+    stream({ sessionUpdate: { has_unpriced: true } });
+    render(
+      <>
+        <ChatThread sessionID="bp-1" embedded />
+        <UnpricedProbe />
+      </>,
+    );
+    await waitFor(() => expect(screen.getByLabelText('unpriced')).toHaveTextContent('true'));
+  });
+
+  it("publishes the session's stored flag before any update", async () => {
+    vi.mocked(api.getChat).mockResolvedValue({ ...session, kind: 'chat', has_unpriced: true });
+    stream({});
+    render(
+      <>
+        <ChatThread sessionID="bp-1" embedded />
+        <UnpricedProbe />
+      </>,
+    );
+    await waitFor(() => expect(screen.getByLabelText('unpriced')).toHaveTextContent('true'));
   });
 });
 

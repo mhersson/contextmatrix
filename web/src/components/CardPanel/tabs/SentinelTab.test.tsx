@@ -12,6 +12,7 @@ import type {
 } from '../../../types';
 import { MemoryRouter } from 'react-router';
 import { cardStatus, findingLabel, noteLabel, stateWord, type CardStatus } from '../../../lib/sentinel';
+import { UNPRICED_MARK } from '../../../lib/subscription';
 import { SentinelTab } from './SentinelTab';
 
 const bus = vi.hoisted(() => ({ handlers: new Map<string, (e: unknown) => void>() }));
@@ -521,6 +522,66 @@ describe('SentinelTab', () => {
       expect(rows).toHaveLength(2);
       expect(rows[0]).toHaveTextContent('$0.31');
       expect(rows[1]).toHaveTextContent('not dispatched within 7 days');
+    });
+  });
+
+  describe('usage with no price', () => {
+    const summary = async () => within(await screen.findByRole('group'));
+
+    it('reads a heal whose run had no price as "no price" and notes the cap on its row', async () => {
+      renderTab({ run, heals: [{ ...heal, spend_usd: 0, unpriced: true }] });
+      const detail = (await screen.findByText('The criteria were vague.')).closest('td')!;
+      expect(within(rowFor('gave_up')).getByTestId('sentinel-cap-note')).toBeInTheDocument();
+      expect(within(detail).queryByTestId('sentinel-cap-note')).toBeNull();
+      expect(within(detail).getByTestId('no-price')).toBeInTheDocument();
+      expect(within(rowFor('gave_up')).getByTestId('no-price')).toBeInTheDocument();
+      expect(within(rowFor('gave_up')).queryByText(/\$/)).toBeNull();
+      expect((await summary()).getByTestId('no-price')).toBeInTheDocument();
+    });
+
+    it('marks a heal spend with a priced part and notes the cap', async () => {
+      renderTab({ run, heals: [{ ...heal, unpriced: true }] });
+      await screen.findByText('The criteria were vague.');
+      expect(within(rowFor('gave_up')).getByTestId('sentinel-cap-note')).toBeInTheDocument();
+      expect(within(rowFor('gave_up')).getByText(`$0.42${UNPRICED_MARK}`)).toBeInTheDocument();
+      expect((await summary()).getByText(`$0.42${UNPRICED_MARK}`)).toBeInTheDocument();
+      expect(screen.queryByTestId('no-price')).toBeNull();
+    });
+
+    it('notes the cap on a collapsed older heal row, and only on that row', async () => {
+      renderTab({ run, heals: [heal, { ...heal, id: 2, cause: 'verify_failed', diagnosis: 'Older diagnosis.', unpriced: true }] });
+      await screen.findByText('The criteria were vague.');
+      expect(within(rowFor('verify_failed')).getByRole('button')).toHaveAttribute('aria-expanded', 'false');
+      expect(within(rowFor('verify_failed')).getByTestId('sentinel-cap-note')).toBeInTheDocument();
+      expect(within(rowFor('gave_up')).queryByTestId('sentinel-cap-note')).toBeNull();
+      expect(screen.getAllByTestId('sentinel-cap-note')).toHaveLength(1);
+    });
+
+    it('has no cap note, state or mark on a heal whose usage was priced', async () => {
+      renderTab({ run, heals: [heal, { ...heal, id: 2, cause: 'verify_failed', spend_usd: 0 }] });
+      await screen.findByText('The criteria were vague.');
+      fireEvent.click(rowFor('verify_failed'));
+      expect(screen.queryByTestId('sentinel-cap-note')).toBeNull();
+      expect(screen.queryByTestId('no-price')).toBeNull();
+      expect(screen.queryByText(new RegExp(UNPRICED_MARK))).toBeNull();
+    });
+
+    it('carries the cap note on an analysis row whose run had no price, and only there', async () => {
+      renderTab({
+        run: null,
+        analyses: [
+          { ...analysis(2, 'analysed', 'two findings', 0), unpriced: true },
+          analysis(1, 'analysed', 'one finding', 0.31),
+        ],
+      });
+      fireEvent.click(await screen.findByRole('tab', { name: /^Analyses/ }));
+      const [unpriced, priced] = bodyRows(within(panel()).getByRole('table'));
+      expect(within(unpriced).getByTestId('sentinel-cap-note')).toBeInTheDocument();
+      expect(within(unpriced).getByTestId('no-price')).toBeInTheDocument();
+      expect(within(priced).queryByTestId('sentinel-cap-note')).toBeNull();
+      expect(within(priced).queryByTestId('no-price')).toBeNull();
+      expect(priced).toHaveTextContent('$0.31');
+      expect((await summary()).getByText(`$0.31${UNPRICED_MARK}`)).toBeInTheDocument();
     });
   });
 

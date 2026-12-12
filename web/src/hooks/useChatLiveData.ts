@@ -9,6 +9,8 @@ export interface ChatLiveData {
   subscriptionCostUsd?: number;
   /** The session's LLM channel (`endpoint` | `claude_code`). */
   llmChannel?: string;
+  /** The session had usage with no price, which its cost leaves out. */
+  hasUnpriced?: boolean;
   promptTokens?: number;
   completionTokens?: number;
   cacheReadTokens?: number;
@@ -43,6 +45,7 @@ function shallowEqualLive(a: ChatLiveData | undefined, b: ChatLiveData): boolean
     a.estimatedCostUsd === b.estimatedCostUsd &&
     a.subscriptionCostUsd === b.subscriptionCostUsd &&
     a.llmChannel === b.llmChannel &&
+    a.hasUnpriced === b.hasUnpriced &&
     a.promptTokens === b.promptTokens &&
     a.completionTokens === b.completionTokens &&
     a.cacheReadTokens === b.cacheReadTokens &&

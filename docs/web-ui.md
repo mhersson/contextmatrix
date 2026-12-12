@@ -272,9 +272,11 @@ its label.
 - Clicking the chip opens a popover; Escape, a click outside it or moving
   focus out of it closes it.
 - The popover shows the state, then on the endpoint channel today's spend
-  against the daily cap ("$1.20 of $20.00 today"), or on Claude Code one line
-  per window that has not reset ("five_hour 62% of 85%", the window's use
-  against the headroom threshold), then the count of cards healed today.
+  against the daily cap ("$1.20 of $20.00 today", with "cost cap not applied:
+  no price" under it when some of today's usage had no price, which the spend
+  and the cap leave out), or on Claude Code one line per window that has not
+  reset ("five_hour 62% of 85%", the window's use against the headroom
+  threshold), then the count of cards healed today.
 - Viewers who may change settings, an admin in `multi` mode or anyone in
   `none` mode, also get a "Sentinel settings" link to `/admin/sentinel`.
 - The chip loads with the page and on every event-stream reconnect, and
@@ -289,9 +291,12 @@ its label.
   launched again, healed when the latest heal healed, watching, or not ours for
   a card this instance never launched), the heal attempts used against the cap,
   Sentinel's total spend on the card (heals and analyses) and the count of
-  friction findings. Below it, sub-tabs Heals, Findings, Analyses and PR, each
-  but PR with its count, show one compact table at a time. The tab opens on
-  Heals, or on Findings when the card has no heals; the choice is not kept.
+  friction findings. A Sentinel spend, in the summary or on a row, that leaves
+  out usage with no price (no provider cost and no known price) carries `†`,
+  or reads "no price" in place of $0. Below it, sub-tabs Heals, Findings,
+  Analyses and PR, each but PR with its count, show one compact table at a
+  time. The tab opens on Heals, or on Findings when the card has no heals; the
+  choice is not kept.
   The tables fit the 420 px rail: a cell too long for its column ends in an
   ellipsis with the full text in a tooltip, and an expanded row shows its cells
   in full.
@@ -301,7 +306,9 @@ its label.
     unknown" when it came with none, and its time, or that a human stopped it),
     then one row per heal or forward, newest first: the cause (for a forward,
     the card it came from), the stage and the age, plus the spend on the
-    600 px rail. A row expands to the diagnosis, a line diff of the card's
+    600 px rail; a heal whose runs had usage with no price carries "cost cap
+    not applied: no price" under its cause, in a quiet tone, open or closed.
+    A row expands to the diagnosis, a line diff of the card's
     `## Sentinel` section and of the verify change (additions on a green tint,
     removals on a red one, text in the foreground colour, long lines wrapped),
     the subtasks it retired, whether the rerun that followed its investigation
@@ -328,7 +335,9 @@ its label.
     admins in `multi` mode; a re-routed guidance finding shows its reason) and
     hard card, each with its title, text and evidence.
   - Analyses: each run analysis, newest first: its age, result (analysed,
-    failed, skipped, or analysing while open), reason and cost.
+    failed, skipped, or analysing while open), reason and cost. An analysis
+    whose run had usage with no price carries "cost cap not applied: no price"
+    under its reason.
   - PR: the project's standing guidance PR (a link to it, its state - open,
     changed outside Sentinel, merged or closed, shown only once CM has read the
     PR from GitHub - its file and its last push), then, when the project's
@@ -359,11 +368,14 @@ switches (Sentinel, Healing, Friction analysis, Analyse every run, Ecosystem
 issues), the daily
 spend cap in USD (endpoint channel), the investigation ceiling in USD per
 investigation, the analysis ceiling in USD (endpoint channel) and the
-subscription headroom threshold. The threshold is shown as a percent (85) and
-saved as a fraction (0.85). Healing and Friction analysis are disabled while
-Sentinel is off, Ecosystem issues while Sentinel is off (it turns ecosystem
-findings into prefilled GitHub issues or upstream cards), and Analyse every run
-while either Sentinel or Friction analysis is off. Turning Sentinel or Healing on starts fresh: runs launched
+subscription headroom threshold. Their hints say that on the endpoint channel
+the cap and the ceilings bind only on priced usage: usage with no provider
+cost and no known price adds nothing to the spend they count. The threshold
+is shown as a percent (85) and saved as a fraction (0.85). Healing and
+Friction analysis are disabled while Sentinel is off, Ecosystem issues while
+Sentinel is off (it turns ecosystem findings into prefilled GitHub issues or
+upstream cards), and Analyse every run while either Sentinel or Friction
+analysis is off. Turning Sentinel or Healing on starts fresh: runs launched
 before then are left for a human. Save shows the server's validation message
 inline and refreshes the sidebar chip; the footer names who last saved and when,
 once someone has.
@@ -488,7 +500,10 @@ once someone has.
   subscription usage reads "≈ $Y" when all of it does and
   "$X (≈ $Y subscription)" when mixed, with the same tooltip; a blueprint on
   Claude Code reads its whole spend as "≈ $Y", since the architect's figure
-  carries no basis. The Sessions page and the admin Chats page follow the same
+  carries no basis. A session that had usage with no provider cost and no
+  known price shows its cost even at $0: "no price" in place of $0, else the
+  amount followed by `†`, whose tooltip says the cost leaves that usage
+  out. The Sessions page and the admin Chats page follow the same
   rule. A long cost label yields with an ellipsis before the pane title does,
   and its tooltip holds the whole label. Once the view loads, the header's
   mode is the view's too, so a switch
@@ -499,10 +514,12 @@ once someone has.
   The admin
   Chats page lists every session's kind, mode and cap as the session row holds
   them. It also shows each session's cost; a blueprint's is the architect's
-  recorded spend. The architect's questions and gates show reply buttons under
-  the message. On a plain-language blueprint a prompt reads in plain words with
-  plain buttons (such as Continue anyway and Stop) that send the architect's
-  usual replies, and its technical text is folded under a Technical detail line.
+  recorded spend. A cost of $0 shows "-", or "no price" for a session whose
+  usage had no price. The architect's questions and gates show reply buttons
+  under the message. On a plain-language blueprint a prompt reads in plain
+  words with plain buttons (such as Continue anyway and Stop) that send the
+  architect's usual replies, and its technical text is folded under a
+  Technical detail line.
   A question's options are stacked full-width buttons showing the whole option
   text. The question bubble is tinted, with a 5px left bar and accent-bordered
   options in pink in the dark themes and a dusty rose to maroon in the light
@@ -811,7 +828,8 @@ dashboard.
   follows the one-cost rule: a chat's is the gateway's reported cost per turn,
   else CM's estimate from token counts; a blueprint's is the architect's
   recorded spend and "-" until one is recorded, never CM's estimate. A Claude
-  subscription share is labelled as in the pane header.
+  subscription share and usage with no price are labelled as in the pane
+  header.
   A long title or project list is cut to one line with an ellipsis, its full
   text in a tooltip, so the right-hand columns stay in view; on narrow screens
   the table scrolls sideways.

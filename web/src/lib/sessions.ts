@@ -1,6 +1,13 @@
 import type { ChatSession, ChatStatus, SessionKind } from '../types';
 import { formatCost } from './format';
-import { sessionCostText, sessionSubscriptionUSD } from './subscription';
+import {
+  NO_PRICE_TOOLTIP,
+  SUBSCRIPTION_TOOLTIP,
+  UNPRICED_MARK,
+  UNPRICED_TOOLTIP,
+  sessionCostText,
+  sessionSubscriptionUSD,
+} from './subscription';
 
 export type SessionsTab = SessionKind | 'playbooks';
 
@@ -46,10 +53,29 @@ export function sessionSubscriptionCostUSD(s: ChatSession): number {
   });
 }
 
-/** The session cost with its subscription share, by the same rule as the chat pane header. */
+/** "no price" stands in for the amount: the session's cost is $0 and leaves out usage that had no price. */
+export function sessionNoPrice(s: ChatSession): boolean {
+  return s.has_unpriced === true && sessionCostUSD(s) === 0;
+}
+
+/**
+ * The session cost with its subscription share, by the same rule as the chat pane header, marked † when it
+ * leaves out usage with no price. Check sessionNoPrice first: it stands in for a $0 amount.
+ */
 export function sessionCostLabel(s: ChatSession, fmt: (usd: number) => string): string | undefined {
   const v = sessionCostUSD(s);
-  return v === undefined ? undefined : sessionCostText(v, sessionSubscriptionCostUSD(s), fmt);
+  if (v === undefined) return undefined;
+  return `${sessionCostText(v, sessionSubscriptionCostUSD(s), fmt)}${s.has_unpriced ? UNPRICED_MARK : ''}`;
+}
+
+/** The tooltip of a session's cost cell; undefined for a plain amount. */
+export function sessionCostTitle(s: ChatSession): string | undefined {
+  if (sessionNoPrice(s)) return NO_PRICE_TOOLTIP;
+  const lines = [
+    sessionSubscriptionCostUSD(s) > 0 && SUBSCRIPTION_TOOLTIP,
+    s.has_unpriced && sessionCostUSD(s) !== undefined && UNPRICED_TOOLTIP,
+  ].filter((l): l is string => Boolean(l));
+  return lines.length > 0 ? lines.join('\n') : undefined;
 }
 
 export function formatSessionCost(s: ChatSession): string {
