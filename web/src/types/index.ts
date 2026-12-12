@@ -70,9 +70,11 @@ export interface Card {
   usage_breakdown?: UsageBucket[];
   /** Summed estimated cost of direct subtasks. Computed on read; absent when zero. */
   subtask_cost_usd?: number;
-  /** True when any direct subtask's cost includes rate-table-estimated buckets. */
+  /** True when any direct subtask holds an estimated bucket, older subscription buckets included. */
   subtask_cost_has_estimates?: boolean;
-  /** Each direct subtask's usage buckets, in card-id order. Computed on read; absent when none cost anything. */
+  /** True when any direct subtask holds usage with no price, which subtask_cost_usd leaves out. */
+  subtask_cost_has_unpriced?: boolean;
+  /** Each direct subtask's usage buckets, in card-id order. Computed on read; absent when no subtask has usage. */
   subtask_usage?: SubtaskUsage[];
   /** IDs of playbooks holding a card entry for this card. Computed on read. */
   in_playbooks?: string[];
@@ -111,10 +113,15 @@ export interface UsageBucket {
   cache_read_tokens?: number;
   cache_creation_tokens?: number;
   cost_usd: number;
-  cost_source: 'actual' | 'estimated';
+  /** `none` when nothing priced the usage: an unpriced bucket, or a subscription report without Claude Code's figure. */
+  cost_source: 'actual' | 'estimated' | 'none';
   counts_source?: 'collector' | 'self';
-  /** "subscription" for flat-rate Claude subscription usage, an API-equivalent estimate priced from the rate table; absent for metered usage. */
-  cost_basis?: 'subscription';
+  /**
+   * "subscription" for flat-rate Claude subscription usage, API-equivalent and not billed; "unpriced" for metered
+   * usage with neither a provider cost nor a published price, held at $0 outside the card's total; absent for
+   * priced metered usage.
+   */
+  cost_basis?: 'subscription' | 'unpriced';
 }
 
 export interface SubtaskUsage {

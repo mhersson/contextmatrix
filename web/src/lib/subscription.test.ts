@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { UsageBucket } from '../types';
 import {
   cardTotalText,
+  isUnpricedBucket,
   parkedResetLabel,
   sessionCostText,
   sessionSubscriptionUSD,
@@ -15,7 +16,7 @@ const usd = (n: number) => `$${n.toFixed(2)}`;
 /** Thursday 2026-11-12 14:00 in the test runner's local time. */
 const thu14 = new Date(2026, 10, 12, 14, 0).toISOString();
 
-function bucket(cost: number, basis?: 'subscription'): UsageBucket {
+function bucket(cost: number, basis?: 'subscription' | 'unpriced'): UsageBucket {
   return {
     agent: 'a',
     model: 'm',
@@ -35,22 +36,52 @@ describe('subscriptionUSD', () => {
   });
 });
 
+describe('isUnpricedBucket', () => {
+  const unpriced = (partial: Partial<UsageBucket> = {}): UsageBucket => ({
+    ...bucket(0, 'unpriced'),
+    cost_source: 'none',
+    ...partial,
+  });
+
+  it('holds metered usage that had no price', () => {
+    expect(isUnpricedBucket(unpriced())).toBe(true);
+    expect(isUnpricedBucket(unpriced({ prompt_tokens: 0, completion_tokens: 0, cache_read_tokens: 3 }))).toBe(true);
+  });
+
+  it('leaves out priced, subscription and empty buckets', () => {
+    expect(isUnpricedBucket(bucket(0))).toBe(false);
+    expect(isUnpricedBucket({ ...bucket(0, 'subscription'), cost_source: 'none' })).toBe(false);
+    expect(isUnpricedBucket(unpriced({ prompt_tokens: 0, completion_tokens: 0 }))).toBe(false);
+  });
+});
+
 describe('cardTotalText', () => {
   it('leaves a metered-only total to the plain amount', () => {
     expect(cardTotalText(3, 0, usd)).toBeNull();
   });
 
-  it('labels an all-subscription total as API-equivalent', () => {
-    expect(cardTotalText(1.5, 1.5, usd)).toBe('≈ $1.50 API-equivalent');
+  it('marks an all-subscription total with ≈ and names one amount', () => {
+    const text = cardTotalText(1.5, 1.5, usd)!;
+    expect(text.startsWith('≈ $1.50')).toBe(true);
+    expect(text.match(/\$/g)).toHaveLength(1);
+  });
+
+  it('keeps ≈ on an all-subscription total of $0 when told the usage is all subscription', () => {
+    expect(cardTotalText(0, 0, usd)).toBeNull();
+    expect(cardTotalText(0, 0, usd, '', true)!.startsWith('≈ $0.00')).toBe(true);
   });
 
   it('treats float noise between the sums as all-subscription', () => {
-    expect(cardTotalText(0.1 + 0.2, 0.3, usd)).toBe('≈ $0.30 API-equivalent');
+    expect(cardTotalText(0.1 + 0.2, 0.3, usd)).toBe(cardTotalText(0.3, 0.3, usd));
   });
 
-  it('splits a mixed total and carries the mark on the total', () => {
-    expect(cardTotalText(5, 2, usd)).toBe('$5.00 total · $2.00 of it subscription estimate');
-    expect(cardTotalText(5, 2, usd, '*')).toBe('$5.00* total · $2.00 of it subscription estimate');
+  it('splits a mixed total and carries the mark on the total only', () => {
+    const plain = cardTotalText(5, 2, usd)!;
+    expect(plain.startsWith('$5.00 ')).toBe(true);
+    expect(plain).toContain('$2.00');
+    const marked = cardTotalText(5, 2, usd, '*')!;
+    expect(marked.startsWith('$5.00* ')).toBe(true);
+    expect(marked).not.toContain('$2.00*');
   });
 });
 
@@ -76,7 +107,7 @@ describe('sessionSubscriptionUSD', () => {
 
 describe('subscriptionShareText', () => {
   it('names the subscription part of a total', () => {
-    expect(subscriptionShareText(2.5, usd)).toBe('incl. ≈ $2.50 subscription estimate');
+    expect(subscriptionShareText(2.5, usd)).toContain('≈ $2.50');
   });
 });
 

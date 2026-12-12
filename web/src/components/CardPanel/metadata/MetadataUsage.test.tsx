@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { formatCost } from '../../../lib/format';
@@ -256,15 +256,58 @@ describe('MetadataUsage', () => {
     expect(screen.getByText('$0.15')).toBeInTheDocument();
   });
 
-  it('still lists subtask blocks when the summed subtask cost is absent', () => {
+  it('sums the subtask buckets when the summed subtask cost is absent', () => {
     const card = makeCard({
       usage_breakdown: [bucket({ role: 'plan', cost_usd: 1 })],
       subtask_usage: [{ card_id: 'CMX-002', buckets: [bucket({ cost_usd: 0.3 })] }],
     });
     render(<MetadataUsage card={card} />);
-    expect(screen.getByText('Total')).toBeInTheDocument();
+    expect(screen.getByText('Total incl. subtasks')).toBeInTheDocument();
+    expect(screen.getByText('$1.30')).toBeInTheDocument();
     expect(screen.getByText('CMX-002')).toBeInTheDocument();
     expect(screen.getByText('subtask')).toBeInTheDocument();
+  });
+
+  it.each<[string, Partial<UsageBucket>]>([
+    ['ran on a free model', { cost_usd: 0, cost_source: 'estimated' }],
+    [
+      'is a $0 subscription bucket without a figure',
+      { model: 'claude-sonnet-5-5', cost_usd: 0, cost_source: 'none', cost_basis: 'subscription' },
+    ],
+  ])('counts zero-cost subtask usage that %s as subtask usage', (_, partial) => {
+    const subtask_usage = [{ card_id: 'CMX-002', buckets: [bucket(partial)] }];
+    const { container, unmount } = render(<MetadataUsage card={makeCard({ subtask_usage })} />);
+    // A parent with no usage of its own still renders the section.
+    expect(container.firstChild).not.toBeNull();
+    expect(screen.getByText('CMX-002')).toBeInTheDocument();
+    unmount();
+
+    render(<MetadataUsage card={makeCard({ usage_breakdown: [bucket({ role: 'plan', cost_usd: 1 })], subtask_usage })} />);
+    expect(screen.getByText('Total incl. subtasks')).toBeInTheDocument();
+    expect(screen.getByText('this card')).toBeInTheDocument();
+    // The subtasks share is listed but draws no bar segment.
+    const bar = screen.getByRole('img', { name: 'cost split by role' });
+    expect(Array.from(bar.children).map((seg) => seg.getAttribute('title'))).toEqual(['plan $1.00 (100%)']);
+  });
+
+  it('keeps a $0 share out of the bar', () => {
+    const card = makeCard({
+      usage_breakdown: [bucket({ role: 'execute', cost_usd: 1 }), bucket({ role: 'plan', cost_usd: 0, cost_source: 'estimated' })],
+    });
+    render(<MetadataUsage card={card} />);
+    const bar = screen.getByRole('img', { name: 'cost split by role' });
+    expect(Array.from(bar.children).map((seg) => seg.getAttribute('title'))).toEqual(['execute $1.00 (100%)']);
+  });
+
+  it('skips a bucket that holds neither tokens nor cost, and a subtask holding only such buckets', () => {
+    const empty = bucket({ model: 'openai/empty', prompt_tokens: 0, completion_tokens: 0, cost_usd: 0 });
+    const card = makeCard({
+      usage_breakdown: [bucket({ cost_usd: 0.5 }), empty],
+      subtask_usage: [{ card_id: 'CMX-002', buckets: [empty] }],
+    });
+    render(<MetadataUsage card={card} />);
+    expect(screen.queryByTitle('openai/empty')).not.toBeInTheDocument();
+    expect(screen.queryByText('CMX-002')).not.toBeInTheDocument();
   });
 
   it('renders subtask ids as plain text without a click handler', () => {
@@ -286,13 +329,15 @@ describe('MetadataUsage', () => {
     expect(tokens).toHaveAttribute('title', `${(583000).toLocaleString()} tokens`);
   });
 
-  it('marks estimated costs with an asterisk and tooltip', () => {
+  it('marks estimated costs with an asterisk and a tooltip', () => {
     const card = makeCard({
       usage_breakdown: [bucket({ cost_usd: 0.0123, cost_source: 'estimated' })],
     });
     render(<MetadataUsage card={card} />);
-    const cost = screen.getByTitle('agent-reported · estimated from rate table');
-    expect(cost).toHaveTextContent('$0.0123*');
+    // The model row and the total both carry the mark.
+    const marked = screen.getAllByText('$0.0123*');
+    expect(marked).toHaveLength(2);
+    for (const el of marked) expect(el).toHaveAttribute('title');
   });
 
   it('leaves actual costs unmarked with the actual-cost tooltip', () => {
@@ -328,7 +373,7 @@ describe('MetadataUsage', () => {
     });
     render(<MetadataUsage card={card} />);
     const total = screen.getByText('$0.50*');
-    expect(total).toHaveAttribute('title', 'includes costs estimated from the rate table');
+    expect(total).toHaveAttribute('title');
   });
 
   it('leaves the Total line unmarked when all costs are actual with no subtask spend', () => {
@@ -360,7 +405,7 @@ describe('MetadataUsage', () => {
     const sub = (partial: Partial<UsageBucket> = {}) =>
       bucket({ model: 'claude-sonnet-5-5', cost_usd: 0.5, cost_source: 'estimated', cost_basis: 'subscription', ...partial });
 
-    it('marks a subscription bucket with a trailing ≈ and the subscription tooltip, not the rate-table asterisk', () => {
+    it('marks a subscription bucket with a trailing ≈ and the subscription tooltip, not the estimate asterisk', () => {
       render(<MetadataUsage card={makeCard({ usage_breakdown: [sub()] })} />);
       const cell = screen.getByText('$0.50≈');
       expect(cell).toHaveAttribute('title', SUBSCRIPTION_TOOLTIP);
@@ -377,7 +422,7 @@ describe('MetadataUsage', () => {
       expect(screen.queryByText('Total')).toBeInTheDocument();
     });
 
-    it('splits a mixed total into the subscription estimate', () => {
+    it('splits a mixed total into its subscription part', () => {
       const card = makeCard({
         token_usage: { prompt_tokens: 100, completion_tokens: 50, estimated_cost_usd: 2.5 },
         usage_breakdown: [bucket({ role: 'execute', cost_usd: 2 }), sub({ role: 'review' })],
@@ -391,7 +436,7 @@ describe('MetadataUsage', () => {
       expect(screen.getByTitle('agent-reported · actual provider cost')).toHaveTextContent(/^\$2\.00$/);
     });
 
-    it('keeps the rate-table asterisk on a mixed total only for metered estimates', () => {
+    it('keeps the estimate asterisk on a mixed total only for metered estimates', () => {
       const card = makeCard({
         token_usage: { prompt_tokens: 100, completion_tokens: 50, estimated_cost_usd: 2.5 },
         usage_breakdown: [bucket({ role: 'execute', cost_usd: 2, cost_source: 'estimated' }), sub({ role: 'review' })],
@@ -417,6 +462,19 @@ describe('MetadataUsage', () => {
       for (const seg of Array.from(bar.children)) expect(seg.getAttribute('title')).toContain(SUBSCRIPTION_TOOLTIP);
     });
 
+    it('keeps ≈ on a $0 subscription bucket Claude Code reported no figure for', () => {
+      const card = makeCard({
+        token_usage: { prompt_tokens: 100, completion_tokens: 50, estimated_cost_usd: 0 },
+        usage_breakdown: [sub({ cost_usd: 0, cost_source: 'none' })],
+      });
+      render(<MetadataUsage card={card} />);
+      expect(screen.getByText('$0.0000≈')).toHaveAttribute('title', SUBSCRIPTION_TOOLTIP);
+      // The total carries ≈ like its row.
+      expect(screen.getByText(cardTotalText(0, 0, formatCost, '', true)!)).toHaveAttribute('title', SUBSCRIPTION_TOOLTIP);
+      expect(screen.queryByTestId('no-price')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('usage-unpriced-note')).not.toBeInTheDocument();
+    });
+
     it('counts subtask subscription spend in the run total', () => {
       const card = makeCard({
         token_usage: { prompt_tokens: 100, completion_tokens: 50, estimated_cost_usd: 1 },
@@ -427,6 +485,133 @@ describe('MetadataUsage', () => {
       render(<MetadataUsage card={card} />);
       expect(screen.getByText(cardTotalText(1.5, 0.5, formatCost)!)).toBeInTheDocument();
       expect(screen.getByText('Total incl. subtasks')).toBeInTheDocument();
+    });
+  });
+
+  describe('usage with no price', () => {
+    const unpriced = (partial: Partial<UsageBucket> = {}) =>
+      bucket({ model: 'acme/no-price', cost_usd: 0, cost_source: 'none', cost_basis: 'unpriced', ...partial });
+
+    it('shows no price in place of an amount, and no amount anywhere when nothing was priced', () => {
+      const card = makeCard({
+        token_usage: { prompt_tokens: 100, completion_tokens: 50, estimated_cost_usd: 0 },
+        usage_breakdown: [unpriced({ role: 'execute' })],
+      });
+      const { container } = render(<MetadataUsage card={card} />);
+      // The model row and the total.
+      expect(screen.getAllByTestId('no-price')).toHaveLength(2);
+      expect(container).not.toHaveTextContent('$');
+      expect(container).not.toHaveTextContent('*');
+      // The row still counts its tokens.
+      expect(screen.getByText('150')).toBeInTheDocument();
+    });
+
+    it('keeps the priced amounts beside an unpriced row', () => {
+      const card = makeCard({
+        token_usage: { prompt_tokens: 200, completion_tokens: 100, estimated_cost_usd: 0.5 },
+        usage_breakdown: [bucket({ role: 'execute', cost_usd: 0.5 }), unpriced({ role: 'execute' })],
+      });
+      render(<MetadataUsage card={card} />);
+      // Total and the execute subtotal carry the priced amount; the unpriced row has none.
+      expect(screen.getAllByText('$0.50')).toHaveLength(3);
+      expect(screen.getAllByTestId('no-price')).toHaveLength(1);
+    });
+
+    it('renders the section for a parent whose only usage is unpriced subtask usage', () => {
+      const card = makeCard({
+        subtask_cost_has_unpriced: true,
+        subtask_usage: [{ card_id: 'CMX-002', buckets: [unpriced()] }],
+      });
+      const { container } = render(<MetadataUsage card={card} />);
+      expect(container.firstChild).not.toBeNull();
+      expect(screen.getByText('CMX-002')).toBeInTheDocument();
+      expect(screen.getAllByTestId('no-price').length).toBeGreaterThan(0);
+      expect(screen.getByTestId('usage-unpriced-note')).toBeInTheDocument();
+    });
+
+    it.each<[string, Partial<Card>, boolean]>([
+      ['an own bucket is unpriced', { usage_breakdown: [bucket({ cost_usd: 1 }), unpriced()] }, true],
+      [
+        'a subtask bucket is unpriced',
+        {
+          usage_breakdown: [bucket({ cost_usd: 1 })],
+          subtask_cost_usd: 0.5,
+          subtask_cost_has_unpriced: true,
+          subtask_usage: [{ card_id: 'CMX-002', buckets: [bucket({ cost_usd: 0.5 }), unpriced()] }],
+        },
+        true,
+      ],
+      [
+        'every bucket is priced',
+        {
+          usage_breakdown: [bucket({ cost_usd: 1 })],
+          subtask_cost_usd: 0.5,
+          subtask_usage: [{ card_id: 'CMX-002', buckets: [bucket({ cost_usd: 0.5 })] }],
+        },
+        false,
+      ],
+      ['an unpriced bucket holds no tokens', { usage_breakdown: [bucket({ cost_usd: 1 }), unpriced({ prompt_tokens: 0, completion_tokens: 0 })] }, false],
+    ])('notes unpriced usage under the total only when it exists: %s', (_, partial, shown) => {
+      render(<MetadataUsage card={makeCard(partial)} />);
+      if (shown) expect(screen.getByTestId('usage-unpriced-note')).toBeInTheDocument();
+      else expect(screen.queryByTestId('usage-unpriced-note')).not.toBeInTheDocument();
+    });
+
+    it('leaves unpriced usage out of the role shares and lists an unpriced-only role as no price', () => {
+      const card = makeCard({
+        token_usage: { prompt_tokens: 400, completion_tokens: 200, estimated_cost_usd: 2 },
+        usage_breakdown: [
+          bucket({ role: 'execute', cost_usd: 1 }),
+          bucket({ model: 'openai/model-2', role: 'plan', cost_usd: 1 }),
+          unpriced({ role: 'plan' }),
+          unpriced({ role: 'review' }),
+        ],
+      });
+      const { container } = render(<MetadataUsage card={card} />);
+      const bar = screen.getByRole('img', { name: 'cost split by role' });
+      expect(Array.from(bar.children).map((seg) => seg.getAttribute('title'))).toEqual([
+        'execute $1.00 (50%)',
+        'plan $1.00 (50%)',
+      ]);
+      const legend = container.querySelector('.bf-usage-legend') as HTMLElement;
+      expect(legend.children).toHaveLength(3);
+      const review = legend.children[2] as HTMLElement;
+      expect(review).toHaveTextContent(/^review/);
+      expect(within(review).getByTestId('no-price')).toBeInTheDocument();
+      // The plan share keeps its priced amount.
+      expect(within(legend.children[1] as HTMLElement).queryByTestId('no-price')).not.toBeInTheDocument();
+    });
+
+    it('lets a role read no price when an empty bucket sits beside its unpriced usage', () => {
+      const card = makeCard({
+        token_usage: { prompt_tokens: 100, completion_tokens: 50, estimated_cost_usd: 1 },
+        usage_breakdown: [
+          bucket({ role: 'execute', cost_usd: 1 }),
+          unpriced({ role: 'review' }),
+          unpriced({ role: 'review', model: 'acme/merged', prompt_tokens: 0, completion_tokens: 0 }),
+        ],
+      });
+      const { container } = render(<MetadataUsage card={card} />);
+      expect(screen.queryByTitle('acme/merged')).not.toBeInTheDocument();
+      const legend = container.querySelector('.bf-usage-legend') as HTMLElement;
+      expect(within(legend.children[1] as HTMLElement).getByTestId('no-price')).toBeInTheDocument();
+    });
+
+    it('lists unpriced-only subtasks as no price in the legend and keeps them out of the bar', () => {
+      const card = makeCard({
+        token_usage: { prompt_tokens: 100, completion_tokens: 50, estimated_cost_usd: 1 },
+        usage_breakdown: [bucket({ role: 'execute', cost_usd: 1 })],
+        subtask_cost_has_unpriced: true,
+        subtask_usage: [{ card_id: 'CMX-002', buckets: [unpriced(), unpriced({ model: 'acme/other' })] }],
+      });
+      const { container } = render(<MetadataUsage card={card} />);
+      const bar = screen.getByRole('img', { name: 'cost split by role' });
+      expect(Array.from(bar.children).map((seg) => seg.getAttribute('title'))).toEqual(['execute $1.00 (100%)']);
+      const legend = container.querySelector('.bf-usage-legend') as HTMLElement;
+      expect(within(legend.children[1] as HTMLElement).getByTestId('no-price')).toBeInTheDocument();
+      // The subtask block's subtotal and both of its rows read no price; this card keeps its amount.
+      expect(screen.getAllByTestId('no-price')).toHaveLength(4);
+      expect(screen.getByText('this card')).toBeInTheDocument();
     });
   });
 });

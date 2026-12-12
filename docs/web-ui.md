@@ -61,14 +61,22 @@ Every view updates live from one Server-Sent Events stream per tab
   shown when there is more than one share; this card's buckets grouped under
   role headers with the step words (seat, moderator, gate, ...) and, over two
   or more rows, the role subtotal;
-  then one block per costed subtask with its card id (click to open) and
+  then one block per subtask with usage, with its card id (click to open) and
   model rows. Colour means role and nothing else. `*` marks amounts that
-  include rate-table estimates; `≈` marks Claude subscription usage, Claude
-  Code's API-equivalent figure, with the tooltip
-  "API-equivalent estimate at list price; billed by the Claude subscription".
-  A total that holds subscription usage reads "$X total · $Y of it
-  subscription estimate", or "≈ $Y API-equivalent" when all of it is. Roles come from the phase the
-  agent reports on `report_usage`; buckets written before roles existed, or
+  include costs estimated from a published price; `≈` marks Claude
+  subscription usage, Claude Code's API-equivalent figure, with the tooltip
+  "API-equivalent cost, not billed: the Claude subscription covers this
+  usage". A subscription row Claude Code reported no figure for reads `$0`
+  with `≈`. A total that holds subscription usage reads "$X total · $Y of it
+  API-equivalent, not billed", or "≈ $Y API-equivalent" when all of it is.
+  Metered usage with neither a provider cost nor a published price shows
+  "no price" in place of an amount: it adds nothing to any amount, and a
+  legend share, subtotal or total with only such usage reads "no price". The
+  bar draws only shares that cost something. When any of the card's or its
+  subtasks' usage had no price, a note under the total says it is left out
+  of the total and of any cost cap. A parent whose only usage is in its
+  subtasks shows the section whatever that usage cost.
+  Roles come from the phase the agent reports on `report_usage`; buckets written before roles existed, or
   reported with no phase (chat-driven cards), show as `other`. That spend cannot be
   re-attributed, so there is no migration.
 - **Card timers**: while an agent holds a card in a state where work happens
@@ -129,11 +137,12 @@ Drag-to-reorder rules:
   activity feed and a top-cards panel. With more than one boards repository the
   projects table and the sidebar group projects by repository. The totals keep
   Claude subscription estimates in: a cost tile's tooltip names that part
-  ("$X incl. ≈ $Y subscription estimate"), and a cost tile, a model row or a
+  ("$X incl. ≈ $Y API-equivalent"), and a cost tile, a model row or a
   top-cards or projects row with a subscription part carries `≈`. On the Cost
   tile `≈` then stands alone; without a subscription part the tile marks
   rate-table estimates with `*`. Every `≈` carries the tooltip
-  "API-equivalent estimate at list price; billed by the Claude subscription".
+  "API-equivalent cost, not billed: the Claude subscription covers this
+  usage".
 
 ## Execution console
 

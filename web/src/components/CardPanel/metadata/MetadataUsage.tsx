@@ -3,8 +3,10 @@ import type { Card, UsageBucket } from '../../../types';
 import { formatCost, formatTokens } from '../../../lib/format';
 import {
   SUBSCRIPTION_TOOLTIP,
+  bucketHasUsage,
   cardTotalText,
   isSubscriptionBucket,
+  isUnpricedBucket,
   markTitle,
   subscriptionUSD,
 } from '../../../lib/subscription';
@@ -36,6 +38,15 @@ const STEP_WORD: Record<string, string> = {
   verify_propose: 'verify',
 };
 
+const ESTIMATE_TITLE = 'includes costs estimated from a published price';
+const NO_PRICE_TITLE = 'no price: no provider cost and no published price';
+
+const COST_SOURCE_WORD: Record<UsageBucket['cost_source'], string> = {
+  actual: 'actual provider cost',
+  estimated: 'estimated from a published price',
+  none: 'no cost reported',
+};
+
 const GRID =
   'grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-3 gap-y-1 text-[12px] text-[var(--fg)]';
 
@@ -45,8 +56,10 @@ interface Segment {
   color: string;
   cost: number;
   hatch: boolean;
-  /** '≈' over subscription spend, '*' over rate-table estimates, else ''. */
+  /** '≈' over subscription spend, '*' over costs estimated from a published price, else ''. */
   mark: string;
+  /** All of the share's usage had no price: listed as "no price". */
+  unpriced: boolean;
 }
 
 function roleWord(role: string): string {
@@ -69,9 +82,13 @@ function bucketsEstimated(buckets: UsageBucket[]): boolean {
   return buckets.some((b) => b.cost_source === 'estimated');
 }
 
-/** Rate-table estimates only: subscription buckets are estimated too, but carry their own mark. */
+/** Published-price estimates only: older subscription buckets are estimated too, but carry their own mark. */
 function meteredEstimated(buckets: UsageBucket[]): boolean {
   return bucketsEstimated(buckets.filter((b) => !isSubscriptionBucket(b)));
+}
+
+function allUnpriced(buckets: UsageBucket[]): boolean {
+  return buckets.length > 0 && buckets.every(isUnpricedBucket);
 }
 
 function costMark(buckets: UsageBucket[]): string {
@@ -84,10 +101,38 @@ function share(cost: number, total: number): string {
   return pct < 0.5 ? '<1%' : `${Math.round(pct)}%`;
 }
 
+/** Stands in for an amount where the usage had no price. */
+function NoPrice() {
+  return (
+    <span className="bf-usage-noprice" data-testid="no-price">
+      no price
+    </span>
+  );
+}
+
+/** A summed amount with its mark, or "no price" when every bucket under it had none. */
+function SumAmount({ buckets, cost }: { buckets: UsageBucket[]; cost: number }) {
+  if (allUnpriced(buckets)) {
+    return (
+      <span className="bf-usage-amt" title={NO_PRICE_TITLE}>
+        <NoPrice />
+      </span>
+    );
+  }
+  const mark = costMark(buckets);
+  return (
+    <span className="bf-usage-amt" title={markTitle(mark)}>
+      {formatCost(cost)}
+      {mark}
+    </span>
+  );
+}
+
 function BucketRow({ bucket: b, indent = false }: { bucket: UsageBucket; indent?: boolean }) {
   const tokens = b.prompt_tokens + b.completion_tokens;
   const model = b.model || '(unknown)';
   const slash = model.indexOf('/');
+  const counts = b.counts_source === 'collector' ? 'measured (collector-reported)' : 'agent-reported';
   return (
     <>
       <span className={`font-mono truncate${indent ? ' pl-[13px]' : ''}`} title={model}>
@@ -110,13 +155,12 @@ function BucketRow({ bucket: b, indent = false }: { bucket: UsageBucket; indent?
         <span className="text-right tabular-nums" title={SUBSCRIPTION_TOOLTIP}>
           {formatCost(b.cost_usd)}≈
         </span>
+      ) : isUnpricedBucket(b) ? (
+        <span className="text-right" title={`${counts} · ${NO_PRICE_TITLE}`}>
+          <NoPrice />
+        </span>
       ) : (
-        <span
-          className="text-right tabular-nums"
-          title={`${
-            b.counts_source === 'collector' ? 'measured (collector-reported)' : 'agent-reported'
-          } · ${b.cost_source === 'actual' ? 'actual provider cost' : 'estimated from rate table'}`}
-        >
+        <span className="text-right tabular-nums" title={`${counts} · ${COST_SOURCE_WORD[b.cost_source]}`}>
           {formatCost(b.cost_usd)}
           {b.cost_source === 'estimated' ? '*' : ''}
         </span>
@@ -131,20 +175,29 @@ function BucketRow({ bucket: b, indent = false }: { bucket: UsageBucket; indent?
  * this card's buckets grouped under role headers, then one block per costed
  * subtask. A header shows a subtotal only over two or more rows; a single
  * row already carries the amount in the same column. Color means role and
- * nothing else. Renders nothing when there is neither a breakdown nor
- * subtask spend.
+ * nothing else. Usage with no price reads "no price" and stays out of every
+ * amount and share; the bar draws only shares that cost something. Renders
+ * nothing when there is neither a breakdown nor subtask usage.
  */
 export function MetadataUsage({ card, onSubtaskClick }: MetadataUsageProps) {
-  const buckets = card.usage_breakdown ?? [];
+  const buckets = (card.usage_breakdown ?? []).filter(bucketHasUsage);
   const ownCost = card.token_usage?.estimated_cost_usd ?? bucketsCost(buckets);
-  const subtaskCost = card.subtask_cost_usd ?? 0;
+  const subtasks = (card.subtask_usage ?? [])
+    .map((s) => ({ ...s, buckets: s.buckets.filter(bucketHasUsage) }))
+    .filter((s) => s.buckets.length > 0);
+  const subtaskBuckets = subtasks.flatMap((s) => s.buckets);
+  const subtaskCost = card.subtask_cost_usd ?? bucketsCost(subtaskBuckets);
   const total = ownCost + subtaskCost;
-  if (buckets.length === 0 && subtaskCost === 0) {
+  // Subtask usage counts whatever it cost: $0 and unpriced usage still belong on the card.
+  const subtaskUsage = subtaskCost > 0 || subtaskBuckets.length > 0;
+  if (buckets.length === 0 && !subtaskUsage) {
     return null;
   }
+  const allBuckets = [...buckets, ...subtaskBuckets];
+  const hasUnpriced = (card.subtask_cost_has_unpriced ?? false) || allBuckets.some(isUnpricedBucket);
+  const totalUnpriced = total === 0 && allUnpriced(allBuckets);
+  const zeroSubscriptionOnly = total === 0 && allBuckets.length > 0 && allBuckets.every(isSubscriptionBucket);
 
-  const subtasks = card.subtask_usage ?? [];
-  const subtaskBuckets = subtasks.flatMap((s) => s.buckets);
   const subtaskSubscription = subtaskCost > 0 ? subscriptionUSD(subtaskBuckets) : 0;
   const subscription = subscriptionUSD(buckets) + subtaskSubscription;
 
@@ -156,7 +209,7 @@ export function MetadataUsage({ card, onSubtaskClick }: MetadataUsageProps) {
     meteredEstimated(buckets) ||
     (buckets.length === 0 && ownCost > 0) ||
     (subtaskCost > 0 && subtaskMetered);
-  const totalText = cardTotalText(total, subscription, formatCost, hasEstimates ? '*' : '');
+  const totalText = cardTotalText(total, subscription, formatCost, hasEstimates ? '*' : '', zeroSubscriptionOnly);
 
   const groups = groupBucketsByRole(buckets);
   const segments: Segment[] = groups.map((g) => ({
@@ -166,6 +219,7 @@ export function MetadataUsage({ card, onSubtaskClick }: MetadataUsageProps) {
     cost: g.cost,
     hatch: false,
     mark: costMark(g.buckets),
+    unpriced: allUnpriced(g.buckets),
   }));
   if (buckets.length === 0 && ownCost > 0) {
     segments.push({
@@ -175,9 +229,10 @@ export function MetadataUsage({ card, onSubtaskClick }: MetadataUsageProps) {
       cost: ownCost,
       hatch: false,
       mark: '*',
+      unpriced: false,
     });
   }
-  if (subtaskCost > 0) {
+  if (subtaskUsage) {
     segments.push({
       key: 'subtasks',
       word: 'subtasks',
@@ -185,10 +240,12 @@ export function MetadataUsage({ card, onSubtaskClick }: MetadataUsageProps) {
       cost: subtaskCost,
       hatch: true,
       mark: subtaskSubscription > 0 ? '≈' : (card.subtask_cost_has_estimates ?? false) ? '*' : '',
+      unpriced: subtaskCost === 0 && allUnpriced(subtaskBuckets),
     });
   }
   const showSplit = total > 0 && segments.length > 1;
-  const totalLabel = `Total${subtaskCost > 0 ? ' incl. subtasks' : ''}`;
+  const barSegments = segments.filter((s) => s.cost > 0);
+  const totalLabel = `Total${subtaskUsage ? ' incl. subtasks' : ''}`;
 
   return (
     <section className="bf-aside-section">
@@ -197,13 +254,16 @@ export function MetadataUsage({ card, onSubtaskClick }: MetadataUsageProps) {
         <div className={GRID}>
           <span className="truncate font-semibold">{totalLabel}</span>
           <span aria-hidden="true" />
-          <span
-            className="text-right tabular-nums font-semibold"
-            title={hasEstimates ? 'includes costs estimated from the rate table' : undefined}
-          >
-            {formatCost(total)}
-            {hasEstimates ? '*' : ''}
-          </span>
+          {totalUnpriced ? (
+            <span className="text-right" title={NO_PRICE_TITLE}>
+              <NoPrice />
+            </span>
+          ) : (
+            <span className="text-right tabular-nums font-semibold" title={hasEstimates ? ESTIMATE_TITLE : undefined}>
+              {formatCost(total)}
+              {hasEstimates ? '*' : ''}
+            </span>
+          )}
         </div>
       ) : (
         // The labelled total is too wide for the amount column; it wraps under the label.
@@ -211,21 +271,22 @@ export function MetadataUsage({ card, onSubtaskClick }: MetadataUsageProps) {
           <span className="font-semibold">{totalLabel}</span>
           <span
             className="ml-auto text-right tabular-nums font-semibold"
-            title={
-              hasEstimates
-                ? `${SUBSCRIPTION_TOOLTIP}\n* includes costs estimated from the rate table`
-                : SUBSCRIPTION_TOOLTIP
-            }
+            title={hasEstimates ? `${SUBSCRIPTION_TOOLTIP}\n* ${ESTIMATE_TITLE}` : SUBSCRIPTION_TOOLTIP}
           >
             {totalText}
           </span>
         </div>
       )}
+      {hasUnpriced && (
+        <p className="bf-usage-note" data-testid="usage-unpriced-note">
+          Some usage has no price: it is left out of this total and of any cost cap.
+        </p>
+      )}
 
       {showSplit && (
         <>
           <div className="bf-usage-bar" role="img" aria-label="cost split by role">
-            {segments.map((s) => (
+            {barSegments.map((s) => (
               <span
                 key={s.key}
                 className={`bf-usage-seg${s.hatch ? ' bf-usage-seg--hatch' : ''}`}
@@ -245,10 +306,16 @@ export function MetadataUsage({ card, onSubtaskClick }: MetadataUsageProps) {
                   aria-hidden="true"
                 />
                 <span className="text-[var(--grey2)]">{s.word}</span>
-                <span className="tabular-nums" title={markTitle(s.mark)}>
-                  {formatCost(s.cost)}
-                  {s.mark}
-                </span>
+                {s.unpriced ? (
+                  <span title={NO_PRICE_TITLE}>
+                    <NoPrice />
+                  </span>
+                ) : (
+                  <span className="tabular-nums" title={markTitle(s.mark)}>
+                    {formatCost(s.cost)}
+                    {s.mark}
+                  </span>
+                )}
               </span>
             ))}
           </div>
@@ -257,14 +324,11 @@ export function MetadataUsage({ card, onSubtaskClick }: MetadataUsageProps) {
 
       {buckets.length > 0 && (
         <>
-          {subtaskCost > 0 && (
+          {subtaskUsage && (
             <div className="bf-usage-card bf-usage-card--own">
               <span className="bf-usage-id">{card.id}</span>
               <span className="bf-usage-kind">this card</span>
-              <span className="bf-usage-amt" title={markTitle(costMark(buckets))}>
-                {formatCost(ownCost)}
-                {costMark(buckets)}
-              </span>
+              <SumAmount buckets={buckets} cost={ownCost} />
             </div>
           )}
           <div className={GRID}>
@@ -291,12 +355,7 @@ export function MetadataUsage({ card, onSubtaskClick }: MetadataUsageProps) {
                       {roleWord(g.role)}
                     </span>
                     {steps.length > 0 && <span className="bf-usage-steps">{steps.join(', ')}</span>}
-                    {g.buckets.length > 1 && (
-                      <span className="bf-usage-amt" title={markTitle(costMark(g.buckets))}>
-                        {formatCost(g.cost)}
-                        {costMark(g.buckets)}
-                      </span>
-                    )}
+                    {g.buckets.length > 1 && <SumAmount buckets={g.buckets} cost={g.cost} />}
                   </div>
                   {g.buckets.map((b, i) => (
                     <BucketRow key={`${b.model}:${i}`} bucket={b} indent />
@@ -323,12 +382,7 @@ export function MetadataUsage({ card, onSubtaskClick }: MetadataUsageProps) {
               <span className="bf-usage-id">{s.card_id}</span>
             )}
             <span className="bf-usage-kind">subtask</span>
-            {s.buckets.length > 1 && (
-              <span className="bf-usage-amt" title={markTitle(costMark(s.buckets))}>
-                {formatCost(bucketsCost(s.buckets))}
-                {costMark(s.buckets)}
-              </span>
-            )}
+            {s.buckets.length > 1 && <SumAmount buckets={s.buckets} cost={bucketsCost(s.buckets)} />}
           </div>
           <div className={GRID}>
             {s.buckets.map((b, i) => (

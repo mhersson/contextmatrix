@@ -1418,7 +1418,7 @@ omitted when zero or empty; the rest are always present.
 | `usage_breakdown?`                                              | object[]                | Per `(agent, model, role, cost_basis)` buckets: `{agent, model, role?, steps?, prompt_tokens, completion_tokens, cache_read_tokens?, cache_creation_tokens?, cost_usd, cost_source, counts_source?, cost_basis?}`; `cost_source` is `actual`, `estimated` or `none`, `cost_basis` is `subscription` or `unpriced` (see [usage breakdown](data-model.md#usage-breakdown)) |
 | `subtask_cost_usd?`, `subtask_cost_has_estimates?`              | float, bool             | Computed on `GET .../cards/{id}` only                                                                                                                               |
 | `subtask_cost_has_unpriced?`                                    | bool                    | Computed on `GET .../cards/{id}` only: a direct subtask holds `unpriced` usage, which `subtask_cost_usd` leaves out                                                 |
-| `subtask_usage?`                                                | object[]                | Computed on `GET .../cards/{id}` only: `{card_id, buckets}` per costed direct subtask, in id order                                                                  |
+| `subtask_usage?`                                                | object[]                | Computed on `GET .../cards/{id}` only: `{card_id, buckets}` per direct subtask with usage, in id order                                                              |
 | `park_resets_at?`                                               | RFC 3339                | Computed on read while `worker_status` is `parked`: when the subscription usage limit that parked the run resets                                                    |
 | `in_playbooks?`                                                 | string[]                | Computed on read                                                                                                                                                    |
 | `created`, `updated`                                            | RFC 3339                |                                                                                                                                                                     |
@@ -1426,9 +1426,10 @@ omitted when zero or empty; the rest are always present.
 
 ### GET /api/projects/{project}/cards/{id}
 
-Returns a single card. `subtask_cost_usd` and `subtask_usage` are present
-here for a card with costed direct subtasks - computed on read, omitted when
-zero - and absent from list responses.
+Returns a single card. `subtask_cost_usd` is present here when the card's
+direct subtasks cost something, and `subtask_usage` when any of them has
+usage, priced or not. Both are computed on read and absent from list
+responses.
 
 ### Card list query parameters
 

@@ -1122,8 +1122,8 @@ A subscription usage limit parks work and never falls back to the endpoint.
   key `token_costs` rows on the Claude Code IDs you run.
 - Card usage lands in buckets of its own (see
   [data model](data-model.md#usage-breakdown)) and a chat keeps its
-  subscription part in `subscription_cost_usd`. The UI labels both as
-  API-equivalent estimates (see [web UI](web-ui.md#board-view)), and the
+  subscription part in `subscription_cost_usd`. The UI labels both
+  API-equivalent and not billed (see [web UI](web-ui.md#board-view)), and the
   dashboard reports the subscription part beside each total (see the
   [API reference](api-reference.md#get-apiprojectsprojectdashboard)).
 - Prometheus counts the card figure on
