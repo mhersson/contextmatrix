@@ -151,6 +151,7 @@ type cardSentinelHeal struct {
 	Change     *cardSentinelChange `json:"change,omitempty"`
 	Dropped    []string            `json:"dropped"`
 	SpendUSD   float64             `json:"spend_usd"`
+	Unpriced   bool                `json:"unpriced,omitempty"`
 	CreatedAt  string              `json:"created_at"`
 	UpdatedAt  string              `json:"updated_at"`
 }
@@ -161,6 +162,7 @@ type cardSentinelAnalysis struct {
 	Stage     string  `json:"stage"`
 	Reason    string  `json:"reason"`
 	SpendUSD  float64 `json:"spend_usd"`
+	Unpriced  bool    `json:"unpriced,omitempty"`
 	CreatedAt string  `json:"created_at"`
 }
 
@@ -195,7 +197,7 @@ type cardSentinelFinding struct {
 func healView(h state.Heal) cardSentinelHeal {
 	v := cardSentinelHeal{
 		ID: h.ID, Kind: h.Kind, Cause: h.Cause, Stage: h.Stage, Reason: h.Reason,
-		SourceCard: h.SourceCard, Dropped: append([]string{}, h.Dropped...), SpendUSD: h.SpendUSD,
+		SourceCard: h.SourceCard, Dropped: append([]string{}, h.Dropped...), SpendUSD: h.SpendUSD, Unpriced: h.Unpriced,
 		CreatedAt: h.CreatedAt.UTC().Format(time.RFC3339),
 		UpdatedAt: h.UpdatedAt.UTC().Format(time.RFC3339),
 	}
@@ -331,7 +333,7 @@ func (h *sentinelHandlers) cardRun(w http.ResponseWriter, r *http.Request) {
 	analysisViews := make([]cardSentinelAnalysis, 0, len(analyses))
 	for _, a := range analyses {
 		analysisViews = append(analysisViews, cardSentinelAnalysis{
-			ID: a.ID, RunID: a.RunID, Stage: a.Stage, Reason: a.Reason, SpendUSD: a.SpendUSD,
+			ID: a.ID, RunID: a.RunID, Stage: a.Stage, Reason: a.Reason, SpendUSD: a.SpendUSD, Unpriced: a.Unpriced,
 			CreatedAt: a.CreatedAt.UTC().Format(time.RFC3339),
 		})
 	}

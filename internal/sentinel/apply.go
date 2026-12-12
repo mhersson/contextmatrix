@@ -39,6 +39,10 @@ func (c *Controller) apply(ctx context.Context, h *state.Heal, card *board.Card,
 		return err
 	}
 
+	// The written card lacks the subtask rollup only GetCard adds; both relaunch
+	// bases count it.
+	written.SubtaskCostUSD, written.SubtaskUsage = card.SubtaskCostUSD, card.SubtaskUsage
+
 	return c.relaunch(ctx, h, written, run, plan)
 }
 

@@ -1108,8 +1108,11 @@ Sentinel's status and stored settings.
 
 `status.state` is `off`, `watching`, `working`, `paused` or `not_running`;
 `reason` explains `paused` and `not_running`, and `windows` lists the
-subscription usage windows in `claude_code` mode. Without an execution backend
-there is no controller: the status is `off` while Sentinel is off and
+subscription usage windows in `claude_code` mode. `spent_today_usd` is the
+endpoint spend ledger since 00:00 UTC; `unpriced_today` is `true` when a row of
+it left out usage that had no price, so the daily cap was not applied to that
+usage, and is omitted otherwise. Without an execution backend there is no
+controller: the status is `off` while Sentinel is off and
 `not_running` (`no execution backend`) once it is on. Before any save,
 `settings` are the defaults and `updated_at` and `updated_by` are omitted.
 
@@ -1225,7 +1228,9 @@ the retired subtask IDs and `fresh` says the rerun starts fresh. `dropped`
 lists why the fix's proposed `## Sentinel` section failed the section checks
 and was not written: the section checks' violations, such as
 `introduces <entry>` (see [Sentinel](sentinel.md#dropping-a-section)). It is
-`[]` when nothing was dropped. `spend_usd` is the heal's recorded spend.
+`[]` when nothing was dropped. `spend_usd` is the heal's recorded spend;
+`unpriced` is `true` when one of its charges (a run kind's or its rerun's) left
+out usage that had no price, and is omitted otherwise.
 
 `findings` is newest heal first and is `[]` when there are none. Sentinel
 stores them only while the friction analysis switch is on; switching it off
@@ -1247,9 +1252,11 @@ project a card output lives in; it is omitted when the finding records none,
 which means the finding's own project.
 
 `analyses` is the card's run analyses, newest first, `[]` when there are none;
-`stage` is `analyse`, `analysed`, `analyse_failed` or `analyse_skipped` and
-`spend_usd` is the analysis's recorded spend. `standing_pr` is the project's
-standing guidance PR as Sentinel last read it, or null when it has none.
+`stage` is `analyse`, `analysed`, `analyse_failed` or `analyse_skipped`,
+`spend_usd` is the analysis's recorded spend and `unpriced` is `true` when it
+left out usage that had no price (omitted otherwise). `standing_pr` is the
+project's standing guidance PR as Sentinel last read it, or null when it has
+none.
 `guidance_revision` is the project's newest guidance revision when it ended
 without going out (`stage` `revision_failed`, `revision_stale` or
 `revision_refused`), with `reason` saying why, such as a write token GitHub

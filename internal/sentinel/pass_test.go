@@ -761,9 +761,9 @@ func TestPassReportsSpendAndHealedToday(t *testing.T) {
 	ctx := context.Background()
 	today, yesterday := epoch.Add(-time.Hour), epoch.Add(-13*time.Hour)
 
-	require.NoError(t, e.store.Charge(ctx, 9, "endpoint", 1.5, today))
-	require.NoError(t, e.store.Charge(ctx, 8, "endpoint", 4, yesterday))
-	require.NoError(t, e.store.Charge(ctx, 9, "claude_code", 7, today))
+	require.NoError(t, e.store.Charge(ctx, 9, "endpoint", 1.5, false, today))
+	require.NoError(t, e.store.Charge(ctx, 8, "endpoint", 4, false, yesterday))
+	require.NoError(t, e.store.Charge(ctx, 9, "claude_code", 7, false, today))
 	e.store.putHeal(state.Heal{ID: 9, Kind: state.HealKindHeal, Project: "alpha", CardID: "ALPHA-009", Stage: state.StageHealed, UpdatedAt: today})
 	e.store.putHeal(state.Heal{ID: 8, Kind: state.HealKindHeal, Project: "alpha", CardID: "ALPHA-008", Stage: state.StageHealed, UpdatedAt: yesterday})
 
@@ -784,6 +784,33 @@ func TestPassReportsSpendAndHealedToday(t *testing.T) {
 	st = e.ctl.Status()
 	assert.Equal(t, StatePaused, st.State)
 	assert.Equal(t, "daily cap reached", st.Reason)
+}
+
+func TestPassReportsUnpricedToday(t *testing.T) {
+	today, yesterday := epoch.Add(-time.Hour), epoch.Add(-13*time.Hour)
+
+	tests := []struct {
+		name string
+		row  ledgerRow
+		want bool
+	}{
+		{"unpriced on the endpoint today", ledgerRow{Mode: "endpoint", At: today, Unpriced: true}, true},
+		{"unpriced on the endpoint before 00:00 UTC", ledgerRow{Mode: "endpoint", At: yesterday, Unpriced: true}, false},
+		{"unpriced on the Claude Code ledger today", ledgerRow{Mode: "claude_code", At: today, Unpriced: true}, false},
+		{"priced on the endpoint today", ledgerRow{Mode: "endpoint", At: today, USD: 1}, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newPassEnv(t)
+			tt.row.HealID = 9
+			e.store.chargeRow(tt.row)
+
+			require.NoError(t, e.ctl.pass(context.Background()))
+
+			assert.Equal(t, tt.want, e.ctl.Status().UnpricedToday)
+		})
+	}
 }
 
 func TestPassDispatchesHealsBeforeAnalyses(t *testing.T) {
@@ -826,7 +853,7 @@ func TestPassCountsEachDispatchForTheNext(t *testing.T) {
 			s := analysing()
 			s.DailyCapUSD = tc.cap
 			e.store.set(s)
-			require.NoError(t, e.store.Charge(ctx, 99, "endpoint", tc.ledger, epoch.Add(-time.Hour)))
+			require.NoError(t, e.store.Charge(ctx, 99, "endpoint", tc.ledger, false, epoch.Add(-time.Hour)))
 
 			for _, id := range []string{"ALPHA-001", "ALPHA-002"} {
 				e.stopped(id, protocol.StopCauseDone, reviewed)

@@ -65,6 +65,90 @@ func TestRerunCharge(t *testing.T) {
 	}
 }
 
+func TestUnpricedTokens(t *testing.T) {
+	unpriced := func(prompt, completion, cacheRead, cacheCreation int64) board.UsageBucket {
+		return board.UsageBucket{
+			Model: "vendor/unknown", CostBasis: board.CostBasisUnpriced, CostSource: board.CostSourceNone,
+			PromptTokens: prompt, CompletionTokens: completion, CacheReadTokens: cacheRead, CacheCreationTokens: cacheCreation,
+		}
+	}
+	priced := board.UsageBucket{Model: "vendor/model-a", PromptTokens: 500, CompletionTokens: 50, CostUSD: 0.1}
+	subscription := board.UsageBucket{Model: "claude-sonnet-5-5", CostBasis: protocol.CostBasisSubscription, PromptTokens: 700}
+	pricedInPlace := unpriced(900, 0, 0, 0)
+	pricedInPlace.CostUSD = 0.2
+
+	tests := []struct {
+		name string
+		card *board.Card
+		want int64
+	}{
+		{"no usage", &board.Card{}, 0},
+		{"own unpriced buckets, all four counts", &board.Card{UsageBreakdown: []board.UsageBucket{
+			unpriced(100, 20, 3, 4), priced, unpriced(10, 0, 0, 0),
+		}}, 137},
+		{"direct subtasks' unpriced buckets", &board.Card{
+			UsageBreakdown: []board.UsageBucket{unpriced(100, 0, 0, 0)},
+			SubtaskUsage: []board.SubtaskUsage{
+				{CardID: "ALPHA-002", Buckets: []board.UsageBucket{unpriced(0, 40, 0, 0), priced}},
+				{CardID: "ALPHA-003", Buckets: []board.UsageBucket{unpriced(0, 0, 5, 0)}},
+			},
+		}, 145},
+		{"priced and subscription buckets", &board.Card{UsageBreakdown: []board.UsageBucket{priced, subscription}}, 0},
+		{"an unpriced bucket that carries a cost", &board.Card{UsageBreakdown: []board.UsageBucket{pricedInPlace}}, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, unpricedTokens(tc.card))
+		})
+	}
+}
+
+func TestSettleMarksTheRerunUnpricedWhenItAddsUnpricedUsage(t *testing.T) {
+	bucket := func(tokens int64) board.UsageBucket {
+		return board.UsageBucket{Model: "vendor/unknown", CostBasis: board.CostBasisUnpriced, PromptTokens: tokens}
+	}
+
+	tests := []struct {
+		name     string
+		base     int64 // the card's unpriced tokens at relaunch
+		own      []board.UsageBucket
+		subtasks []board.SubtaskUsage
+		want     bool
+	}{
+		{"the rerun added unpriced usage", 0, []board.UsageBucket{bucket(300)}, nil, true},
+		{"unpriced usage from before the relaunch only", 300, []board.UsageBucket{bucket(300)}, nil, false},
+		{
+			"a subtask added unpriced usage", 300,
+			[]board.UsageBucket{bucket(300)},
+			[]board.SubtaskUsage{{CardID: "ALPHA-002", Buckets: []board.UsageBucket{bucket(50)}}},
+			true,
+		},
+		{"no unpriced usage", 0, nil, nil, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newPassEnv(t)
+			relaunched := epoch.Add(-30 * time.Minute)
+
+			e.stopped("ALPHA-001", protocol.StopCauseDone, func(c *board.Card, r *state.Run) {
+				c.State, c.WorkerStatus = board.StateReview, "completed"
+				c.TokenUsage, c.UsageBreakdown, c.SubtaskUsage = &board.TokenUsage{EstimatedCostUSD: 1.25}, tc.own, tc.subtasks
+				r.StartedAt, r.Launch.Origin = relaunched.Add(time.Minute), state.OriginSentinel
+			})
+			e.openHeal(t, "ALPHA-001", state.StageRerun, relaunchedAt(relaunched, 1.00), func(h *state.Heal) {
+				h.UnpricedBaseTokens = tc.base
+			})
+
+			require.NoError(t, e.ctl.pass(context.Background()))
+			require.NoError(t, e.ctl.pass(context.Background()))
+
+			assert.Equal(t, state.StageHealed, e.store.heal(1).Stage)
+			assert.Equal(t, []ledgerRow{{HealID: 1, Mode: "endpoint", USD: 0.25, At: epoch, Unpriced: tc.want}}, e.store.charges())
+			assert.Equal(t, tc.want, e.ctl.Status().UnpricedToday)
+		})
+	}
+}
+
 func TestSettleHealedChargesOnce(t *testing.T) {
 	tests := []struct {
 		mode  string  // the rerun's channel

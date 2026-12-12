@@ -145,8 +145,10 @@ type Heal struct {
 	Dropped                    []string // why vetting dropped the fix's section; the fix then holds none
 	RelaunchedAt               *time.Time
 	CostBaseUSD                float64 // the card's cost at relaunch
+	UnpricedBaseTokens         int64   // the card's unpriced tokens at relaunch (unpricedTokens)
 	SourceCard                 string  // forward rows: the card the fix came from
 	SpendUSD                   float64 // read-only: sum of the heal's ledger rows
+	Unpriced                   bool    // read-only: a ledger row left out usage that had no price
 	Version                    int64   // read-only: bumped by every write to the row
 	CreatedAt, UpdatedAt       time.Time
 }
@@ -201,6 +203,7 @@ type RunKindReport struct {
 	// never the RunKindResult wrapper; nil when failed.
 	Result        []byte
 	SpendUSD      float64
+	Unpriced      bool // SpendUSD leaves out endpoint usage that had neither a gateway cost nor a price
 	ChargeCeiling bool // model kind ended without usage
 	At            time.Time
 }

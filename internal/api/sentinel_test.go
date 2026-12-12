@@ -286,7 +286,7 @@ func TestCardSentinelViewHealsAndFindings(t *testing.T) {
 			Retired: []string{"P-002"}, Fresh: true,
 		},
 		Dropped:  []string{"introduces gen-tool"},
-		SpendUSD: 0.42, CreatedAt: at, UpdatedAt: at.Add(time.Minute),
+		SpendUSD: 0.42, Unpriced: true, CreatedAt: at, UpdatedAt: at.Add(time.Minute),
 	}, {ID: 6, Kind: state.HealKindForward, SourceCard: "P-009", CreatedAt: at, UpdatedAt: at}}
 	store.findings = []state.Finding{{HealID: 7, Kind: protocol.FindingGuidance, Title: "t", Text: "x", Evidence: "e", CreatedAt: at}}
 	srv := newSelectorAdminServer(t, RouterConfig{SentinelStore: store, SentinelCards: sentinelCardAt(time.Time{})}, false)
@@ -301,6 +301,7 @@ func TestCardSentinelViewHealsAndFindings(t *testing.T) {
 	assert.EqualValues(t, 7, h["id"])
 	assert.Equal(t, "the criteria were vague", h["diagnosis"])
 	assert.InDelta(t, 0.42, h["spend_usd"], 1e-9)
+	assert.Equal(t, true, h["unpriced"])
 	assert.Equal(t, "2026-11-13T10:01:00Z", h["updated_at"])
 
 	change := h["change"].(map[string]any)
@@ -315,6 +316,7 @@ func TestCardSentinelViewHealsAndFindings(t *testing.T) {
 	fwd := heals[1].(map[string]any)
 	assert.Equal(t, "P-009", fwd["source_card"])
 	assert.NotContains(t, fwd, "change")
+	assert.NotContains(t, fwd, "unpriced")
 	assert.Equal(t, []any{}, fwd["dropped"])
 
 	f := body["findings"].([]any)[0].(map[string]any)
@@ -362,7 +364,7 @@ func TestCardSentinelViewCarriesAnalysesOutcomesAndThePR(t *testing.T) {
 	at := time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)
 	store.analyses = []state.Heal{{
 		ID: 11, Kind: state.HealKindAnalysis, RunID: "run-1", Stage: state.StageAnalysed, Reason: "answered",
-		SpendUSD: 0.31, CreatedAt: at,
+		SpendUSD: 0.31, Unpriced: true, CreatedAt: at,
 	}}
 	store.findings = []state.Finding{
 		{ID: 5, Kind: protocol.FindingCode, Title: "t", State: state.FindingCarded, Reason: "new", Output: "ABC-40", CreatedAt: at},
@@ -383,6 +385,7 @@ func TestCardSentinelViewCarriesAnalysesOutcomesAndThePR(t *testing.T) {
 		assert.Equal(t, state.StageAnalysed, row["stage"])
 		assert.Equal(t, "answered", row["reason"])
 		assert.InDelta(t, 0.31, row["spend_usd"], 1e-9)
+		assert.Equal(t, true, row["unpriced"])
 		assert.Equal(t, "2026-11-14T09:00:00Z", row["created_at"])
 
 		require.Len(t, body["findings"], wantFindings)

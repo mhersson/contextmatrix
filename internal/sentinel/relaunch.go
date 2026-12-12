@@ -103,7 +103,7 @@ func (c *Controller) relaunch(ctx context.Context, h *state.Heal, card *board.Ca
 	}
 
 	now := c.cfg.Clock.Now()
-	h.RelaunchedAt, h.CostBaseUSD = &now, cardCost(card)
+	h.RelaunchedAt, h.CostBaseUSD, h.UnpricedBaseTokens = &now, cardCost(card), unpricedTokens(card)
 
 	if err := c.saveStage(ctx, h, state.StageRerun, ""); err != nil {
 		return fmt.Errorf("save the rerun: %w", err)
@@ -181,6 +181,29 @@ func cardCost(card *board.Card) float64 {
 	}
 
 	return cost
+}
+
+// unpricedTokens counts the tokens of the card's and its direct subtasks'
+// unpriced buckets, the usage cardCost leaves out; a rerun that raises it ran
+// on usage with no price.
+func unpricedTokens(card *board.Card) int64 {
+	var n int64
+
+	add := func(buckets []board.UsageBucket) {
+		for _, b := range buckets {
+			if b.CostBasis == board.CostBasisUnpriced && b.CostUSD == 0 {
+				n += b.PromptTokens + b.CompletionTokens + b.CacheReadTokens + b.CacheCreationTokens
+			}
+		}
+	}
+
+	add(card.UsageBreakdown)
+
+	for _, sub := range card.SubtaskUsage {
+		add(sub.Buckets)
+	}
+
+	return n
 }
 
 // relaunchText is the activity entry of a heal that reruns its card, naming

@@ -32,6 +32,7 @@ type Status struct {
 	Analysing     int                          `json:"analysing"`
 	HealedToday   int                          `json:"healed_today"`
 	SpentTodayUSD float64                      `json:"spent_today_usd"`
+	UnpricedToday bool                         `json:"unpriced_today,omitempty"`
 	DailyCapUSD   float64                      `json:"daily_cap_usd"`
 	Headroom      float64                      `json:"headroom"`
 	Windows       []protocol.SubscriptionUsage `json:"windows,omitempty"`
@@ -54,6 +55,7 @@ type statusInput struct {
 	Analysing    int // analyses in flight after the pass
 	HealedToday  int
 	SpentToday   float64 // the endpoint ledger since 00:00 UTC
+	Unpriced     bool    // a row of that ledger left out usage that had no price
 }
 
 // NotRunningStatus is what the API reports when no controller exists.
@@ -73,6 +75,7 @@ func summarize(in statusInput) Status {
 		Analysing:     in.Analysing,
 		HealedToday:   in.HealedToday,
 		SpentTodayUSD: in.SpentToday,
+		UnpricedToday: in.Unpriced,
 		DailyCapUSD:   in.Settings.DailyCapUSD,
 		Headroom:      in.Settings.Headroom,
 	}

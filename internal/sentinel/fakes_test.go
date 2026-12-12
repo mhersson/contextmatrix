@@ -49,11 +49,12 @@ type cardCall struct {
 }
 
 type ledgerRow struct {
-	HealID int64
-	Mode   string
-	USD    float64
-	At     time.Time
-	RunID  string
+	HealID   int64
+	Mode     string
+	USD      float64
+	At       time.Time
+	RunID    string
+	Unpriced bool
 }
 
 func (f *fakeStore) SaveHeal(_ context.Context, h *state.Heal) error {
@@ -175,7 +176,9 @@ func (f *fakeStore) RecordRunKindStatus(_ context.Context, r state.RunKindReport
 		usd = newest.Dispatch.CeilingUSD
 	}
 
-	f.ledger = append(f.ledger, ledgerRow{HealID: newest.ID, Mode: newest.Dispatch.Mode, USD: usd, At: r.At, RunID: r.RunID})
+	f.ledger = append(f.ledger, ledgerRow{
+		HealID: newest.ID, Mode: newest.Dispatch.Mode, USD: usd, At: r.At, RunID: r.RunID, Unpriced: r.Unpriced,
+	})
 
 	return newest.ID, true, nil
 }
@@ -434,12 +437,12 @@ func (f *fakeStore) LatestHeals(_ context.Context, project string) (map[string]s
 	return latest, nil
 }
 
-func (f *fakeStore) Charge(_ context.Context, healID int64, mode string, usd float64, at time.Time) error {
+func (f *fakeStore) Charge(_ context.Context, healID int64, mode string, usd float64, unpriced bool, at time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	f.others++
-	f.ledger = append(f.ledger, ledgerRow{HealID: healID, Mode: mode, USD: usd, At: at})
+	f.ledger = append(f.ledger, ledgerRow{HealID: healID, Mode: mode, USD: usd, At: at, Unpriced: unpriced})
 
 	return nil
 }
@@ -459,6 +462,17 @@ func (f *fakeStore) SpentSince(_ context.Context, mode string, since time.Time) 
 	}
 
 	return usd, nil
+}
+
+func (f *fakeStore) UnpricedSince(_ context.Context, mode string, since time.Time) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.others++
+
+	return slices.ContainsFunc(f.ledger, func(l ledgerRow) bool {
+		return l.Unpriced && l.Mode == mode && !l.At.Before(since)
+	}), nil
 }
 
 func (f *fakeStore) HealedSince(_ context.Context, since time.Time) (int, error) {
@@ -575,6 +589,14 @@ func (f *fakeStore) allHeals() []state.Heal {
 	return heals
 }
 
+// chargeRow adds one ledger row as given.
+func (f *fakeStore) chargeRow(l ledgerRow) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.ledger = append(f.ledger, l)
+}
+
 func (f *fakeStore) charges() []ledgerRow {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -669,6 +691,8 @@ type patchCall struct {
 	In service.PatchCardInput
 }
 
+// PatchCard returns the written card without the subtask rollup, as the
+// service does: only its GetCard adds it.
 func (f *fakeCards) PatchCard(_ context.Context, project, id string, in service.PatchCardInput) (*board.Card, error) {
 	f.calls++
 	f.patches = append(f.patches, patchCall{ID: id, In: in})
@@ -677,7 +701,7 @@ func (f *fakeCards) PatchCard(_ context.Context, project, id string, in service.
 		return nil, err
 	}
 
-	return f.write(project, id, func(c *board.Card) error {
+	written, err := f.write(project, id, func(c *board.Card) error {
 		if in.ExpectUpdated != nil && !c.Updated.Equal(*in.ExpectUpdated) {
 			return service.ErrCardChanged
 		}
@@ -708,6 +732,14 @@ func (f *fakeCards) PatchCard(_ context.Context, project, id string, in service.
 
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+
+	out := *written
+	out.SubtaskCostUSD, out.SubtaskCostHasEstimates, out.SubtaskCostHasUnpriced, out.SubtaskUsage = 0, false, false, nil
+
+	return &out, nil
 }
 
 func (f *fakeCards) TransitionToAs(

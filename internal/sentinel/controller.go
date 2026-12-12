@@ -59,8 +59,13 @@ type Store interface {
 	RefreshEditSnapshot(ctx context.Context, project, cardID string, snap board.EditSnapshot) error
 	IncrementAttempts(ctx context.Context, project, cardID string) error
 	IncrementUsageReruns(ctx context.Context, project, cardID string) error
-	Charge(ctx context.Context, healID int64, mode string, usd float64, at time.Time) error
+	// Charge adds a ledger row; unpriced marks a charge that left out usage
+	// with no price.
+	Charge(ctx context.Context, healID int64, mode string, usd float64, unpriced bool, at time.Time) error
 	SpentSince(ctx context.Context, mode string, since time.Time) (float64, error)
+	// UnpricedSince reports whether a ledger row charged on mode at or after
+	// since left out usage that had no price.
+	UnpricedSince(ctx context.Context, mode string, since time.Time) (bool, error)
 	HealedSince(ctx context.Context, since time.Time) (int, error)
 	// QueuedFindings returns the findings waiting to be routed, oldest first.
 	QueuedFindings(ctx context.Context) ([]state.Finding, error)

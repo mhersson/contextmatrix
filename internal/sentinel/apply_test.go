@@ -107,6 +107,25 @@ func storedCard(t *testing.T, e *dispatchEnv, id string) *board.Card {
 	return c
 }
 
+func TestApplyTakesBothRelaunchBasesWithTheSubtasks(t *testing.T) {
+	e, h, card, run := applyEnv(t, protocol.DiagnosisCard, sectionFix())
+	card.TokenUsage = &board.TokenUsage{EstimatedCostUSD: 1.25}
+	card.SubtaskCostUSD = 0.5
+	card.UsageBreakdown = []board.UsageBucket{{Model: "vendor/unknown", CostBasis: board.CostBasisUnpriced, PromptTokens: 300}}
+	card.SubtaskUsage = []board.SubtaskUsage{{CardID: "ALPHA-011", Buckets: []board.UsageBucket{
+		{Model: "vendor/unknown", CostBasis: board.CostBasisUnpriced, CompletionTokens: 20},
+	}}}
+
+	require.NoError(t, e.ctl.apply(context.Background(), h, card, run, subtasksOf(t, e, "ALPHA-001")))
+
+	require.Len(t, e.cards.patches, 1, "the fix was written")
+
+	saved := e.store.heal(h.ID)
+	assert.Equal(t, state.StageRerun, saved.Stage)
+	assert.InDelta(t, 1.75, saved.CostBaseUSD, 1e-9)
+	assert.Equal(t, int64(320), saved.UnpricedBaseTokens)
+}
+
 func TestApplyFixOneGuardedWrite(t *testing.T) {
 	e, h, card, _ := applyEnv(t, protocol.DiagnosisCard, sectionFix())
 
