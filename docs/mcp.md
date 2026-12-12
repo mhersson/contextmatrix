@@ -152,7 +152,7 @@ also records that window as `rejected` at full utilization, valid until
 | Tool                     | Description                                                     | Caller |
 | ------------------------ | --------------------------------------------------------------- | ------ |
 | `report_usage`           | Add tokens, cache tokens, cost, phase, step and duration to a card; cost basis and subscription windows on Claude Code | owner |
-| `recalculate_costs`      | Re-price estimated buckets from the current rate table          | any    |
+| `recalculate_costs`      | Re-price metered estimates and price unpriced usage whose model now has a price; actual costs never re-priced, subscription buckets never modified | any    |
 | `report_incapable_model` | Blacklist a model that could not drive the tool loop            | any    |
 
 A Claude Code subscription run calls `report_usage` with

@@ -333,7 +333,9 @@ the card's cost total. Where it shows:
   and one block per subtask, with a marker when any bucket is estimated.
 - Dashboard: "Cost by model" and "Top cards" over 30 days.
 - `recalculate_costs` (MCP) or `POST .../recalculate-costs` re-prices
-  estimated buckets after a rate change; actual costs are never touched.
+  estimated buckets after a rate change and prices unpriced usage once its
+  model has a price; actual costs are never re-priced and subscription
+  buckets are never modified.
 
 A Claude Code run reports with `cost_basis: subscription`. Its reported cost
 is Claude Code's own figure, API-equivalent and not billed; CM never prices

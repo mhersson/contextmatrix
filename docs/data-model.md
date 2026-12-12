@@ -466,8 +466,9 @@ one card. Empty-agent buckets roll up to the dashboard's `unassigned` label.
   `report_usage`: the gateway's cost, or Claude Code's figure on a
   subscription report), `estimated` when priced from a published price (a
   published price of 0 prices at `$0`), and `none` when nothing priced it.
-  Actual is authoritative: `RecalculateCosts` re-prices only `estimated`
-  buckets, and a bucket that ever received an actual cost stays `actual`.
+  Actual is authoritative: `RecalculateCosts` re-prices only metered
+  `estimated` buckets, and a bucket that ever received an actual cost stays
+  `actual`.
 - `cost_basis` is `subscription` for usage served by a flat-rate Claude Code
   subscription, `unpriced` for metered usage with neither a gateway cost nor
   a published price, and empty for priced metered usage. CM sets `unpriced`
@@ -476,14 +477,19 @@ one card. Empty-agent buckets roll up to the dashboard's `unassigned` label.
   bucket holds Claude Code's own figure (`cost_source: actual`), API-equivalent, not billed (see
   [Claude Code cost](remote-execution.md#cost)). A report without a figure
   adds its tokens at `$0` and opens its bucket with `cost_source: none`; an
-  existing bucket keeps its source. Subscription cost counts on
+  existing bucket keeps its source. `RecalculateCosts` leaves subscription
+  buckets as stored, whatever their `cost_source`. Subscription cost counts on
   `contextmatrix_llm_subscription_cost_usd_total`, never on
   `contextmatrix_llm_cost_usd_total`.
 - An `unpriced` bucket holds its tokens at `$0` with `cost_source: none`, so
   the card's cost total leaves that usage out. It adds nothing to
   `contextmatrix_llm_cost_usd_total`, and each report with tokens that names a
   model counts on `contextmatrix_report_usage_unknown_model_total`. Priced and
-  unpriced usage of one model are two buckets.
+  unpriced usage of one model are two buckets. Once the model has a price,
+  `RecalculateCosts` prices the bucket and moves it into the metered bucket of
+  the same agent, model and role (the sticky source rules apply), or turns it
+  into one with `cost_source: estimated`; it drops an `unpriced` bucket with
+  no tokens, which a shared-board merge can leave behind.
 - A report with four zero token counts and no positive cost opens no bucket;
   it still adds to a matching bucket that exists.
 - Token counts are caller-reported in every mode; CM never measures tokens.

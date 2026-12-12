@@ -780,9 +780,10 @@ Rules for `report_usage`:
   any `agent_id` is accepted, the post-release final-report path.
 
 `recalculate_costs` reprices from the current rate table: cards with a usage
-breakdown get every estimated bucket re-priced while provider-reported costs
-are untouched; cards without a breakdown gain a cost only where tokens are
-non-zero and the stored cost is zero.
+breakdown get every metered estimated bucket re-priced and their unpriced usage
+priced once its model has a price, while reported costs are never re-priced
+and subscription buckets are never modified; cards without a breakdown gain a
+cost only where tokens are non-zero and the stored cost is zero.
 
 ### Reporting measured usage (collector protocol)
 

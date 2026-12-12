@@ -2070,17 +2070,34 @@ refresh by re-fetching.
 ### POST /api/projects/{project}/recalculate-costs
 
 Admin-only in `auth.mode: multi`. Re-prices every card in the project from
-the current `token_costs` rates.
+the current rates (see
+[token cost rates](configuration.md#token-cost-rates)).
 
 ```json
 { "default_model": "claude-sonnet-4-6" }
 ```
 
-`default_model` is required (400 without it) and is used for cards that have
-tokens but no model recorded. Cards with a `usage_breakdown`: every bucket
-with `cost_source: estimated` is re-priced; `cost_source: actual` buckets are
-never modified. Legacy cards without a breakdown: fill-missing-only - cards
-with tokens but $0 cost get a cost; existing costs are kept.
+`default_model` is required (400 without it) and prices usage with no model
+recorded on its bucket or its card. Cards with a `usage_breakdown`:
+
+- A metered bucket with `cost_source: estimated` is re-priced; one whose
+  model has no price any more keeps its stored cost.
+- A `cost_basis: unpriced` bucket whose model now has a price is priced and
+  moves into the metered bucket of the same agent, model and role (its own
+  model, empty included); with no such bucket it becomes one, with
+  `cost_source: estimated`. The sticky rules of `report_usage` apply: an
+  `actual` target stays `actual`, and collector counts on either side make it
+  `collector`. It stays unpriced while its model has no price, and one with
+  no tokens is dropped.
+- `cost_source: actual` costs are never re-priced (an `actual` bucket can
+  still take in moved unpriced usage at its estimate); `cost_basis:
+  subscription` buckets are never modified.
+
+On every card it changes, `estimated_cost_usd` becomes the bucket sum. Legacy
+cards without a breakdown: fill-missing-only - cards with tokens but $0 cost
+get a cost; existing costs are kept. On a shared board run it from one
+instance: two instances moving the same unpriced usage within one sync cycle
+count it twice (see [shared boards](shared-boards.md#merge-rules)).
 
 ```json
 { "cards_updated": 12, "total_cost_recalculated": 0.847 }

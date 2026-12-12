@@ -1111,7 +1111,8 @@ A subscription usage limit parks work and never falls back to the endpoint.
   `actual_cost_usd` when Claude Code reported one. CM stores it as an
   API-equivalent cost, not billed (`cost_source: actual` on the card
   bucket), and never prices a card's subscription report from a rate table:
-  a report without a figure adds its tokens at `$0`.
+  a report without a figure adds its tokens at `$0`, and `recalculate_costs`
+  leaves subscription buckets as stored.
 - CM prices a chat subscription frame as an estimate by the usual order (see
   [token cost rates](configuration.md#token-cost-rates)): a
   `token_costs` row keyed on the Claude Code ID first, then the catalog: the

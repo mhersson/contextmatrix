@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1127,7 +1128,7 @@ func TestReportUsageResolvesRateOutsideWriteMu(t *testing.T) {
 
 // TestRecalculateCostsResolvesRatesOutsideWriteMu pins the same ordering for
 // the recalculation pass: every model present when the pass starts is
-// pre-resolved before writeMu is taken.
+// pre-resolved before writeMu is taken, for estimated and unpriced buckets.
 func TestRecalculateCostsResolvesRatesOutsideWriteMu(t *testing.T) {
 	svc, _, cleanup := setupTest(t)
 	defer cleanup()
@@ -1143,6 +1144,18 @@ func TestRecalculateCostsResolvesRatesOutsideWriteMu(t *testing.T) {
 
 	seedZeroCostEstimate(t, svc, card.ID, "catalog-model", board.UsageBucket{
 		Agent: "agent-1", Model: "catalog-model", PromptTokens: 1_000_000,
+	})
+
+	unpricedCard, err := svc.CreateCard(ctx, "test-project", CreateCardInput{
+		Title:    "Recalc unpriced outside lock",
+		Type:     "task",
+		Priority: "medium",
+	})
+	require.NoError(t, err)
+
+	seedBreakdown(t, svc, unpricedCard.ID, "late-model", board.UsageBucket{
+		Agent: "agent-1", Model: "late-model", PromptTokens: 1_000_000,
+		CostSource: board.CostSourceNone, CostBasis: board.CostBasisUnpriced,
 	})
 
 	var underLock atomic.Bool
@@ -1161,8 +1174,8 @@ func TestRecalculateCostsResolvesRatesOutsideWriteMu(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.False(t, underLock.Load(), "catalog rate lookups must be pre-resolved outside writeMu")
-	assert.Equal(t, 1, res.CardsUpdated)
-	assert.InDelta(t, 3.0, res.TotalCostRecalculated, 1e-9)
+	assert.Equal(t, 2, res.CardsUpdated)
+	assert.InDelta(t, 6.0, res.TotalCostRecalculated, 1e-9)
 }
 
 // histogramSampleCount returns the observation count for one label combination
@@ -2208,39 +2221,407 @@ func TestReportUsage_UnpricedAddsNothingToCostCounter(t *testing.T) {
 		testutil.ToFloat64(metrics.LLMCallsTotal.WithLabelValues("test-project", model, "execute", "normal")), 1e-9)
 }
 
-func TestRecalculateCosts_KeepsBasis(t *testing.T) {
+// seedBreakdown replaces the card's usage with the given buckets; the card
+// totals are their sums, as report_usage keeps them.
+func seedBreakdown(t *testing.T, svc *CardService, id, cardModel string, buckets ...board.UsageBucket) {
+	t.Helper()
+
+	ctx := context.Background()
+
+	card, err := svc.GetCard(ctx, "test-project", id)
+	require.NoError(t, err)
+
+	usage := &board.TokenUsage{Model: cardModel}
+	for _, b := range buckets {
+		usage.PromptTokens += b.PromptTokens
+		usage.CompletionTokens += b.CompletionTokens
+		usage.CacheReadTokens += b.CacheReadTokens
+		usage.CacheCreationTokens += b.CacheCreationTokens
+		usage.EstimatedCostUSD += b.CostUSD
+	}
+
+	card.TokenUsage = usage
+	card.UsageBreakdown = buckets
+	require.NoError(t, svc.store.UpdateCard(ctx, "test-project", card))
+}
+
+// assertBuckets compares buckets field by field, costs within a tolerance.
+func assertBuckets(t *testing.T, want, got []board.UsageBucket) {
+	t.Helper()
+
+	require.Len(t, got, len(want))
+
+	for i := range want {
+		w, g := want[i], got[i]
+		assert.InDelta(t, w.CostUSD, g.CostUSD, 1e-12, "bucket %d cost", i)
+
+		w.CostUSD, g.CostUSD = 0, 0
+		assert.Equal(t, w, g, "bucket %d", i)
+	}
+}
+
+func TestRecalculateCosts_LeavesSubscriptionBuckets(t *testing.T) {
 	svc, _, cleanup := setupTestWithCosts(t)
 	defer cleanup()
 
-	rate := withSubscriptionRate(svc)
+	const metered = "vendor/priced"
+
+	meteredRate := ModelRate{Prompt: 2e-6, Completion: 8e-6}
+
+	var subscriptionLookups atomic.Int64
+
+	svc.SetCatalogRateLookup(func(model string) (ModelRate, bool) {
+		switch model {
+		case subscriptionModel:
+			subscriptionLookups.Add(1)
+
+			return ModelRate{Prompt: 0.00001, Completion: 0.00005}, true
+		case metered:
+			return meteredRate, true
+		}
+
+		return ModelRate{}, false
+	})
+
 	ctx := context.Background()
 
-	card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{Title: "recalc basis", Type: "task", Priority: "medium"})
+	card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{Title: "recalc subscription", Type: "task", Priority: "medium"})
 	require.NoError(t, err)
 
-	cur, err := svc.GetCard(ctx, "test-project", card.ID)
-	require.NoError(t, err)
-
-	cur.TokenUsage = &board.TokenUsage{Model: subscriptionModel, PromptTokens: 2000, CompletionTokens: 1000}
-	cur.UsageBreakdown = []board.UsageBucket{
-		{Agent: "a", Model: subscriptionModel, PromptTokens: 1000, CompletionTokens: 500, CostSource: "estimated", CostBasis: "subscription"},
-		{Agent: "a", Model: subscriptionModel, PromptTokens: 1000, CompletionTokens: 500, CostSource: "estimated"},
+	subscription := []board.UsageBucket{
+		// A legacy subscription estimate keeps its stored price.
+		{Agent: "a", Model: subscriptionModel, PromptTokens: 1000, CompletionTokens: 500, CostUSD: 0.07, CostSource: board.CostSourceEstimated, CostBasis: protocol.CostBasisSubscription},
+		{Agent: "b", Model: subscriptionModel, PromptTokens: 2000, CostSource: board.CostSourceNone, CostBasis: protocol.CostBasisSubscription},
+		{Agent: "c", Model: subscriptionModel, PromptTokens: 3000, CostUSD: 0.3, CostSource: board.CostSourceActual, CostBasis: protocol.CostBasisSubscription},
 	}
-	require.NoError(t, svc.store.UpdateCard(ctx, "test-project", cur))
+	stale := board.UsageBucket{Agent: "a", Model: metered, PromptTokens: 1000, CompletionTokens: 500, CostUSD: 0.5, CostSource: board.CostSourceEstimated}
 
-	_, err = svc.RecalculateCosts(ctx, "test-project", subscriptionModel)
+	seedBreakdown(t, svc, card.ID, subscriptionModel, append(slices.Clone(subscription), stale)...)
+
+	res, err := svc.RecalculateCosts(ctx, "test-project", subscriptionModel)
 	require.NoError(t, err)
+	assert.Equal(t, 1, res.CardsUpdated)
 
 	after, err := svc.GetCard(ctx, "test-project", card.ID)
 	require.NoError(t, err)
-	require.Len(t, after.UsageBreakdown, 2)
 
-	want := PriceTokens(rate, 1000, 0, 0, 500)
-	for _, b := range after.UsageBreakdown {
-		assert.InDelta(t, want, b.CostUSD, 1e-9)
-		assert.Equal(t, "estimated", b.CostSource)
+	repriced := stale
+	repriced.CostUSD = PriceTokens(meteredRate, 1000, 0, 0, 500)
+
+	assertBuckets(t, append(slices.Clone(subscription), repriced), after.UsageBreakdown)
+	assert.InDelta(t, 0.07+0.3+repriced.CostUSD, after.TokenUsage.EstimatedCostUSD, 1e-12)
+	assert.Zero(t, subscriptionLookups.Load(), "a subscription bucket is never priced")
+}
+
+func TestRecalculateCosts_UnpricedBuckets(t *testing.T) {
+	const (
+		priced       = "vendor/priced"
+		defaultModel = "vendor/default"
+		stillNoPrice = "vendor/unpriced"
+		lostPrice    = "vendor/lost-price"
+	)
+
+	pricedRate := ModelRate{Prompt: 2e-6, Completion: 8e-6}
+	defaultRate := ModelRate{Prompt: 1e-6, Completion: 4e-6}
+
+	lookup := func(model string) (ModelRate, bool) {
+		switch model {
+		case priced:
+			return pricedRate, true
+		case defaultModel:
+			return defaultRate, true
+		}
+
+		return ModelRate{}, false
 	}
 
-	assert.Equal(t, "subscription", after.UsageBreakdown[0].CostBasis)
-	assert.Empty(t, after.UsageBreakdown[1].CostBasis)
+	unpriced := func(b board.UsageBucket) board.UsageBucket {
+		b.CostBasis = board.CostBasisUnpriced
+		b.CostSource = board.CostSourceNone
+
+		return b
+	}
+
+	tests := []struct {
+		name      string
+		cardModel string
+		seed      []board.UsageBucket
+		want      []board.UsageBucket
+		wantModel string
+		updated   bool
+	}{
+		{
+			name:      "moves into the metered bucket of the same agent, model and role",
+			cardModel: priced,
+			seed: []board.UsageBucket{
+				{
+					Agent: "a", Model: priced, Role: "execute", Steps: []string{"gate"},
+					PromptTokens: 1000, CompletionTokens: 500, CacheReadTokens: 200,
+					CostUSD: PriceTokens(pricedRate, 1000, 200, 0, 500), CostSource: board.CostSourceEstimated, CountsSource: "collector",
+				},
+				unpriced(board.UsageBucket{
+					Agent: "a", Model: priced, Role: "execute", Steps: []string{"mob_seat"},
+					PromptTokens: 300, CompletionTokens: 100, CacheCreationTokens: 50,
+				}),
+			},
+			want: []board.UsageBucket{{
+				Agent: "a", Model: priced, Role: "execute", Steps: []string{"gate", "mob_seat"},
+				PromptTokens: 1300, CompletionTokens: 600, CacheReadTokens: 200, CacheCreationTokens: 50,
+				CostUSD: PriceTokens(pricedRate, 1300, 200, 50, 600), CostSource: board.CostSourceEstimated, CountsSource: "collector",
+			}},
+			wantModel: priced,
+			updated:   true,
+		},
+		{
+			name:      "moves into a metered bucket listed after it",
+			cardModel: priced,
+			seed: []board.UsageBucket{
+				unpriced(board.UsageBucket{Agent: "a", Model: priced, Role: "execute", PromptTokens: 300}),
+				{Agent: "a", Model: priced, Role: "execute", PromptTokens: 1000, CostUSD: PriceTokens(pricedRate, 1000, 0, 0, 0), CostSource: board.CostSourceEstimated},
+			},
+			want: []board.UsageBucket{
+				{Agent: "a", Model: priced, Role: "execute", PromptTokens: 1300, CostUSD: PriceTokens(pricedRate, 1300, 0, 0, 0), CostSource: board.CostSourceEstimated},
+			},
+			wantModel: priced,
+			updated:   true,
+		},
+		{
+			name:      "an actual target stays actual",
+			cardModel: priced,
+			seed: []board.UsageBucket{
+				{Agent: "a", Model: priced, Role: "execute", PromptTokens: 100, CostUSD: 0.42, CostSource: board.CostSourceActual},
+				unpriced(board.UsageBucket{Agent: "a", Model: priced, Role: "execute", PromptTokens: 1000, CompletionTokens: 500, CountsSource: "collector"}),
+			},
+			want: []board.UsageBucket{{
+				Agent: "a", Model: priced, Role: "execute", PromptTokens: 1100, CompletionTokens: 500,
+				CostUSD: 0.42 + PriceTokens(pricedRate, 1000, 0, 0, 500), CostSource: board.CostSourceActual, CountsSource: "collector",
+			}},
+			wantModel: priced,
+			updated:   true,
+		},
+		{
+			name:      "rewritten in place when no metered bucket matches",
+			cardModel: priced,
+			seed: []board.UsageBucket{
+				{Agent: "a", Model: priced, Role: "execute", PromptTokens: 100, CostUSD: PriceTokens(pricedRate, 100, 0, 0, 0), CostSource: board.CostSourceEstimated},
+				unpriced(board.UsageBucket{Agent: "a", Model: priced, Role: "review", Steps: []string{"gate"}, PromptTokens: 1000, CompletionTokens: 500, CountsSource: "collector"}),
+			},
+			want: []board.UsageBucket{
+				{Agent: "a", Model: priced, Role: "execute", PromptTokens: 100, CostUSD: PriceTokens(pricedRate, 100, 0, 0, 0), CostSource: board.CostSourceEstimated},
+				{
+					Agent: "a", Model: priced, Role: "review", Steps: []string{"gate"}, PromptTokens: 1000, CompletionTokens: 500,
+					CostUSD: PriceTokens(pricedRate, 1000, 0, 0, 500), CostSource: board.CostSourceEstimated, CountsSource: "collector",
+				},
+			},
+			wantModel: priced,
+			updated:   true,
+		},
+		{
+			name:      "a model-less bucket is priced by the card's model",
+			cardModel: priced,
+			seed:      []board.UsageBucket{unpriced(board.UsageBucket{Agent: "a", PromptTokens: 1000, CompletionTokens: 500})},
+			want: []board.UsageBucket{
+				{Agent: "a", PromptTokens: 1000, CompletionTokens: 500, CostUSD: PriceTokens(pricedRate, 1000, 0, 0, 500), CostSource: board.CostSourceEstimated},
+			},
+			wantModel: priced,
+			updated:   true,
+		},
+		{
+			name: "a model-less bucket on a model-less card is priced by the default model",
+			seed: []board.UsageBucket{unpriced(board.UsageBucket{Agent: "a", PromptTokens: 1000, CompletionTokens: 500})},
+			want: []board.UsageBucket{
+				{Agent: "a", PromptTokens: 1000, CompletionTokens: 500, CostUSD: PriceTokens(defaultRate, 1000, 0, 0, 500), CostSource: board.CostSourceEstimated},
+			},
+			wantModel: defaultModel,
+			updated:   true,
+		},
+		{
+			name: "a model-less bucket priced by the default model merges into the model-less bucket",
+			seed: []board.UsageBucket{
+				{Agent: "a", Model: defaultModel, Role: "execute", PromptTokens: 100, CostUSD: PriceTokens(defaultRate, 100, 0, 0, 0), CostSource: board.CostSourceEstimated},
+				{Agent: "a", Role: "execute", PromptTokens: 50, CostUSD: 0.1, CostSource: board.CostSourceActual},
+				unpriced(board.UsageBucket{Agent: "a", Role: "execute", PromptTokens: 1000, CompletionTokens: 500}),
+			},
+			want: []board.UsageBucket{
+				{Agent: "a", Model: defaultModel, Role: "execute", PromptTokens: 100, CostUSD: PriceTokens(defaultRate, 100, 0, 0, 0), CostSource: board.CostSourceEstimated},
+				{
+					Agent: "a", Role: "execute", PromptTokens: 1050, CompletionTokens: 500,
+					CostUSD: 0.1 + PriceTokens(defaultRate, 1000, 0, 0, 500), CostSource: board.CostSourceActual,
+				},
+			},
+			wantModel: defaultModel,
+			updated:   true,
+		},
+		{
+			name:      "stays when the model is still unpriced",
+			cardModel: stillNoPrice,
+			seed:      []board.UsageBucket{unpriced(board.UsageBucket{Agent: "a", Model: stillNoPrice, PromptTokens: 1000})},
+			want:      []board.UsageBucket{unpriced(board.UsageBucket{Agent: "a", Model: stillNoPrice, PromptTokens: 1000})},
+			wantModel: stillNoPrice,
+		},
+		{
+			name:      "zero-token unpriced buckets are dropped",
+			cardModel: priced,
+			seed: []board.UsageBucket{
+				unpriced(board.UsageBucket{Agent: "a", Model: stillNoPrice, Role: "execute"}),
+				{Agent: "a", Model: priced, Role: "execute", PromptTokens: 100, CostUSD: PriceTokens(pricedRate, 100, 0, 0, 0), CostSource: board.CostSourceEstimated},
+				unpriced(board.UsageBucket{Agent: "a", Model: priced, Role: "execute"}),
+			},
+			want: []board.UsageBucket{
+				{Agent: "a", Model: priced, Role: "execute", PromptTokens: 100, CostUSD: PriceTokens(pricedRate, 100, 0, 0, 0), CostSource: board.CostSourceEstimated},
+			},
+			wantModel: priced,
+			updated:   true,
+		},
+		{
+			name:      "an estimated bucket whose model lost its price is left as stored",
+			cardModel: lostPrice,
+			seed:      []board.UsageBucket{{Agent: "a", Model: lostPrice, PromptTokens: 1000, CostUSD: 0.5, CostSource: board.CostSourceEstimated}},
+			want:      []board.UsageBucket{{Agent: "a", Model: lostPrice, PromptTokens: 1000, CostUSD: 0.5, CostSource: board.CostSourceEstimated}},
+			wantModel: lostPrice,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, _, cleanup := setupTest(t)
+			defer cleanup()
+
+			svc.SetCatalogRateLookup(lookup)
+
+			ctx := context.Background()
+
+			card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{Title: "recalc unpriced", Type: "task", Priority: "medium"})
+			require.NoError(t, err)
+
+			seedBreakdown(t, svc, card.ID, tt.cardModel, tt.seed...)
+
+			before, err := svc.GetCard(ctx, "test-project", card.ID)
+			require.NoError(t, err)
+
+			res, err := svc.RecalculateCosts(ctx, "test-project", defaultModel)
+			require.NoError(t, err)
+
+			after, err := svc.GetCard(ctx, "test-project", card.ID)
+			require.NoError(t, err)
+
+			assertBuckets(t, tt.want, after.UsageBreakdown)
+
+			var wantTotal float64
+			for _, b := range tt.want {
+				wantTotal += b.CostUSD
+			}
+
+			assert.InDelta(t, wantTotal, after.TokenUsage.EstimatedCostUSD, 1e-12, "the card total is the bucket sum")
+			assert.Equal(t, tt.wantModel, after.TokenUsage.Model)
+			assert.Equal(t, before.TokenUsage.PromptTokens, after.TokenUsage.PromptTokens, "card token totals are unchanged")
+			assert.Equal(t, before.TokenUsage.CompletionTokens, after.TokenUsage.CompletionTokens)
+			assert.Equal(t, before.TokenUsage.CacheReadTokens, after.TokenUsage.CacheReadTokens)
+			assert.Equal(t, before.TokenUsage.CacheCreationTokens, after.TokenUsage.CacheCreationTokens)
+
+			if tt.updated {
+				assert.Equal(t, 1, res.CardsUpdated)
+				assert.InDelta(t, wantTotal, res.TotalCostRecalculated, 1e-12)
+			} else {
+				assert.Zero(t, res.CardsUpdated)
+				assert.Equal(t, before.Updated, after.Updated, "an unchanged card is not written")
+			}
+		})
+	}
+}
+
+// TestRecalculateCosts_PricesUsageReportedBeforeItsPrice reports usage for
+// models without a price, then publishes the price and recalculates: the
+// usage moves into metered buckets and the card totals follow.
+func TestRecalculateCosts_PricesUsageReportedBeforeItsPrice(t *testing.T) {
+	svc, _, cleanup := setupTest(t)
+	defer cleanup()
+
+	const (
+		lateModel    = "vendor/late-price"
+		defaultModel = "vendor/default"
+	)
+
+	lateRate := ModelRate{Prompt: 2e-6, Completion: 8e-6}
+	defaultRate := ModelRate{Prompt: 1e-6, Completion: 4e-6}
+
+	var published atomic.Bool
+
+	svc.SetCatalogRateLookup(func(model string) (ModelRate, bool) {
+		if !published.Load() {
+			return ModelRate{}, false
+		}
+
+		switch model {
+		case lateModel:
+			return lateRate, true
+		case defaultModel:
+			return defaultRate, true
+		}
+
+		return ModelRate{}, false
+	})
+
+	ctx := context.Background()
+
+	named, err := svc.CreateCard(ctx, "test-project", CreateCardInput{Title: "named model", Type: "task", Priority: "medium"})
+	require.NoError(t, err)
+
+	modelless, err := svc.CreateCard(ctx, "test-project", CreateCardInput{Title: "no model", Type: "task", Priority: "medium"})
+	require.NoError(t, err)
+
+	got, err := svc.ReportUsage(ctx, "test-project", named.ID, ReportUsageInput{
+		AgentID: "agent-1", Model: lateModel, Phase: "execute", PromptTokens: 5000, CompletionTokens: 1000,
+	})
+	require.NoError(t, err)
+	require.Len(t, got.UsageBreakdown, 1)
+	assert.Equal(t, board.CostBasisUnpriced, got.UsageBreakdown[0].CostBasis)
+	assert.Zero(t, got.TokenUsage.EstimatedCostUSD)
+
+	got, err = svc.ReportUsage(ctx, "test-project", modelless.ID, ReportUsageInput{
+		AgentID: "agent-1", Phase: "execute", PromptTokens: 3000, CompletionTokens: 600,
+	})
+	require.NoError(t, err)
+	require.Len(t, got.UsageBreakdown, 1)
+	assert.Equal(t, board.CostBasisUnpriced, got.UsageBreakdown[0].CostBasis)
+
+	published.Store(true)
+
+	res, err := svc.RecalculateCosts(ctx, "test-project", defaultModel)
+	require.NoError(t, err)
+
+	wantNamed := PriceTokens(lateRate, 5000, 0, 0, 1000)
+	wantModelless := PriceTokens(defaultRate, 3000, 0, 0, 600)
+
+	assert.Equal(t, 2, res.CardsUpdated)
+	assert.InDelta(t, wantNamed+wantModelless, res.TotalCostRecalculated, 1e-12)
+
+	afterNamed, err := svc.GetCard(ctx, "test-project", named.ID)
+	require.NoError(t, err)
+	assertBuckets(t, []board.UsageBucket{{
+		Agent: "agent-1", Model: lateModel, Role: "execute", PromptTokens: 5000, CompletionTokens: 1000,
+		CostUSD: wantNamed, CostSource: board.CostSourceEstimated,
+	}}, afterNamed.UsageBreakdown)
+	assert.InDelta(t, wantNamed, afterNamed.TokenUsage.EstimatedCostUSD, 1e-12)
+
+	afterModelless, err := svc.GetCard(ctx, "test-project", modelless.ID)
+	require.NoError(t, err)
+	assertBuckets(t, []board.UsageBucket{{
+		Agent: "agent-1", Role: "execute", PromptTokens: 3000, CompletionTokens: 600,
+		CostUSD: wantModelless, CostSource: board.CostSourceEstimated,
+	}}, afterModelless.UsageBreakdown)
+	assert.InDelta(t, wantModelless, afterModelless.TokenUsage.EstimatedCostUSD, 1e-12)
+
+	res, err = svc.RecalculateCosts(ctx, "test-project", defaultModel)
+	require.NoError(t, err)
+	assert.Zero(t, res.CardsUpdated, "a second pass changes nothing")
+
+	// Priced usage reported afterwards joins the moved bucket.
+	got, err = svc.ReportUsage(ctx, "test-project", named.ID, ReportUsageInput{
+		AgentID: "agent-1", Model: lateModel, Phase: "execute", PromptTokens: 1000,
+	})
+	require.NoError(t, err)
+	require.Len(t, got.UsageBreakdown, 1)
+	assert.Equal(t, int64(6000), got.UsageBreakdown[0].PromptTokens)
+	assert.InDelta(t, wantNamed+PriceTokens(lateRate, 1000, 0, 0, 0), got.TokenUsage.EstimatedCostUSD, 1e-12)
 }

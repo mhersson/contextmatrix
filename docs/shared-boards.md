@@ -96,7 +96,9 @@ Cards:
 - Scalars and flags (title, type, priority, parent, assignee, model pins,
   branch fields, `autonomous`, PR flags, `mob_participants`, `verify`,
   `custom`): three-way pick, later `updated` breaks a real conflict.
-- `review_attempts` takes the max; token usage and usage buckets add.
+- `review_attempts` takes the max; token usage and usage buckets add. Run
+  `recalculate_costs` from one instance: two instances moving the same
+  unpriced usage into a metered bucket within one sync cycle count it twice.
 - Sets (labels, skills, subtasks, depends_on, context, mob phases and
   guests): union, with a removal on either side honored.
 - Body: three-way text merge; when unclean, the later `updated` wins and the
