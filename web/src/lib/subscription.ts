@@ -3,6 +3,16 @@ import { formatReset } from './llmChannel';
 
 export const SUBSCRIPTION_TOOLTIP = 'API-equivalent cost, not billed: the Claude subscription covers this usage';
 
+/** Follows a total that leaves out usage with no price. */
+export const UNPRICED_MARK = '†';
+export const UNPRICED_TOOLTIP = 'Some usage had no price: it is left out of this total';
+
+/** The tooltip of an amount marked * on the dashboard. */
+export const ESTIMATE_TOOLTIP = 'includes costs estimated from a known price';
+
+/** The tooltip of "no price" standing in for an amount. */
+export const NO_PRICE_TOOLTIP = 'no price: includes usage with no provider cost and no known price';
+
 // The total and the subscription part come from separate float sums; a gap
 // under a micro-dollar is rounding, not metered spend.
 const EPSILON = 1e-6;
@@ -82,9 +92,11 @@ export function subscriptionShareTitle(subscription: number, fmt: Fmt): string {
   return `${SUBSCRIPTION_TOOLTIP}\n${subscriptionShareText(subscription, fmt)}`;
 }
 
-/** The tooltip for an amount's mark: the shared sentence goes wherever ≈ shows. */
+/** The tooltip for an amount's mark: the shared sentence goes wherever ≈ or † shows. */
 export function markTitle(mark: string): string | undefined {
-  return mark === '≈' ? SUBSCRIPTION_TOOLTIP : undefined;
+  if (mark === '≈') return SUBSCRIPTION_TOOLTIP;
+  if (mark === UNPRICED_MARK) return UNPRICED_TOOLTIP;
+  return undefined;
 }
 
 /** The parked label for a run a usage limit stopped; null without a usable reset time. */

@@ -380,8 +380,10 @@ export interface ModelCost {
   completion_tokens: number;
   estimated_cost_usd: number;
   card_count: number;
-  /** True when any card folded into this row carries a rate-table-estimated cost. */
+  /** True when any card folded into this row carries a cost estimated from a known price. */
   has_estimates?: boolean;
+  /** True when the row includes usage with no price: its tokens count, its cost is 0. */
+  has_unpriced?: boolean;
   /** True when the row includes subscription usage (an API-equivalent estimate); a row can mix both bases. */
   subscription?: boolean;
 }
@@ -393,8 +395,10 @@ export interface CardCost {
   prompt_tokens: number;
   completion_tokens: number;
   estimated_cost_usd: number;
-  /** True when this card, or any subtask folded into it, carries a rate-table-estimated cost. */
+  /** True when this card, or any subtask folded into it, carries a cost estimated from a known price. */
   has_estimates?: boolean;
+  /** True when this card, or any subtask folded into it, has usage with no price, which estimated_cost_usd leaves out. */
+  has_unpriced?: boolean;
   /** The part of estimated_cost_usd that is a subscription estimate. */
   subscription_cost_usd?: number;
 }
@@ -416,11 +420,15 @@ export interface DashboardData {
   total_cost_usd: number;
   /** The part of total_cost_usd that is a subscription estimate, not billed spend. */
   total_subscription_cost_usd?: number;
-  /** True when any card contributing to total_cost_usd carries a rate-table-estimated cost. */
+  /** True when any card contributing to total_cost_usd carries a cost estimated from a known price. */
   total_cost_has_estimates?: boolean;
+  /** True when any card contributing to total_cost_usd has usage with no price, which the total leaves out. */
+  total_cost_has_unpriced?: boolean;
   total_cost_usd_last_30d?: number;
-  /** True when any card contributing to total_cost_usd_last_30d carries a rate-table-estimated cost. */
+  /** True when any card contributing to total_cost_usd_last_30d carries a cost estimated from a known price. */
   total_cost_has_estimates_last_30d?: boolean;
+  /** total_cost_has_unpriced over the cards in total_cost_usd_last_30d. */
+  total_cost_has_unpriced_last_30d?: boolean;
   total_cost_usd_prior_30d?: number;
   cost_series_30d?: number[];
   cards_completed_today: number;
@@ -439,6 +447,8 @@ export interface DashboardData {
   chat_cost_series_30d?: number[];
   /** The part of chat_cost_usd_last_30d that is a subscription estimate. */
   chat_subscription_cost_usd?: number;
+  /** True when a session in chat_cost_usd_last_30d had usage with no price, which the figure leaves out. */
+  chat_cost_has_unpriced_last_30d?: boolean;
 }
 
 export interface ActivityFeedEntry {

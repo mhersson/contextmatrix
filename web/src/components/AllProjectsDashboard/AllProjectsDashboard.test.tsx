@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, waitFor, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { AllProjectsDashboard } from './AllProjectsDashboard';
-import { subscriptionShareText } from '../../lib/subscription';
+import { UNPRICED_MARK, subscriptionShareText } from '../../lib/subscription';
 import { formatUsd } from './utils';
 import { ToastContext, useToastState } from '../../hooks/useToast';
 import { SSEProvider } from '../../hooks/useSSEBus';
@@ -176,6 +176,8 @@ describe('AllProjectsDashboard - subscription estimates', () => {
       ],
       chat_cost_usd_last_30d: 3,
       chat_subscription_cost_usd: 1,
+      total_cost_has_unpriced_last_30d: true,
+      chat_cost_has_unpriced_last_30d: true,
     });
   });
 
@@ -206,6 +208,30 @@ describe('AllProjectsDashboard - subscription estimates', () => {
       expect(tile('Cost · 30d')?.getAttribute('title')).toContain(`${formatUsd(10)} ${subscriptionShareText(4, formatUsd)}`),
     );
     expect(tile('Chat cost · 30d')?.getAttribute('title')).toContain(`${formatUsd(3)} ${subscriptionShareText(1, formatUsd)}`);
+  });
+
+  it('feeds the flags for usage with no price into the cost tiles', async () => {
+    const { container } = render(
+      <MemoryRouter>
+        <ToastWrap>
+          <MobileSidebarProvider>
+            <SSEProvider>
+              <ProjectsProvider>
+                <ProjectSummariesProvider>
+                  <AllProjectsDashboard />
+                </ProjectSummariesProvider>
+              </ProjectsProvider>
+            </SSEProvider>
+          </MobileSidebarProvider>
+        </ToastWrap>
+      </MemoryRouter>,
+    );
+    const value = (label: string) =>
+      Array.from(container.querySelectorAll('.apd-kpi'))
+        .find((t) => t.textContent?.startsWith(label))
+        ?.querySelector('.apd-kpi-value')?.textContent;
+    await waitFor(() => expect(value('Cost · 30d')).toContain(UNPRICED_MARK));
+    expect(value('Chat cost · 30d')).toContain(UNPRICED_MARK);
   });
 });
 

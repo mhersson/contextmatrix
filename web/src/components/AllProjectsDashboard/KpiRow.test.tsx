@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { render } from '@testing-library/react';
 import { KpiRow } from './KpiRow';
-import { SUBSCRIPTION_TOOLTIP, subscriptionShareText } from '../../lib/subscription';
+import { SUBSCRIPTION_TOOLTIP, UNPRICED_MARK, markTitle, subscriptionShareText } from '../../lib/subscription';
 import { formatUsd } from './utils';
 
 function renderKpiRow(overrides: Partial<Parameters<typeof KpiRow>[0]> = {}) {
@@ -80,16 +80,6 @@ describe('KpiRow - Cost · 30d tile', () => {
   it('does not render an SVG spark when costSeries30d is empty', () => {
     const { container } = renderKpiRow({ costSeries30d: [] });
     expect(container.querySelector('svg.spark')).toBeNull();
-  });
-
-  it('tooltip notes token counts are as reported by agents', () => {
-    const { container } = renderKpiRow();
-    const costTile = Array.from(container.querySelectorAll('.apd-kpi')).find((el) =>
-      el.textContent?.includes('Cost · 30d')
-    );
-    expect(costTile?.getAttribute('title')).toMatch(
-      /- token counts as reported by agents\. Values marked \* include rate-table estimates\.$/,
-    );
   });
 });
 
@@ -178,3 +168,53 @@ describe('KpiRow - subscription estimates', () => {
   });
 });
 
+describe('KpiRow - usage with no price', () => {
+  const tile = (container: HTMLElement, label: string) =>
+    Array.from(container.querySelectorAll('.apd-kpi')).find((t) => t.textContent?.startsWith(label));
+  const value = (container: HTMLElement, label: string) =>
+    tile(container, label)?.querySelector('.apd-kpi-value')?.textContent ?? '';
+
+  it.each([
+    { label: 'Cost · 30d', props: { costLast30dUsd: 10, costHasUnpriced: true } },
+    { label: 'Chat cost · 30d', props: { chatCostLast30dUsd: 3, chatCostHasUnpriced: true } },
+  ])('marks the $label tile and names the mark in its tooltip when the flag is set', ({ label, props }) => {
+    const { container } = renderKpiRow(props);
+    expect(value(container, label)).toContain(UNPRICED_MARK);
+    expect(tile(container, label)?.getAttribute('title')).toContain(markTitle(UNPRICED_MARK));
+  });
+
+  it('marks neither tile without the flags', () => {
+    const { container } = renderKpiRow({ costLast30dUsd: 10, costHasEstimates: true, chatCostLast30dUsd: 3 });
+    for (const label of ['Cost · 30d', 'Chat cost · 30d']) {
+      expect(value(container, label)).not.toContain(UNPRICED_MARK);
+      expect(tile(container, label)?.getAttribute('title')).not.toContain(markTitle(UNPRICED_MARK));
+    }
+  });
+
+  it("marks only the tile whose flag is set", () => {
+    const cost = renderKpiRow({ costLast30dUsd: 10, chatCostLast30dUsd: 3, costHasUnpriced: true });
+    expect(value(cost.container, 'Chat cost · 30d')).not.toContain(UNPRICED_MARK);
+    cost.unmount();
+
+    const chat = renderKpiRow({ costLast30dUsd: 10, chatCostLast30dUsd: 3, chatCostHasUnpriced: true });
+    expect(value(chat.container, 'Cost · 30d')).not.toContain(UNPRICED_MARK);
+  });
+
+  it('puts the mark after the ≈ or * mark', () => {
+    const estimated = renderKpiRow({ costLast30dUsd: 10, costHasEstimates: true, costHasUnpriced: true });
+    expect(value(estimated.container, 'Cost · 30d')).toBe(`$10.00*${UNPRICED_MARK}`);
+    estimated.unmount();
+
+    const { container } = renderKpiRow({
+      costLast30dUsd: 10,
+      costSubscriptionUsd: 2.5,
+      costHasUnpriced: true,
+      chatCostLast30dUsd: 3,
+      chatCostSubscriptionUsd: 1,
+      chatCostHasUnpriced: true,
+    });
+    expect(value(container, 'Cost · 30d')).toBe(`$10.00≈${UNPRICED_MARK}`);
+    expect(value(container, 'Chat cost · 30d')).toBe(`$3.00≈${UNPRICED_MARK}`);
+    expect(tile(container, 'Cost · 30d')?.getAttribute('title')?.startsWith(SUBSCRIPTION_TOOLTIP)).toBe(true);
+  });
+});

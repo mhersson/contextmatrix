@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { ProjectsTable } from './ProjectsTable';
 import type { ProjectConfig, DashboardData } from '../../types';
-import { subscriptionShareTitle } from '../../lib/subscription';
+import { UNPRICED_MARK, markTitle, subscriptionShareTitle } from '../../lib/subscription';
 import { formatUsd } from './utils';
 
 function project(name: string, prefix: string): ProjectConfig {
@@ -156,3 +156,41 @@ describe('ProjectsTable - subscription estimates', () => {
   });
 });
 
+describe('ProjectsTable - usage with no price', () => {
+  function renderOne(data: DashboardData) {
+    return render(
+      <MemoryRouter>
+        <ProjectsTable projects={[project('alpha', 'ALP')]} summaries={new Map([['alpha', data]])} boardsRepos={[]} />
+      </MemoryRouter>,
+    );
+  }
+  const costCell = (container: HTMLElement) => container.querySelector<HTMLElement>('.apd-project-row td:last-child')!;
+
+  it("marks a project's cost when its total leaves usage with no price out", () => {
+    const { unmount } = renderOne({ ...summary(1), total_cost_usd: 5, total_cost_has_unpriced: true } as DashboardData);
+    expect(screen.getByText(`$5.00${UNPRICED_MARK}`).getAttribute('title')).toContain(markTitle(UNPRICED_MARK));
+    unmount();
+
+    renderOne({
+      ...summary(1),
+      total_cost_usd: 5,
+      total_subscription_cost_usd: 2,
+      total_cost_has_unpriced: true,
+    } as DashboardData);
+    const title = screen.getByText(`$5.00≈${UNPRICED_MARK}`).getAttribute('title');
+    expect(title).toContain(subscriptionShareTitle(2, formatUsd));
+    expect(title).toContain(markTitle(UNPRICED_MARK));
+  });
+
+  it('shows no price for a project whose only usage had none', () => {
+    const { container } = renderOne({ ...summary(1), total_cost_usd: 0, total_cost_has_unpriced: true } as DashboardData);
+    expect(within(costCell(container)).getByTestId('no-price')).toBeInTheDocument();
+    expect(costCell(container).textContent).not.toContain('$');
+  });
+
+  it('marks nothing without the flag', () => {
+    const { container } = renderOne({ ...summary(1), total_cost_usd: 5, total_cost_has_estimates: true } as DashboardData);
+    expect(costCell(container).textContent).toBe('$5.00');
+    expect(within(costCell(container)).queryByTestId('no-price')).toBeNull();
+  });
+});

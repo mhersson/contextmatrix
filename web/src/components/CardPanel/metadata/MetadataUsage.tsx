@@ -11,6 +11,7 @@ import {
   subscriptionUSD,
 } from '../../../lib/subscription';
 import { groupBucketsByRole } from '../utils';
+import { NoPrice } from '../../NoPrice';
 
 interface MetadataUsageProps {
   card: Card;
@@ -99,15 +100,6 @@ function costMark(buckets: UsageBucket[]): string {
 function share(cost: number, total: number): string {
   const pct = (cost / total) * 100;
   return pct < 0.5 ? '<1%' : `${Math.round(pct)}%`;
-}
-
-/** Stands in for an amount where the usage had no price. */
-function NoPrice() {
-  return (
-    <span className="bf-usage-noprice" data-testid="no-price">
-      no price
-    </span>
-  );
 }
 
 /** A summed amount with its mark, or "no price" when every bucket under it had none. */

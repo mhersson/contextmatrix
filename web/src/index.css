@@ -3759,7 +3759,7 @@ textarea {
   width: 26%;
 }
 .apd-projects-table th:nth-child(4) {
-  width: 62px;
+  width: 96px;
 }
 .apd-projects-table th {
   text-align: left;
@@ -3842,7 +3842,7 @@ textarea {
 
 .apd-cost-row {
   display: grid;
-  grid-template-columns: minmax(0, 140px) 1fr 64px 36px;
+  grid-template-columns: minmax(0, 140px) 1fr 72px 36px;
   gap: 10px;
   align-items: center;
   padding: 7px 0;

@@ -334,7 +334,9 @@ the card's cost total. Where it shows:
   from a published price. Unpriced usage reads "no price" in place of an
   amount, and a note under the total says that some usage is left out of the
   total and of any cost cap.
-- Dashboard: "Cost by model" and "Top cards" over 30 days.
+- Dashboard: "Cost by model" and "Top cards" over 30 days. An amount that
+  leaves unpriced usage out carries `†`; one at $0 with unpriced usage reads
+  "no price".
 - `recalculate_costs` (MCP) or `POST .../recalculate-costs` re-prices
   estimated buckets after a rate change and prices unpriced usage once its
   model has a price; actual costs are never re-priced and subscription

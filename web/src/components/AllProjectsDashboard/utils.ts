@@ -97,6 +97,8 @@ export function aggregateDashboards(
   let totalCost = 0;
   let totalCostHasEstimates = false;
   let totalCostHasEstimatesLast30d = false;
+  let totalCostHasUnpriced = false;
+  let totalCostHasUnpricedLast30d = false;
   let costLast30d = 0;
   let costPrior30d = 0;
   let hasAnySeries = false;
@@ -122,6 +124,9 @@ export function aggregateDashboards(
     totalCostHasEstimates = totalCostHasEstimates || Boolean(data.total_cost_has_estimates);
     totalCostHasEstimatesLast30d =
       totalCostHasEstimatesLast30d || Boolean(data.total_cost_has_estimates_last_30d);
+    totalCostHasUnpriced = totalCostHasUnpriced || Boolean(data.total_cost_has_unpriced);
+    totalCostHasUnpricedLast30d =
+      totalCostHasUnpricedLast30d || Boolean(data.total_cost_has_unpriced_last_30d);
     costLast30d += data.total_cost_usd_last_30d ?? 0;
     costPrior30d += data.total_cost_usd_prior_30d ?? 0;
     const series = data.cost_series_30d;
@@ -147,6 +152,7 @@ export function aggregateDashboards(
         existing.estimated_cost_usd += mc.estimated_cost_usd;
         existing.card_count += mc.card_count;
         existing.has_estimates = existing.has_estimates || mc.has_estimates;
+        existing.has_unpriced = existing.has_unpriced || mc.has_unpriced;
         existing.subscription = existing.subscription || mc.subscription;
       } else {
         modelCost30dMap.set(mc.model, { ...mc });
@@ -169,6 +175,8 @@ export function aggregateDashboards(
     total_cost_usd: totalCost,
     total_cost_has_estimates: totalCostHasEstimates,
     total_cost_has_estimates_last_30d: totalCostHasEstimatesLast30d,
+    total_cost_has_unpriced: totalCostHasUnpriced,
+    total_cost_has_unpriced_last_30d: totalCostHasUnpricedLast30d,
     total_cost_usd_last_30d: costLast30d,
     total_cost_usd_prior_30d: costPrior30d,
     cost_series_30d: hasAnySeries ? costSeries30d : undefined,
@@ -193,6 +201,7 @@ export function aggregateDashboards(
     chat_cost_usd_prior_30d: chatCostSource?.chat_cost_usd_prior_30d,
     chat_cost_series_30d: chatCostSource?.chat_cost_series_30d,
     chat_subscription_cost_usd: chatCostSource?.chat_subscription_cost_usd,
+    chat_cost_has_unpriced_last_30d: chatCostSource?.chat_cost_has_unpriced_last_30d,
   };
 }
 
@@ -231,6 +240,12 @@ export function agentInitials(agentId: string): string {
 
 export function formatUsd(amount: number): string {
   return `$${amount.toFixed(2)}`;
+}
+
+/** An amount's tooltip: its marks' sentences, one per line; undefined when none applies. */
+export function joinTitles(...lines: (string | false | undefined)[]): string | undefined {
+  const kept = lines.filter((l): l is string => Boolean(l));
+  return kept.length > 0 ? kept.join('\n') : undefined;
 }
 
 export function buildPrefixMap(projects: ProjectConfig[]): Map<string, string> {

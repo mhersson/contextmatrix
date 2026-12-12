@@ -133,16 +133,22 @@ Drag-to-reorder rules:
   configured.
 - **All projects** (`/all`): KPI tiles (Open tasks, In progress, Done today,
   Cost 30d, Chat cost 30d), agents on duty, cost by model for the last 30 days
-  (a card is attributed to the model it used last), a projects table, an
-  activity feed and a top-cards panel. With more than one boards repository the
-  projects table and the sidebar group projects by repository. The totals keep
+  (a card counts under every model it used, so one card can appear in several
+  rows), a projects table, an activity feed and a top-cards panel. With more
+  than one boards repository the projects table and the sidebar group projects
+  by repository. The totals keep
   Claude subscription estimates in: a cost tile's tooltip names that part
   ("$X incl. ≈ $Y API-equivalent"), and a cost tile, a model row or a
-  top-cards or projects row with a subscription part carries `≈`. On the Cost
-  tile `≈` then stands alone; without a subscription part the tile marks
-  rate-table estimates with `*`. Every `≈` carries the tooltip
-  "API-equivalent cost, not billed: the Claude subscription covers this
-  usage".
+  top-cards or projects row with a subscription part carries `≈`. Without a
+  subscription part, the Cost tile, a model row and a top-cards row mark
+  amounts that include costs estimated from a known price with `*`. Every `≈`
+  carries the tooltip "API-equivalent cost, not billed: the Claude
+  subscription covers this usage". Metered usage with neither a provider cost
+  nor a known price is left out of every amount: a cost tile, model row,
+  top-cards row or projects row that leaves such usage out carries `†` after
+  any other mark, and its tooltip says so. A model, top-cards or projects row
+  at $0 that leaves such usage out reads "no price" instead of an amount; a
+  model row in that state still draws the minimum bar.
 
 ## Execution console
 

@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter, useSearchParams } from 'react-router';
 import { TopCardsPanel } from './TopCardsPanel';
 import type { CardCost, ProjectConfig } from '../../types';
-import { subscriptionShareTitle } from '../../lib/subscription';
+import { UNPRICED_MARK, markTitle, subscriptionShareTitle } from '../../lib/subscription';
 import { formatUsd } from './utils';
 
 const cardCosts: CardCost[] = [
@@ -156,3 +156,31 @@ describe('TopCardsPanel - subscription estimates', () => {
   });
 });
 
+describe('TopCardsPanel - usage with no price', () => {
+  const rowOf = (title: string) => screen.getByText(title).closest<HTMLElement>('.apd-card-row')!;
+
+  it('marks the amount of a card that left usage with no price out', () => {
+    renderPanel({
+      cards: [
+        { ...cardCosts[0], has_unpriced: true },
+        { ...cardCosts[1], subscription_cost_usd: 0.5, has_unpriced: true },
+        cardCosts[2],
+      ],
+    });
+    expect(screen.getByText(`$9.00${UNPRICED_MARK}`).getAttribute('title')).toContain(markTitle(UNPRICED_MARK));
+    const mixed = screen.getByText(`$1.00≈${UNPRICED_MARK}`).getAttribute('title');
+    expect(mixed).toContain(subscriptionShareTitle(0.5, formatUsd));
+    expect(mixed).toContain(markTitle(UNPRICED_MARK));
+    expect(rowOf('Orphan card').textContent).not.toContain(UNPRICED_MARK);
+  });
+
+  it('shows no price for a card whose only usage had none', () => {
+    renderPanel({
+      cards: [cardCosts[0], { ...cardCosts[1], estimated_cost_usd: 0, has_unpriced: true }],
+    });
+    const row = rowOf('Second');
+    expect(within(row).getByTestId('no-price')).toBeInTheDocument();
+    expect(row.textContent).not.toContain('$');
+    expect(within(rowOf('Top card')).queryByTestId('no-price')).toBeNull();
+  });
+});
