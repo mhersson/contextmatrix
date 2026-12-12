@@ -764,12 +764,12 @@ Rules for `report_usage`:
   last-seen windows in `subscription_usage` (`window`, `utilization`,
   `status`, RFC 3339 `resets_at`). CM never prices a subscription report from
   a rate table: without a figure it records the tokens at `$0`.
-- Metered usage with no `actual_cost_usd` and no published price for the
+- Metered usage with no `actual_cost_usd` and no known price for the
   model lands in a `cost_basis: unpriced` bucket at `$0`, outside the card's
   cost total.
 - `source` (`"self"` default, `"collector"`) is stored as the bucket's sticky
   `counts_source`; `cost_source` is `actual` for a reported cost, `estimated`
-  for one priced from a published price, and `none` when nothing priced it.
+  for one priced from a known price, and `none` when nothing priced it.
 - `on_behalf_of` keys the bucket while `agent_id` still satisfies the claim
   check. Any step reporting under another identity's `agent_id`
   (`plan-draft`, `debug-investigator`, the review specialists) passes its own

@@ -127,12 +127,12 @@ var (
 	})
 
 	// ReportUsageUnknownModelTotal counts metered report_usage calls carrying
-	// tokens for a named model with no gateway cost and no published price.
+	// tokens for a named model with no gateway cost and no known price.
 	// That usage is stored unpriced, outside the card's cost total. The model
 	// label lets operators alert per-model.
 	ReportUsageUnknownModelTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "contextmatrix_report_usage_unknown_model_total",
-		Help: "Metered report_usage calls with tokens and no gateway cost and no published price (usage stored unpriced).",
+		Help: "Metered report_usage calls with tokens and no gateway cost and no known price (usage stored unpriced).",
 	}, []string{"model"})
 
 	// ChatUsageUnknownModelTotal counts chat usage frames with no gateway cost

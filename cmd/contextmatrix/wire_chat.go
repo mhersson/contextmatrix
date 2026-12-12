@@ -272,7 +272,7 @@ type rateResolver interface {
 }
 
 // architectPriceFor builds chat.Config.ArchitectPrice over the card service's
-// resolved rates. A model without a published price reports no price: sent as
+// resolved rates. A model without a known price reports no price: sent as
 // zero, a capped blueprint would run under a cap that can never bind. A free
 // model is priced at zero.
 func architectPriceFor(rates rateResolver) func(model string) (protocol.ModelPrice, bool) {

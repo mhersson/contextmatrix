@@ -194,7 +194,7 @@ type TokenUsage struct {
 // is empty and the subscription basis is protocol.CostBasisSubscription.
 const (
 	// CostBasisUnpriced marks metered usage that had neither a gateway cost
-	// nor a published price. CM stores it; report_usage never accepts it.
+	// nor a known price. CM stores it; report_usage never accepts it.
 	CostBasisUnpriced = "unpriced"
 
 	CostSourceActual    = "actual"
@@ -204,7 +204,7 @@ const (
 
 // UsageBucket is one merged (agent, model) row of token/cost attribution.
 // CostSource records whether CostUSD came from the provider or Claude Code
-// (actual), from a published price (estimated), or from neither (none);
+// (actual), from a known price (estimated), or from neither (none);
 // recalculation must never overwrite actual.
 type UsageBucket struct {
 	Agent string `yaml:"agent" json:"agent"`

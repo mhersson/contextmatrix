@@ -39,12 +39,12 @@ const STEP_WORD: Record<string, string> = {
   verify_propose: 'verify',
 };
 
-const ESTIMATE_TITLE = 'includes costs estimated from a published price';
-const NO_PRICE_TITLE = 'no price: no provider cost and no published price';
+const ESTIMATE_TITLE = 'includes costs estimated from a known price';
+const NO_PRICE_TITLE = 'no price: no provider cost and no known price';
 
 const COST_SOURCE_WORD: Record<UsageBucket['cost_source'], string> = {
   actual: 'actual provider cost',
-  estimated: 'estimated from a published price',
+  estimated: 'estimated from a known price',
   none: 'no cost reported',
 };
 
@@ -57,7 +57,7 @@ interface Segment {
   color: string;
   cost: number;
   hatch: boolean;
-  /** '≈' over subscription spend, '*' over costs estimated from a published price, else ''. */
+  /** '≈' over subscription spend, '*' over costs estimated from a known price, else ''. */
   mark: string;
   /** All of the share's usage had no price: listed as "no price". */
   unpriced: boolean;

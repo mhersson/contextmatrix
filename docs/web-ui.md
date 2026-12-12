@@ -63,13 +63,13 @@ Every view updates live from one Server-Sent Events stream per tab
   or more rows, the role subtotal;
   then one block per subtask with usage, with its card id (click to open) and
   model rows. Colour means role and nothing else. `*` marks amounts that
-  include costs estimated from a published price; `≈` marks Claude
+  include costs estimated from a known price; `≈` marks Claude
   subscription usage, Claude Code's API-equivalent figure, with the tooltip
   "API-equivalent cost, not billed: the Claude subscription covers this
   usage". A subscription row Claude Code reported no figure for reads `$0`
   with `≈`. A total that holds subscription usage reads "$X total · $Y of it
   API-equivalent, not billed", or "≈ $Y API-equivalent" when all of it is.
-  Metered usage with neither a provider cost nor a published price shows
+  Metered usage with neither a provider cost nor a known price shows
   "no price" in place of an amount: it adds nothing to any amount, and a
   legend share, subtotal or total with only such usage reads "no price". The
   bar draws only shares that cost something. When any of the card's or its

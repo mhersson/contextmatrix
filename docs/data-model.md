@@ -465,14 +465,14 @@ one card. Empty-agent buckets roll up to the dashboard's `unassigned` label.
 
 - `cost_source` is `actual` when the cost was reported (`actual_cost_usd` on
   `report_usage`: the gateway's cost, or Claude Code's figure on a
-  subscription report), `estimated` when priced from a published price (a
+  subscription report), `estimated` when priced from a known price (a
   published price of 0 prices at `$0`), and `none` when nothing priced it.
   Actual is authoritative: `RecalculateCosts` re-prices only metered
   `estimated` buckets, and a bucket that ever received an actual cost stays
   `actual`.
 - `cost_basis` is `subscription` for usage served by a flat-rate Claude Code
   subscription, `unpriced` for metered usage with neither a gateway cost nor
-  a published price, and empty for priced metered usage. CM sets `unpriced`
+  a known price, and empty for priced metered usage. CM sets `unpriced`
   itself; `report_usage` refuses it as input.
 - `report_usage` never prices a subscription report from a rate table. Its
   bucket holds Claude Code's own figure (`cost_source: actual`), API-equivalent, not billed (see

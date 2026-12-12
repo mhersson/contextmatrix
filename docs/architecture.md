@@ -607,7 +607,7 @@ are excluded from the latency histogram. Alert-worthy counters:
 `contextmatrix_rollback_failures_total`,
 `contextmatrix_parent_autotransition_errors_total`,
 `contextmatrix_report_usage_unknown_model_total` (labeled by model; metered
-`report_usage` tokens with no gateway cost and no published price, stored
+`report_usage` tokens with no gateway cost and no known price, stored
 unpriced),
 `contextmatrix_chat_usage_unknown_model_total` (labeled by model; chat usage
 frames with no gateway cost and no price, a metered one flagging its session

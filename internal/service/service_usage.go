@@ -300,7 +300,7 @@ func (s *CardService) ReportUsage(ctx context.Context, project, id string, input
 		costSource = board.CostSourceNone
 
 		if input.Model != "" && reportHasTokens(input) {
-			ctxlog.Logger(ctx).Warn("no gateway cost and no published price, cost not calculated",
+			ctxlog.Logger(ctx).Warn("no gateway cost and no known price, cost not calculated",
 				"model", input.Model,
 				"card_id", id,
 			)

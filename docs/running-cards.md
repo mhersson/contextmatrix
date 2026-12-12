@@ -325,13 +325,13 @@ model, an optional provider-reported cost, and a `source`. The agent backend
 is the only collector: its calls carry measured counts. Skills and interactive
 callers report estimates and omit `source`. Rates come from `token_costs` or the
 endpoint catalog; metered usage with neither a provider-reported cost nor a
-published price is stored unpriced (`cost_basis: unpriced`) at `$0`, outside
+known price is stored unpriced (`cost_basis: unpriced`) at `$0`, outside
 the card's cost total. Where it shows:
 
 - Card **Info** tab, "Models used": a total that includes subtasks, a cost
   bar and legend split by role, this card's models grouped under each role,
   and one block per subtask, with `*` on amounts that include costs estimated
-  from a published price. Unpriced usage reads "no price" in place of an
+  from a known price. Unpriced usage reads "no price" in place of an
   amount, and a note under the total says that some usage is left out of the
   total and of any cost cap.
 - Dashboard: "Cost by model" and "Top cards" over 30 days. An amount that

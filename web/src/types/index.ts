@@ -118,7 +118,7 @@ export interface UsageBucket {
   counts_source?: 'collector' | 'self';
   /**
    * "subscription" for flat-rate Claude subscription usage, API-equivalent and not billed; "unpriced" for metered
-   * usage with neither a provider cost nor a published price, held at $0 outside the card's total; absent for
+   * usage with neither a provider cost nor a known price, held at $0 outside the card's total; absent for
    * priced metered usage.
    */
   cost_basis?: 'subscription' | 'unpriced';
