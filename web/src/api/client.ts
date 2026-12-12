@@ -36,7 +36,6 @@ import type {
   CredentialInfo,
   CreateCredentialInput,
   ModelBlacklist,
-  ModelOutcomeStats,
   SelectorLadders,
   SelectorLaddersResponse,
   SelectorCandidatesResponse,
@@ -415,14 +414,6 @@ class APIClient {
 
   async adminDeleteChat(id: string): Promise<void> {
     return this.request<void>(`/admin/chats/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  }
-
-  async adminModelOutcomes(): Promise<ModelOutcomeStats> {
-    return this.request<ModelOutcomeStats>('/admin/model-outcomes');
-  }
-
-  async adminResetModelOutcomes(): Promise<{ deleted: number }> {
-    return this.request<{ deleted: number }>('/admin/model-outcomes', { method: 'DELETE' });
   }
 
   async adminModelBlacklist(): Promise<ModelBlacklist> {

@@ -84,7 +84,7 @@ Every phase and gate is specified in [agent workflow](agent-workflow.md).
 
 ## Tools
 
-The server registers up to 48 tools. The eleven playbook tools are absent while a
+The server registers up to 47 tools. The eleven playbook tools are absent while a
 project named `playbooks` disables the playbook subsystem, `run_card`
 registers only when a task backend is configured, and `run_playbook` registers
 only when a task backend is configured and the playbook subsystem is enabled.
@@ -154,7 +154,6 @@ also records that window as `rejected` at full utilization, valid until
 | `report_usage`           | Add tokens, cache tokens, cost, phase, step and duration to a card; cost basis and subscription windows on Claude Code | owner |
 | `recalculate_costs`      | Re-price estimated buckets from the current rate table          | any    |
 | `report_incapable_model` | Blacklist a model that could not drive the tool loop            | any    |
-| `report_model_outcome`   | Record win / loss / failed rows for Best-of-N or a solo run     | claim  |
 
 A Claude Code subscription run calls `report_usage` with
 `cost_basis: "subscription"` and its last-seen windows in

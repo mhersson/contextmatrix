@@ -78,8 +78,24 @@ func postBlacklistWithCSRF(t *testing.T, url, body string, cookie *http.Cookie) 
 	return req
 }
 
-// newBlacklistAdminServer mirrors newOutcomeAdminServer for the
-// model-blacklist endpoints.
+// deleteWithCSRF builds a DELETE request with the X-Requested-With header
+// csrfGuard demands on every non-safe method, in every auth mode.
+func deleteWithCSRF(t *testing.T, url string, cookie *http.Cookie) *http.Request {
+	t.Helper()
+
+	req, err := http.NewRequest(http.MethodDelete, url, nil)
+	require.NoError(t, err)
+	req.Header.Set("X-Requested-With", "contextmatrix")
+
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+
+	return req
+}
+
+// newBlacklistAdminServer serves the model-blacklist endpoints. In multi
+// mode it seeds an admin "root" and a non-admin "bob".
 func newBlacklistAdminServer(t *testing.T, store blacklistAdminStore, multiMode bool) *httptest.Server {
 	t.Helper()
 

@@ -109,7 +109,6 @@ func TestRegister_AllMetricsPresent(t *testing.T) {
 		{"contextmatrix_card_run_duration_seconds", metrics.CardRunDuration},
 		{"contextmatrix_card_runs_total", metrics.CardRunsTotal},
 		{"contextmatrix_run_agents", metrics.RunAgents},
-		{"contextmatrix_model_outcomes_total", metrics.ModelOutcomesTotal},
 		{"contextmatrix_model_blacklists_total", metrics.ModelBlacklistsTotal},
 		{"contextmatrix_chat_cost_usd_total", metrics.ChatCostUSDTotal},
 		{"contextmatrix_chat_tokens_total", metrics.ChatTokensTotal},

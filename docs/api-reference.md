@@ -118,8 +118,6 @@ GET    /api/admin/chats                                  # list all chat session
 POST   /api/admin/chats/{id}/end                          # force-end any session (both auth modes; admin-gated only in multi; chat manager required)
 DELETE /api/admin/chats/{id}                              # delete any session (both auth modes; admin-gated only in multi; chat manager required)
 
-GET    /api/admin/model-outcomes                            # Best-of-N per-model outcome stats (both auth modes; admin-gated only in multi)
-DELETE /api/admin/model-outcomes                            # reset recorded outcomes (both auth modes; admin-gated only in multi)
 GET    /api/admin/model-blacklist                           # blacklisted models with reasons (both auth modes; admin-gated only in multi)
 POST   /api/admin/model-blacklist                           # blacklist one model by hand (both auth modes; admin-gated only in multi)
 DELETE /api/admin/model-blacklist/{slug...}                 # delist one model (both auth modes; admin-gated only in multi)
@@ -237,7 +235,7 @@ the request's `request_id`.
 
 | Status | When                                                                                                                                                                                                                                                                                             |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 200    | GET, PUT, PATCH; `POST /claim`, `/release`, `/force-release`, `/stop-all`, `/api/agent/status`, `/api/chats/{id}/open`, `/api/chats/{id}/end`; `POST /api/admin/model-blacklist` (body echoes the slug and whether a row was created); `DELETE /api/admin/model-outcomes` and `.../model-blacklist/{slug}` (body reports what was deleted); playbook entry DELETE (returns the playbook) |
+| 200    | GET, PUT, PATCH; `POST /claim`, `/release`, `/force-release`, `/stop-all`, `/api/agent/status`, `/api/chats/{id}/open`, `/api/chats/{id}/end`; `POST /api/admin/model-blacklist` (body echoes the slug and whether a row was created); `DELETE /api/admin/model-blacklist/{slug}` (body reports what was deleted); playbook entry DELETE (returns the playbook) |
 | 201    | `POST /api/projects`, `POST .../cards`, `POST /api/playbooks`, `POST /api/playbooks/{id}/entries`, `POST /api/chats`, `POST /api/admin/users`, `POST /api/admin/credentials`, `POST /api/images`                                                                                                 |
 | 202    | Async work kicked off: `POST .../run`, `/stop`, `/message`, `/promote`, `POST /api/chats/{id}/messages`, `/api/chats/{id}/clear`                                                                                                                                                                 |
 | 204    | DELETE of a card, project, playbook, chat, admin chat, or credential; `POST /api/auth/logout`, `POST /api/auth/password`; `GET /api/worker/logs` when no session manager is wired                                                                                                                |
@@ -357,8 +355,7 @@ Setup and operations are in [authentication.md](authentication.md).
 
 **Exception:** the chat-administration routes (`GET /api/admin/chats`,
 `POST /api/admin/chats/{id}/end`, `DELETE /api/admin/chats/{id}`), the
-model-outcomes and model-blacklist routes
-(`GET`/`DELETE /api/admin/model-outcomes`, `GET`/`POST /api/admin/model-blacklist`,
+model-blacklist routes (`GET`/`POST /api/admin/model-blacklist`,
 `DELETE /api/admin/model-blacklist/{slug...}`) and the selector routes
 (`GET`/`PUT /api/admin/selector/ladders`, `GET /api/admin/selector/candidates`,
 `POST /api/admin/selector/preview`) are registered in **both** auth modes -
@@ -759,56 +756,18 @@ dashboard aggregates stay accurate.
 There is deliberately no admin route that returns transcript content (no
 messages, stream, or open).
 
-### GET /api/admin/model-outcomes
+### GET /api/admin/model-blacklist
 
 Registered in **both** auth modes: open in `auth.mode: none` (same trust
 posture as project management), admin-gated in `multi` (**403
 `FORBIDDEN`** otherwise).
 
-Returns the per-model outcome ledger recorded via the MCP
-`report_model_outcome` tool - an observability surface only; model selection
-never reads it ([model-selection.md](model-selection.md)). Race rows
-(`n_candidates > 1`, Best-of-N head-to-head results) and solo rows
-(single-model runs) aggregate separately - a solo completion is not a win
-over anything, so there is no combined win rate:
-
-```json
-{
-  "total_samples": 84,
-  "models": [
-    {
-      "model": "deepseek/deepseek-v4-flash",
-      "race_samples": 8,
-      "race_wins": 5,
-      "race_win_rate": 0.625,
-      "solo_samples": 14,
-      "solo_failures": 2,
-      "total_cost_usd": 1.42
-    }
-  ]
-}
-```
-
-`race_win_rate` is computed over race rows alone and is `0` when
-`race_samples` is `0`. `total_samples` sums race and solo rows across all
-models. `models` is `[]` when empty.
-
-### DELETE /api/admin/model-outcomes
-
-Deletes every recorded outcome row. Returns **200 OK** with the row count:
-
-```json
-{ "deleted": 84 }
-```
-
-### GET /api/admin/model-blacklist
-
-Same registration and gating as the model-outcomes pair. Returns every model
-the agent backend has reported incapable via the MCP `report_incapable_model`
-tool or an operator has blacklisted by hand. Blacklisted models are excluded
-from every automatic pick; only a card pin overrides
-([model-selection.md](model-selection.md) § The blacklist). Timestamps are
-unix seconds; `sample_card` is omitted when the report carried none:
+Returns every model the agent backend has reported incapable via the MCP
+`report_incapable_model` tool or an operator has blacklisted by hand.
+Blacklisted models are excluded from every automatic pick; only a card pin
+overrides ([model-selection.md](model-selection.md) § The blacklist).
+Timestamps are unix seconds; `sample_card` is omitted when the report carried
+none:
 
 ```json
 {

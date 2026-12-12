@@ -780,25 +780,6 @@ export interface CreateCredentialInput {
   secret: string;
 }
 
-// Admin - recorded model-outcome ledger, split by kind: race rows are
-// Best-of-N head-to-head results, solo rows are single-model runs where only
-// a failure carries signal. Observability only - selection never reads it.
-// `race_win_rate` is a fraction (0..1) over race rows alone.
-export interface ModelOutcomeEntry {
-  model: string;
-  race_samples: number;
-  race_wins: number;
-  race_win_rate: number;
-  solo_samples: number;
-  solo_failures: number;
-  total_cost_usd: number;
-}
-
-export interface ModelOutcomeStats {
-  total_samples: number;
-  models: ModelOutcomeEntry[];
-}
-
 // Admin - blacklisted models (reported incapable by the agent backend).
 // Timestamps are unix seconds.
 export interface ModelBlacklistEntry {

@@ -222,17 +222,11 @@ type RouterConfig struct {
 	// (best-effort: a failed read serves the list without flags).
 	Catalog   catalogProvider
 	Blacklist blacklistReader
-	// OutcomesAdmin supplies the read+reset surface for the admin
-	// model-outcomes endpoints (GET/DELETE /api/admin/model-outcomes) - an
-	// observability ledger; selection never reads it. In main.go this is the
-	// same opstore handle passed as Blacklist/Catalog - one store, several
-	// narrowly sliced interfaces.
-	OutcomesAdmin outcomeAdminStore
 	// BlacklistAdmin supplies the list, add and delist surface for the admin
 	// model-blacklist endpoints (GET and POST /api/admin/model-blacklist,
 	// DELETE /api/admin/model-blacklist/{slug...}). Separate from Blacklist
-	// (slug-only, trigger path) for the same narrow-interface reason as
-	// OutcomesAdmin; in main.go it is the same opstore handle.
+	// (slug-only, trigger path) so neither consumer widens the other's
+	// interface; in main.go both are the same opstore handle.
 	BlacklistAdmin blacklistAdminStore
 
 	// SelectorAdmin supplies the stored per-role tier ladders and the price
@@ -560,20 +554,10 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("POST /api/jira/epics/{key}/import", jih.importEpic)
 	mux.HandleFunc("GET /api/jira/imports/{id}", jih.getImport)
 
-	// Admin model-outcomes: registered in both auth modes (open in none
-	// mode; admin-gated in multi via outcomeAdminHandlers.gate) - same
-	// trust posture as project management above.
-	if cfg.OutcomesAdmin != nil {
-		oh := &outcomeAdminHandlers{
-			store:       cfg.OutcomesAdmin,
-			authEnabled: cfg.AuthService != nil,
-		}
-		mux.HandleFunc("GET /api/admin/model-outcomes", oh.getStats)
-		mux.HandleFunc("DELETE /api/admin/model-outcomes", oh.reset)
-	}
-
-	// Admin model-blacklist: same trust posture as model-outcomes. The
-	// DELETE route uses a rest wildcard because model slugs contain a slash.
+	// Admin model-blacklist: registered in both auth modes (open in none
+	// mode; admin-gated in multi via blacklistAdminHandlers.gate) - same
+	// trust posture as project management above. The DELETE route uses a
+	// rest wildcard because model slugs contain a slash.
 	if cfg.BlacklistAdmin != nil {
 		bh := &blacklistAdminHandlers{
 			store:       cfg.BlacklistAdmin,

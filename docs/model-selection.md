@@ -30,7 +30,6 @@ The operator-facing controls, most direct first:
 | Widen or narrow the price band        | Price headroom                              | Model selection admin page                   | Default 1.5; stored in `ops.db`, sent with every run as `selection.price_headroom`; never a config-file setting |
 | Raise or lower a tier's quality bar   | Tier ladders                                | Model selection admin page                   | One ladder per role (coder, reviewer); the page's Separate reviewer ladder switch, when off, keeps the two equal; stored in `ops.db`, sent with every run as `selection.tier_bars`; never a config-file setting |
 | Set the orchestrator model            | `backends.agent.default_model`              | `config.yaml`                                | Card pins override it; the selector's empty-pool fallback resolves to the trigger's `default_model` when set, else the agent's serve default, else the compiled-in `deepseek/deepseek-v4-flash`
-| Clear the outcome ledger              | `DELETE /api/admin/model-outcomes`          | REST (admin)                                 | Observability data only - selection never reads it; does not touch the blacklist               |
 | Blacklist a model by hand             | `POST /api/admin/model-blacklist`           | REST (admin) / right-click on the model-selection admin page | Same row an agent report writes; excluded from every automatic pick and seat until delisted |
 | Delist a blacklisted model            | `DELETE /api/admin/model-blacklist/{slug...}` | REST (admin) / model-selection admin page  | Makes the model selectable again; the list itself is `GET /api/admin/model-blacklist`          |
 | Control Best-of-N race size           | `best_of_n.*`                               | `config.yaml`                                | Caps the number of racing candidates, never the candidate list                                 |
@@ -49,7 +48,7 @@ flowchart TB
     subgraph cm["ContextMatrix - the data plane"]
         builder["modelcatalog.Builder<br/>rate · screen · map · join · cache (6h TTL)"]
         trigger["card-run trigger<br/>selection: candidates, favorites,<br/>blacklist, tier_bars"]
-        opsdb[("ops.db<br/>model_outcomes · model_blacklist<br/>selector_ladder")]
+        opsdb[("ops.db<br/>model_blacklist · selector_ladder")]
     end
 
     subgraph agent["agent backend - the algorithm"]
@@ -64,7 +63,7 @@ flowchart TB
     opsdb -->|tier_bars| trigger
     trigger --> registry
     registry --> picks
-    picks -->|"MCP: report_model_outcome,<br/>report_incapable_model"| opsdb
+    picks -->|"MCP: report_incapable_model"| opsdb
 ```
 
 | ContextMatrix computes                                        | The agent backend computes                                  |
@@ -471,9 +470,6 @@ Each `CandidateModel` carries:
 | `coder_prior`, `reviewer_prior`                   | normalized quality, `[0, 1]`                                   |
 | `creator`                                         | vendor prefix, drives the agent's vendor-diversity preference; empty on Claude Code candidates |
 
-Recorded model outcomes never ship in the trigger: selection is priors-only,
-and the outcome ledger (below) exists for operators, not the selector.
-
 Assembly rules:
 
 - **Favorites merge**: a project's `.board.yaml` `favorites` entry for a tier
@@ -832,17 +828,11 @@ review paths); the fourth incapable model parks the card for a human. There is
 no automatic tier escalation on failure - a stronger tier is policy (the
 authoritative review pass), never a retry mechanism.
 
-## Blacklist and the outcome ledger
+## The blacklist
 
-`ops.db` holds four selection data sets: the operator-edited tier ladders
-(`selector_ladder`) and price headroom (`selector_headroom`), the blacklist,
-and the outcome ledger. Of the two outcome-derived sets, only the blacklist
-feeds back into selection; the outcome ledger is observability for operators.
-Recorded win-rates never bias a pick - the sample volumes a single instance
-collects are far too small to out-signal the Artificial Analysis priors, and
-a solo completion is not evidence of anything comparative.
-
-### The blacklist
+`ops.db` holds three selection data sets: the operator-edited tier ladders
+(`selector_ladder`) and price headroom (`selector_headroom`), and the
+blacklist, which agent reports and operators feed.
 
 `report_incapable_model` records a slug with a reason, an optional sample
 card, and the reporting agent id, and increments
@@ -878,38 +868,8 @@ text of plain dropdowns (where the text also states the meaning, since a
 native `<option>` cannot host a tooltip). Selection stays enabled either way -
 the marker is what makes a pin an informed override rather than an accident.
 
-### The outcome ledger
-
-After a Best-of-N race, the judge phase reports one row per candidate via
-`report_model_outcome`: `win`, `loss`, or `failed` (dropped before judging),
-with verify status, cost, and field size. A card that never races
-(`n_candidates: 1`) still reports its own result - `win` or `failed`, no
-judge model. The tool requires an active claim on the card; `n_candidates`
-must be at least 1, and a solo row cannot be a `loss`. Each row increments
-`contextmatrix_model_outcomes_total{model,result}`.
-
-The rows aggregate into per-model stats served by the admin endpoint and UI,
-split by kind so the two are never conflated:
-
-- **Race stats** (`n_candidates > 1`): samples, wins, and a win rate - real
-  head-to-head measurements.
-- **Solo stats** (`n_candidates = 1`): run and failure counts. A solo
-  completion is not a win over anything, so no solo win rate exists; only
-  the failures carry signal ("this model does not finish our cards").
-
-A `failed` row from a walked-down pick - source `auto` or `favorite`, landed
-below the tier it was asked for - is not reported at all: the model was never
-rated for that tier's work, so the failure is not its record to carry. Pins
-and the capable default are never suppressed this way - their `failed` rows
-are the only evidence that exists about that choice.
-
 ### Observability
 
-- `GET /api/admin/model-outcomes` - the per-model ledger: race samples, race
-  wins, race win rate, solo runs, solo failures, and cost; `DELETE` on the
-  same path clears it and returns the deleted row count (the blacklist is
-  untouched). Full schema in the
-  [API reference](api-reference.md#get-apiadminmodel-outcomes).
 - `GET /api/admin/model-blacklist` - every blacklisted model with reason,
   sample card, reporter, and timestamps;
   `POST /api/admin/model-blacklist` blacklists one model by hand
@@ -923,11 +883,10 @@ are the only evidence that exists about that choice.
   with both ladders, and the pick preview, with the blacklist panel below
   (per-row delist). Right-clicking a model on the chart or in the preview
   blacklists or delists it, except a Claude Code point struck only by an
-  entry stored under its gateway slug, which only the table delists. The outcome ledger has no page; its endpoints
-  remain.
-- Metrics: `contextmatrix_model_outcomes_total{model,result}` and
-  `contextmatrix_model_blacklists_total{model}`. There are no catalog metrics
-  (no refresh counter or candidate gauge); catalog health surfaces in logs.
+  entry stored under its gateway slug, which only the table delists.
+- Metrics: `contextmatrix_model_blacklists_total{model}`. There are no
+  catalog metrics (no refresh counter or candidate gauge); catalog health
+  surfaces in logs.
 
 ## Configuration reference
 
@@ -970,7 +929,6 @@ endpoints, and the equal prompt+completion price weighting.
 | A model keeps disappearing from selection      | It was reported incapable and blacklisted                             | Check the admin model-selection page; delist it there, or pin it for one card      |
 | A saved ladder has no effect on picks          | The agent predates protocol v0.19 and ignores `tier_bars`             | Upgrade the agent; until then it runs its built-in ladder                         |
 | `503 catalog not available yet` on the ladders page | No `aa_api_key`, or the first catalog refresh has not completed  | The ladders still load and save; candidates and preview appear after the first refresh |
-| Recorded outcomes visibly not affecting picks  | Selection is priors-only                                              | By design - the outcome ledger is observability, never a selection input           |
 | Priors dropped across the board overnight      | A new frontier model topped the AA leaderboard                        | Priors are normalized to the current best; expected drift                          |
 | A newly served model is missing                | Catalog is cached                                                     | Up to 6h staleness; restart CM to force a refresh                                  |
 
@@ -983,7 +941,7 @@ endpoints, and the equal prompt+completion price weighting.
 - [Agent workflow](agent-workflow.md#model-allocation) - which phase runs
   which role.
 - [API reference](api-reference.md#get-apiadminselectorladders) - the admin
-  selector, model-outcomes and model-blacklist endpoints.
+  selector and model-blacklist endpoints.
 - [Data model](data-model.md#project-board-config-format) - project-level
   `favorites` in `.board.yaml`.
 - [Configuration](configuration.md) and `config.yaml.example` - every key

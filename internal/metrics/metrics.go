@@ -223,11 +223,6 @@ var (
 		Buckets: []float64{1, 2, 3, 4, 5, 6, 8, 10},
 	}, []string{"run_mode"})
 
-	ModelOutcomesTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "contextmatrix_model_outcomes_total",
-		Help: "Best-of-N per-candidate judge outcomes recorded via report_model_outcome, by model and result.",
-	}, []string{"model", "result"})
-
 	ModelBlacklistsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "contextmatrix_model_blacklists_total",
 		Help: "Models reported incapable via report_incapable_model, by model.",
@@ -325,7 +320,6 @@ func Register(reg prometheus.Registerer) {
 		CardRunDuration,
 		CardRunsTotal,
 		RunAgents,
-		ModelOutcomesTotal,
 		ModelBlacklistsTotal,
 		ChatCostUSDTotal,
 		ChatSubscriptionCostUSDTotal,

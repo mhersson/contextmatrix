@@ -36,9 +36,9 @@ type blacklistAdminStore interface {
 // DELETE /api/admin/model-blacklist/{slug...}.
 type blacklistAdminHandlers struct {
 	store blacklistAdminStore
-	// authEnabled mirrors "multi mode": when true, both endpoints require an
-	// admin session. In none mode they are open, same trust posture as the
-	// model-outcomes endpoints.
+	// authEnabled mirrors "multi mode": when true, every endpoint requires an
+	// admin session. In none mode they are open, same trust posture as
+	// project management.
 	authEnabled bool
 }
 

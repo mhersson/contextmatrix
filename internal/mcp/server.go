@@ -48,7 +48,7 @@ When creating or updating cards, write them self-contained:
   update_card before proceeding.`
 
 // ServerConfig collects the dependencies for NewServer. ChatManager,
-// ImageStore, Blacklist, Outcomes, and Bus are optional and default to nil;
+// ImageStore, Blacklist, and Bus are optional and default to nil;
 // when nil, the corresponding tool surfaces are not registered (or, for image
 // attachments, get_card / get_task_context return text-only results).
 type ServerConfig struct {
@@ -57,7 +57,6 @@ type ServerConfig struct {
 	ChatManager       *chat.Manager
 	ImageStore        images.Store
 	Blacklist         BlacklistWriter
-	Outcomes          OutcomeWriter
 	// Bus drives the blocking await_subtasks wait. Without it there is no way
 	// to learn about a transition short of polling, so the tool is not
 	// registered at all rather than silently degrading to a poll.
@@ -109,7 +108,6 @@ func NewServer(cfg ServerConfig) *mcp.Server {
 		WorkflowSkillsDir: cfg.WorkflowSkillsDir,
 		ImageStore:        cfg.ImageStore,
 		Blacklist:         cfg.Blacklist,
-		Outcomes:          cfg.Outcomes,
 		Bus:               cfg.Bus,
 		AwaitMax:          cfg.AwaitMax,
 		Playbooks:         cfg.Playbooks,

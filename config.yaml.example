@@ -534,8 +534,8 @@ images:
   # db_path: /var/lib/contextmatrix/images.db
 
 # Operational SQLite database (ops.db): chat sessions/transcripts, the model
-# blacklist, Best-of-N model outcomes, and the chat cost archive. The other
-# SQLite stores are images.db and auth.db.
+# blacklist, and the chat cost archive. The other SQLite stores are images.db
+# and auth.db.
 # op_store:
 #   # CONTEXTMATRIX_OP_STORE_DB_PATH overrides this.
 #   # Default: $XDG_STATE_HOME/contextmatrix/ops.db

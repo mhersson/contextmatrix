@@ -239,7 +239,7 @@ run cards unattended in containers, add an agent backend; see
 | [Running cards](docs/running-cards.md)                                     | Run Auto / Run HITL, guardrails, Best-of-N, mob, PR gates, parking, cost               |
 | [Agent workflow](docs/agent-workflow.md)                                   | Orchestration model, workflow and task skills, phases, heartbeat, model allocation     |
 | [Remote execution](docs/remote-execution.md)                               | Backend webhook protocol, worker lifecycle, log streaming, kill switch                 |
-| [Model selection](docs/model-selection.md)                                 | Candidate catalog, tiers, pins, favorites, blacklist, outcome ledger                   |
+| [Model selection](docs/model-selection.md)                                 | Candidate catalog, tiers, pins, favorites, blacklist                                   |
 | [Shared boards](docs/shared-boards.md)                                     | Multi-instance sync, merge rules, per-instance claims, several boards repos            |
 | [GitHub issue import](docs/github-issue-import.md)                         | Importer config, owner/repo resolution, vetting, Enterprise hosts                      |
 | [GitHub auth setup](docs/github-auth-setup.md)                             | GitHub App vs PAT, permissions, Enterprise, common mistakes                            |

@@ -121,7 +121,7 @@ One container. After the plan phase the agent cuts N worktrees from the
 plan-approved base, gives each a distinct auto-selected coder model and, on an
 endpoint, its own budget, and races them. A judge (reviewer role, complex
 tier) picks the winner; only the winner's branch is pushed, the rest are
-removed. Outcomes land in the ledger through `report_model_outcome`.
+removed.
 
 ## Mob sessions
 
