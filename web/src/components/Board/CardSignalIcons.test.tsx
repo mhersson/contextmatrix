@@ -91,34 +91,6 @@ describe('CardSignalIcons', () => {
     expect(screen.queryByRole('img', { name: /dependencies/ })).not.toBeInTheDocument();
   });
 
-  it('shows the Best-of-N trophy with the count in the tooltip', () => {
-    render(<CardSignalIcons card={{ ...baseCard, best_of_n: 3 }} />);
-    expect(
-      screen.getByRole('img', { name: 'Best of 3 - candidates judged, best one adopted' }),
-    ).toBeInTheDocument();
-  });
-
-  it('suppresses the Best-of-N trophy when mob execute is active', () => {
-    render(
-      <CardSignalIcons
-        card={{ ...baseCard, best_of_n: 3, mob_participants: 3, mob_phases: ['plan', 'execute'] }}
-      />,
-    );
-    expect(screen.queryByRole('img', { name: /Best of/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'Mob session - 3 agents' })).toBeInTheDocument();
-  });
-
-  it('keeps the Best-of-N trophy when the mob skips execute', () => {
-    render(
-      <CardSignalIcons
-        card={{ ...baseCard, best_of_n: 3, mob_participants: 3, mob_phases: ['plan', 'review'] }}
-      />,
-    );
-    expect(
-      screen.getByRole('img', { name: 'Best of 3 - candidates judged, best one adopted' }),
-    ).toBeInTheDocument();
-  });
-
   it('renders the special "simple" label as the feather icon', () => {
     render(<CardSignalIcons card={{ ...baseCard, labels: ['simple', 'other'] }} />);
     expect(screen.getByRole('img', { name: 'Simple - no decomposition' })).toBeInTheDocument();
@@ -127,7 +99,7 @@ describe('CardSignalIcons', () => {
   });
 
   describe('header overflow cap', () => {
-    // 7 signals: deps, auto, mob, best-of-n, worker, playbook, simple.
+    // 6 signals: deps, auto, mob, worker, playbook, simple.
     const maxed = {
       ...baseCard,
       depends_on: ['TEST-009'],
@@ -135,7 +107,6 @@ describe('CardSignalIcons', () => {
       autonomous: true,
       mob_participants: 3,
       mob_phases: ['plan'],
-      best_of_n: 3,
       worker_status: 'running' as const,
       in_playbooks: ['rollout'],
       labels: ['simple'],
@@ -150,15 +121,12 @@ describe('CardSignalIcons', () => {
       expect(screen.getByRole('img', { name: 'Worker running' })).toBeInTheDocument();
       // The least important hide behind the chip (exact names: the chip's own
       // aria-label also contains these labels).
-      expect(
-        screen.queryByRole('img', { name: 'Best of 3 - candidates judged, best one adopted' }),
-      ).not.toBeInTheDocument();
       expect(screen.queryByRole('img', { name: 'In playbook: rollout' })).not.toBeInTheDocument();
       expect(screen.queryByRole('img', { name: 'Simple - no decomposition' })).not.toBeInTheDocument();
-      const chip = screen.getByText('+3');
+      const chip = screen.getByText('+2');
       expect(chip).toHaveAttribute(
         'aria-label',
-        '3 more signals: Best of 3 - candidates judged, best one adopted, In playbook: rollout, Simple - no decomposition',
+        '2 more signals: In playbook: rollout, Simple - no decomposition',
       );
     });
 

@@ -56,8 +56,6 @@ export function CreateCardPanel({ config, cards, onClose, onCreate }: CreateCard
 
   const {
     taskBackend,
-    bestOfNMax,
-    bestOfNDefault,
     mobMaxParticipants,
     mobDefaultParticipants,
     mobGuestNames,
@@ -157,10 +155,6 @@ export function CreateCardPanel({ config, cards, onClose, onCreate }: CreateCard
             onAwaitCopilotReviewChange={form.setAwaitCopilotReview}
             mergePR={form.mergePR}
             onMergePRChange={form.setMergePR}
-            bestOfN={form.bestOfN}
-            bestOfNMax={bestOfNMax}
-            bestOfNDefault={bestOfNDefault}
-            onBestOfNChange={form.setBestOfN}
             maxCapability={form.maxCapability}
             onMaxCapabilityChange={form.setMaxCapability}
             mobParticipants={form.mobParticipants}

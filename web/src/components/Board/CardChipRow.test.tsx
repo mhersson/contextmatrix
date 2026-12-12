@@ -40,7 +40,6 @@ describe('CardChipRow - declutter: footer omitted unless assigned', () => {
           branch_name: 'test-001/chip-row-card',
           worker_status: 'running',
           mob_participants: 3,
-          best_of_n: 3,
           autonomous: true,
           assigned_agent: 'claude-sonnet-worker',
           depends_on: ['TEST-009'],

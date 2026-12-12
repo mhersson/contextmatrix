@@ -149,7 +149,7 @@ The card panel header shows one primary action: Stop while the worker is
 queued or running, otherwise a curated transition (Mark done, Unblock, Resume,
 Re-open) when the board allows it, otherwise Run Auto or Run HITL. Which run
 button appears follows the Autonomous mode switch in the Automation tab, which
-also holds Best of N and mob settings. What a run does is documented in
+also holds the model and mob settings. What a run does is documented in
 [running cards](running-cards.md). A card in a runnable playbook has its five
 playbook-owned settings locked on the Automation tab with a link to the
 playbook; while the run is active it also shows a yellow queued-in-playbook

@@ -16,8 +16,7 @@ export interface CardDefaultsSectionProps {
  * Project-level defaults for the card Automation rail. Rows, labels and hints
  * mirror `CardPanel/AutomationCheckboxes` (create mode) so the settings read
  * as "what a new card will start with"; every accessible name is prefixed
- * "Default" so the two surfaces never share a label. Best-of-N is not
- * offered: racing candidates is a per-card decision.
+ * "Default" so the two surfaces never share a label.
  */
 export function CardDefaultsSection({
   value,

@@ -78,14 +78,6 @@ interface ThemeContextValue {
    */
   favorites: Record<string, string[]> | null;
   /**
-   * Best-of-N bounds from `/api/app/config` (`best_of_n_max`/
-   * `best_of_n_default`). Undefined on the slim pre-login payload or on
-   * servers older than the best-of-n rollout - consumers apply their own
-   * fallback (`?? 5` / `?? 3`).
-   */
-  bestOfNMax: number | undefined;
-  bestOfNDefault: number | undefined;
-  /**
    * Mob bounds + guest registry names from `/api/app/config`. Undefined on
    * the slim pre-login payload or on servers older than the mob rollout -
    * consumers apply their own fallback (`?? 5` / `?? 3` / `?? []`).
@@ -133,8 +125,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [architectEnabled, setArchitectEnabled] = useState(false);
   const [jiraEnabled, setJiraEnabled] = useState(false);
   const [favorites, setFavorites] = useState<Record<string, string[]> | null>(null);
-  const [bestOfNMax, setBestOfNMax] = useState<number | undefined>(undefined);
-  const [bestOfNDefault, setBestOfNDefault] = useState<number | undefined>(undefined);
   const [mobMaxParticipants, setMobMaxParticipants] = useState<number | undefined>(undefined);
   const [mobDefaultParticipants, setMobDefaultParticipants] = useState<number | undefined>(undefined);
   const [mobGuestNames, setMobGuestNames] = useState<string[] | undefined>(undefined);
@@ -181,12 +171,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       if (config.favorites) {
         setFavorites(config.favorites);
       }
-      if (config.best_of_n_max !== undefined) {
-        setBestOfNMax(config.best_of_n_max);
-      }
-      if (config.best_of_n_default !== undefined) {
-        setBestOfNDefault(config.best_of_n_default);
-      }
       if (config.mob_max_participants !== undefined) {
         setMobMaxParticipants(config.mob_max_participants);
       }
@@ -229,12 +213,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<ThemeContextValue>(
     () => ({
-      theme, palette, version, taskBackend, chatEnabled, architectEnabled, jiraEnabled, favorites, bestOfNMax, bestOfNDefault,
+      theme, palette, version, taskBackend, chatEnabled, architectEnabled, jiraEnabled, favorites,
       mobMaxParticipants, mobDefaultParticipants, mobGuestNames, knowledgeProviders, mobExecuteCheckpoints,
       instanceId, sharedBoards, boardsRepos,
       setTheme, setPalette,
     }),
-    [theme, palette, version, taskBackend, chatEnabled, architectEnabled, jiraEnabled, favorites, bestOfNMax, bestOfNDefault,
+    [theme, palette, version, taskBackend, chatEnabled, architectEnabled, jiraEnabled, favorites,
       mobMaxParticipants, mobDefaultParticipants, mobGuestNames, knowledgeProviders, mobExecuteCheckpoints,
       instanceId, sharedBoards, boardsRepos,
       setTheme, setPalette],

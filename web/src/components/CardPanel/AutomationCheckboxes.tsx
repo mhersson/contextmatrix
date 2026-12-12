@@ -51,18 +51,6 @@ export interface AutomationCheckboxesProps {
    * Only relevant when taskBackend === 'agent'.
    */
   favorites?: string[];
-  /** Current Best-of-N candidate count. 0/undefined = off. */
-  bestOfN?: number;
-  /** Upper bound for the selector, from app config (`best_of_n_max`). */
-  bestOfNMax?: number;
-  /** Operator-recommended candidate count, surfaced in the control's tooltip. */
-  bestOfNDefault?: number;
-  /**
-   * Best-of-N change handler. Optional only because edit-mode callers may
-   * leave it unmounted when the backend is not the agent path; create mode
-   * wires it through CreateCardPanel.
-   */
-  onBestOfNChange?: (value: number) => void;
   /** Current mob seat count. 0/undefined = off. */
   mobParticipants?: number;
   /** Upper bound for the seats selector, from app config (`mob_max_participants`). */
@@ -77,14 +65,12 @@ export interface AutomationCheckboxesProps {
   mobGuestNames?: string[];
   /**
    * Whether the server allows the mob "execute" phase
-   * (`mob_execute_checkpoints`). Gates the execute pill and the Best-of-N
-   * exclusion: mob coding takes priority over Best-of-N.
+   * (`mob_execute_checkpoints`). Gates the execute pill.
    */
   mobExecuteCheckpoints?: boolean;
   /**
-   * Mob change handlers. Optional like `onBestOfNChange` - the block only
-   * renders on the agent backend path; create mode wires them through
-   * CreateCardPanel.
+   * Mob change handlers. Optional because the block only renders on the
+   * agent backend path; create mode wires them through CreateCardPanel.
    */
   onMobParticipantsChange?: (value: number) => void;
   onMobPhasesChange?: (value: string[]) => void;
@@ -154,7 +140,6 @@ export function AutomationCheckboxes({
   taskBackend,
   modelOrchestrator = '', modelCoder = '', modelReviewer = '',
   onModelPinChange, models = [], blacklistedSlugs, favorites,
-  bestOfN, bestOfNMax, bestOfNDefault, onBestOfNChange,
   mobParticipants, mobMaxParticipants, mobDefaultParticipants,
   mobPhases, mobGuests, mobGuestNames, mobExecuteCheckpoints,
   onMobParticipantsChange, onMobPhasesChange, onMobGuestsChange,
@@ -171,12 +156,6 @@ export function AutomationCheckboxes({
   const playbookLocked = !!playbookLock;
   const prDisplay = formatPrLink(prUrl);
   const agentBackend = taskBackend === 'agent';
-  const bestOfNMaxResolved = bestOfNMax ?? 5;
-  const bestOfNDefaultResolved = bestOfNDefault ?? 3;
-  const bestOfNOptions = Array.from(
-    { length: Math.max(bestOfNMaxResolved - 1, 0) },
-    (_, i) => i + 2,
-  );
   const mobMaxResolved = mobMaxParticipants ?? 5;
   const mobDefaultResolved = mobDefaultParticipants ?? 3;
   const mobOptions = Array.from(
@@ -184,10 +163,6 @@ export function AutomationCheckboxes({
     (_, i) => i + 2,
   );
   const mobOn = (mobParticipants ?? 0) >= 2;
-  const executeSelected = mobOn && (mobPhases ?? []).includes('execute');
-  // Best-of-N is excluded only when the execute phase will actually run:
-  // with the server flag off the trigger drops execute and Best-of-N runs.
-  const exclusionActive = executeSelected && (mobExecuteCheckpoints ?? false);
 
   return (
     <div className={`bf-auto-stack ${disabled ? 'opacity-60' : ''}`}>
@@ -226,39 +201,8 @@ export function AutomationCheckboxes({
         />
       )}
 
-      {/* Best of N - agent backend only. Renders in both edit and create
-          modes when the agent backend is active. */}
-      {agentBackend && (
-        <>
-          <div className="bf-spread">
-            <span className={`bf-switch-label ${exclusionActive ? 'opacity-50' : ''}`}>Best of N</span>
-            <select
-              aria-label="Best of N"
-              value={bestOfN ?? 0}
-              onChange={(e) => onBestOfNChange?.(Number(e.target.value))}
-              disabled={disabled || exclusionActive}
-              className="bf-input"
-              style={{ width: 'auto', minWidth: '160px' }}
-              title={exclusionActive
-                ? 'Disabled - mob coding takes priority'
-                : `Off, or 2–${bestOfNMaxResolved} candidate models judged per run (default ${bestOfNDefaultResolved})`}
-            >
-              <option value={0}>Off</option>
-              {bestOfNOptions.map((n) => (
-                <option key={n} value={n}>{n}</option>
-              ))}
-            </select>
-          </div>
-          {exclusionActive && (bestOfN ?? 0) >= 2 && (
-            <div className="text-xs -mt-1" style={{ color: 'var(--yellow)' }}>
-              Mob coding takes priority - Best of N is ignored while the mob execute phase is selected.
-            </div>
-          )}
-        </>
-      )}
-
       {/* Mob discussions - agent backend only. Renders in both edit and
-          create modes (mirrors the Best-of-N rule). */}
+          create modes. */}
       {agentBackend && (
         <>
           <div className="bf-spread">

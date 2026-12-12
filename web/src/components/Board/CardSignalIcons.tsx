@@ -4,11 +4,12 @@ import { useSentinel } from '../../hooks/useSentinel';
 import { cardSignals, splitCardSignals } from '../../lib/cardSignals';
 
 /**
- * Header signal cluster: worker status, deps, autonomous, mob, best-of-n,
- * playbook membership and the "simple" label as tinted stroke icons with
- * aria labels. At most four show; the rest fold into a "+N" chip. No native
- * title: the browser holds those for ~1s, so the card's hovercard (opened
- * from the header group this cluster sits in) explains the icons instead.
+ * Header signal cluster: worker status, deps, autonomous, mob, playbook
+ * membership, the Sentinel mark and the "simple" label as tinted stroke
+ * icons with aria labels. At most four show; the rest fold into a "+N"
+ * chip. No native title: the browser holds those for ~1s, so the card's
+ * hovercard (opened from the header group this cluster sits in) explains
+ * the icons instead.
  */
 export function CardSignalIcons({ card }: { card: Card }) {
   const sentinelOn = useSentinel().info?.status.enabled ?? false;

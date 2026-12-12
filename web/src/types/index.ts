@@ -42,7 +42,6 @@ export interface Card {
   model_orchestrator?: string;
   model_coder?: string;
   model_reviewer?: string;
-  best_of_n?: number;
   sentinel?: SentinelMark;
   /** Mob discussion seats: 0/absent = off, 2..mob_max_participants = on. */
   mob_participants?: number;
@@ -136,7 +135,6 @@ export interface GitHubImportConfig {
  * Project-level create-time defaults for a card's automation fields
  * (`.board.yaml` `card_defaults`). Every field is optional on the wire;
  * `create_pr` absent means the built-in `true`. Absent block = built-ins.
- * Best-of-N is deliberately not a project default.
  */
 export interface CardDefaults {
   autonomous?: boolean;
@@ -318,7 +316,6 @@ export interface CreateCardInput {
   model_orchestrator?: string;
   model_coder?: string;
   model_reviewer?: string;
-  best_of_n?: number;
   max_capability?: boolean;
   mob_participants?: number;
   mob_phases?: string[];
@@ -343,7 +340,6 @@ export interface PatchCardInput {
   model_orchestrator?: string;
   model_coder?: string;
   model_reviewer?: string;
-  best_of_n?: number;
   max_capability?: boolean;
   mob_participants?: number;
   mob_phases?: string[];
@@ -690,17 +686,10 @@ export interface AppConfig {
    */
   favorites?: Record<string, string[]>;
   /**
-   * Best-of-N bounds for the card selector: the hard cap (`max_candidates`)
-   * and the operator-recommended candidate count, surfaced in the control's
-   * tooltip. Only present on the full (post-login) payload - absent from the
-   * slim pre-login multi-mode response, same as task_backend/favorites.
-   */
-  best_of_n_max?: number;
-  best_of_n_default?: number;
-  /**
-   * Mob bounds and the guest registry NAMES for the card selector - same
-   * full-payload-only posture as the best_of_n fields. Tokens and URLs
-   * never reach the browser.
+   * Mob bounds and the guest registry NAMES for the card selector. Only
+   * present on the full (post-login) payload - absent from the slim
+   * pre-login multi-mode response, same as task_backend/favorites. Tokens
+   * and URLs never reach the browser.
    */
   mob_max_participants?: number;
   mob_default_participants?: number;

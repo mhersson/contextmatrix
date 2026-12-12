@@ -33,7 +33,7 @@ export function AutomationTab({
   automationLockedReason,
 }: AutomationTabProps) {
   const {
-    taskBackend, favorites: favsByTier, bestOfNMax, bestOfNDefault,
+    taskBackend, favorites: favsByTier,
     mobMaxParticipants, mobDefaultParticipants, mobGuestNames, mobExecuteCheckpoints,
   } = useTheme();
   // Card model pins: CM's served catalog (GET /api/models) - the vendor-
@@ -67,12 +67,6 @@ export function AutomationTab({
           models={models}
           blacklistedSlugs={blacklistedSlugs}
           favorites={favorites}
-          bestOfN={editedCard.best_of_n}
-          bestOfNMax={bestOfNMax}
-          bestOfNDefault={bestOfNDefault}
-          onBestOfNChange={(v) =>
-            setEditedCard((prev) => ({ ...prev, best_of_n: v }))
-          }
           maxCapability={editedCard.max_capability}
           onMaxCapabilityChange={(v) =>
             setEditedCard((prev) => ({ ...prev, max_capability: v }))

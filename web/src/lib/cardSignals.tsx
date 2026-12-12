@@ -108,17 +108,6 @@ const linkIcon = (
   </svg>
 );
 
-const trophyIcon = (
-  <svg {...signalSvgProps}>
-    <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
-    <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
-    <path d="M4 22h16" />
-    <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
-    <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
-    <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
-  </svg>
-);
-
 const featherIcon = (
   <svg {...signalSvgProps}>
     <path d="M12.67 19a2 2 0 0 0 1.42-.59l6.15-6.17a6 6 0 0 0-8.49-8.49L5.59 9.91A2 2 0 0 0 5 11.33V18a1 1 0 0 0 1 1z" />
@@ -161,21 +150,6 @@ export function cardSignals(card: Card, sentinelOn = false, now: number = Date.n
       color: 'var(--purple)',
       icon: usersIcon,
       importance: 3,
-    });
-  }
-  // Suppressed when the card's mob session covers the execute phase: mob
-  // coding takes priority and the race will not run.
-  const showBestOfN =
-    card.best_of_n != null &&
-    card.best_of_n >= 2 &&
-    !((card.mob_participants ?? 0) >= 2 && (card.mob_phases ?? []).includes('execute'));
-  if (showBestOfN) {
-    signals.push({
-      key: 'best-of-n',
-      label: `Best of ${card.best_of_n} - candidates judged, best one adopted`,
-      color: 'var(--purple)',
-      icon: trophyIcon,
-      importance: 4,
     });
   }
   if (card.worker_status && workerSignals[card.worker_status]) {
