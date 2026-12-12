@@ -163,10 +163,10 @@ func TestMergeCards(t *testing.T) {
 		},
 		{
 			"counter changed on both later wins",
-			func(c *board.Card) { c.BestOfN = 2; c.Updated = ts(6) },
-			func(c *board.Card) { c.BestOfN = 3 },
+			func(c *board.Card) { c.MobParticipants = 2; c.Updated = ts(6) },
+			func(c *board.Card) { c.MobParticipants = 3 },
 			func(t *testing.T, got *board.Card, res []Resolution) {
-				assert.Equal(t, 2, got.BestOfN)
+				assert.Equal(t, 2, got.MobParticipants)
 				require.Len(t, res, 1)
 				assert.Equal(t, RuleLaterUpdated, res[0].Rule)
 				assert.Contains(t, lastAudit(t, got).Message, "from remote")

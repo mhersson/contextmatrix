@@ -22,7 +22,6 @@ import (
 	"github.com/mhersson/contextmatrix/internal/auth"
 	"github.com/mhersson/contextmatrix/internal/authstore"
 	"github.com/mhersson/contextmatrix/internal/board"
-	"github.com/mhersson/contextmatrix/internal/config"
 	"github.com/mhersson/contextmatrix/internal/events"
 	"github.com/mhersson/contextmatrix/internal/githubauth"
 	"github.com/mhersson/contextmatrix/internal/gitops"
@@ -2224,7 +2223,6 @@ func TestHumanOnlyFields_PatchEachField(t *testing.T) {
 	server := httptest.NewServer(newTestRouter(RouterConfig{
 		Service: svc,
 		Bus:     bus,
-		BestOfN: config.BestOfNConfig{MaxCandidates: 5},
 		Mob:     mobTestConfig(),
 	}))
 	defer server.Close()
@@ -2245,7 +2243,6 @@ func TestHumanOnlyFields_PatchEachField(t *testing.T) {
 		{"model_orchestrator", "anthropic/claude-opus-4", false, func(t *testing.T, c *board.Card) { assert.Empty(t, c.ModelOrchestrator) }},
 		{"model_coder", "anthropic/claude-opus-4", false, func(t *testing.T, c *board.Card) { assert.Empty(t, c.ModelCoder) }},
 		{"model_reviewer", "anthropic/claude-opus-4", false, func(t *testing.T, c *board.Card) { assert.Empty(t, c.ModelReviewer) }},
-		{"best_of_n", 3, false, func(t *testing.T, c *board.Card) { assert.Zero(t, c.BestOfN) }},
 		{"max_capability", true, false, func(t *testing.T, c *board.Card) { assert.False(t, c.MaxCapability) }},
 		{"mob_participants", 3, false, func(t *testing.T, c *board.Card) { assert.Zero(t, c.MobParticipants) }},
 		{"mob_phases", []string{"plan"}, false, func(t *testing.T, c *board.Card) { assert.Empty(t, c.MobPhases) }},
@@ -2853,132 +2850,6 @@ func TestHumanOnlyFields_ModelPins_PatchCard(t *testing.T) {
 		var updated board.Card
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&updated))
 		assert.Equal(t, "anthropic/claude-opus-4", updated.ModelOrchestrator)
-	})
-}
-
-// TestPatchCardBestOfN covers the five PATCH cases from the best_of_n brief:
-// valid set, reject 1 (below the 2..max range), reject above max_candidates,
-// 0 clears the field, and the human-only gate rejects a non-human agent.
-func TestPatchCardBestOfN(t *testing.T) {
-	svc, bus, cleanup := testSetup(t)
-	defer cleanup()
-
-	router := newTestRouter(RouterConfig{Service: svc, Bus: bus, BestOfN: config.BestOfNConfig{MaxCandidates: 5}})
-
-	server := httptest.NewServer(router)
-	defer server.Close()
-
-	card, err := svc.CreateCard(context.Background(), "test-project", service.CreateCardInput{
-		Title: "Best of N patch test", Type: "task", Priority: "medium",
-	})
-	require.NoError(t, err)
-
-	patchAs := func(t *testing.T, body, agentID string) *http.Response {
-		t.Helper()
-
-		req, _ := http.NewRequest(http.MethodPatch, server.URL+"/api/projects/test-project/cards/"+card.ID,
-			strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-
-		if agentID != "" {
-			req.Header.Set("X-Agent-ID", agentID)
-		}
-
-		resp, err := http.DefaultClient.Do(req)
-		require.NoError(t, err)
-
-		return resp
-	}
-
-	t.Run("PATCH best_of_n=3 as human sets the field", func(t *testing.T) {
-		resp := patchAs(t, `{"best_of_n": 3}`, "")
-		defer closeBody(t, resp.Body)
-
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-		var updated board.Card
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&updated))
-		assert.Equal(t, 3, updated.BestOfN)
-	})
-
-	t.Run("PATCH best_of_n=1 returns 400", func(t *testing.T) {
-		resp := patchAs(t, `{"best_of_n": 1}`, "")
-		defer closeBody(t, resp.Body)
-
-		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
-
-		var apiErr APIError
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&apiErr))
-		assert.Equal(t, ErrCodeBadRequest, apiErr.Code)
-
-		// Verify the card was NOT modified - still 3 from the prior subtest.
-		reloaded, err := svc.GetCard(context.Background(), "test-project", card.ID)
-		require.NoError(t, err)
-		assert.Equal(t, 3, reloaded.BestOfN)
-	})
-
-	t.Run("PATCH best_of_n=9 over max_candidates=5 returns 400", func(t *testing.T) {
-		resp := patchAs(t, `{"best_of_n": 9}`, "")
-		defer closeBody(t, resp.Body)
-
-		assert.Equal(t, http.StatusBadRequest, resp.StatusCode)
-
-		var apiErr APIError
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&apiErr))
-		assert.Equal(t, ErrCodeBadRequest, apiErr.Code)
-
-		// Verify the card was NOT modified - still 3 from the first subtest.
-		reloaded, err := svc.GetCard(context.Background(), "test-project", card.ID)
-		require.NoError(t, err)
-		assert.Equal(t, 3, reloaded.BestOfN)
-	})
-
-	t.Run("PATCH best_of_n=0 clears the field", func(t *testing.T) {
-		resp := patchAs(t, `{"best_of_n": 0}`, "")
-		defer closeBody(t, resp.Body)
-
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-		var updated board.Card
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&updated))
-		assert.Zero(t, updated.BestOfN)
-	})
-
-	t.Run("PATCH best_of_n=3 as non-human agent returns 403 HUMAN_ONLY_FIELD", func(t *testing.T) {
-		resp := patchAs(t, `{"best_of_n": 3}`, "agent:x")
-		defer closeBody(t, resp.Body)
-
-		assert.Equal(t, http.StatusForbidden, resp.StatusCode)
-
-		var apiErr APIError
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&apiErr))
-		assert.Equal(t, ErrCodeHumanOnlyField, apiErr.Code)
-		assert.Contains(t, apiErr.Details, "best_of_n")
-
-		// Verify the card was NOT modified - still cleared from the prior subtest.
-		reloaded, err := svc.GetCard(context.Background(), "test-project", card.ID)
-		require.NoError(t, err)
-		assert.Zero(t, reloaded.BestOfN)
-	})
-
-	t.Run("PATCH best_of_n=9 as non-human agent returns 403 not 400", func(t *testing.T) {
-		// 9 is out of range (max_candidates=5) AND the caller is non-human -
-		// authorization must be checked before value validation, so this is
-		// 403 HUMAN_ONLY_FIELD, not 400 invalid best_of_n.
-		resp := patchAs(t, `{"best_of_n": 9}`, "agent:x")
-		defer closeBody(t, resp.Body)
-
-		assert.Equal(t, http.StatusForbidden, resp.StatusCode)
-
-		var apiErr APIError
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&apiErr))
-		assert.Equal(t, ErrCodeHumanOnlyField, apiErr.Code)
-		assert.Contains(t, apiErr.Details, "best_of_n")
-
-		// Verify the card was NOT modified - still cleared from the prior subtest.
-		reloaded, err := svc.GetCard(context.Background(), "test-project", card.ID)
-		require.NoError(t, err)
-		assert.Zero(t, reloaded.BestOfN)
 	})
 }
 

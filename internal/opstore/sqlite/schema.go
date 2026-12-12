@@ -18,8 +18,10 @@ const schemaVersion = 6
 // ensureSchema creates every operational table if absent. There is no
 // migration ledger: columns added to an existing table are grown by
 // addColumnIfMissing, and a newer database is refused. One ops.db holds the chat schema (sessions,
-// messages, cost archive), the model blacklist, Best-of-N model outcomes, the
-// selector tier ladders and price headroom, and the Jira writeback outbox.
+// messages, cost archive), the model blacklist, the selector tier ladders and
+// price headroom, and the Jira writeback outbox. A database an older binary
+// wrote may also hold model_outcomes, which nothing reads; it is never
+// dropped, so a rollback to that binary still finds its rows.
 func ensureSchema(ctx context.Context, db *sql.DB) error {
 	var current int
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
@@ -101,20 +103,6 @@ func ensureSchema(ctx context.Context, db *sql.DB) error {
 			deleted_at            INTEGER NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_chat_cost_archive_last_active ON chat_cost_archive(last_active)`,
-		`CREATE TABLE IF NOT EXISTS model_outcomes (
-			id           INTEGER PRIMARY KEY AUTOINCREMENT,
-			project      TEXT NOT NULL,
-			card_id      TEXT NOT NULL,
-			model        TEXT NOT NULL,
-			role         TEXT NOT NULL,
-			result       TEXT NOT NULL CHECK (result IN ('win','loss','failed')),
-			verify_pass  INTEGER NOT NULL,
-			cost_usd     REAL NOT NULL,
-			n_candidates INTEGER NOT NULL,
-			judge_model  TEXT,
-			created_at   INTEGER NOT NULL
-		)`,
-		`CREATE INDEX IF NOT EXISTS idx_model_outcomes_model ON model_outcomes(model)`,
 		`CREATE TABLE IF NOT EXISTS selector_ladder (
 			role       TEXT NOT NULL,
 			tier       TEXT NOT NULL,

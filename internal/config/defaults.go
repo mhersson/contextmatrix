@@ -25,7 +25,6 @@ func Defaults() *Config {
 	applyImagesDefaults(cfg)
 	applyOpStoreDefaults(cfg)
 	applyKnowledgeDefaults(cfg)
-	applyBestOfNDefaults(cfg)
 	applyMobDefaults(cfg)
 	applyAuthDefaults(cfg)
 	applyJiraDefaults(cfg)

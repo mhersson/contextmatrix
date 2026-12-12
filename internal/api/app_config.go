@@ -19,18 +19,14 @@ type appConfigHandlers struct {
 	// the full payload requires a session; unauthenticated callers get only
 	// what the login page needs.
 	authMode string
-	// bestOfNMax/bestOfNDefault surface config.BestOfNConfig's UI-facing
-	// bounds (full payload only - see appConfigSlimResponse).
-	bestOfNMax     int
-	bestOfNDefault int
 	// mobMaxParticipants/mobDefaultParticipants/mobGuestNames surface the
 	// mob block's UI-facing bounds and the registry guest NAMES (never URLs
-	// or tokens). Full payload only, like the best_of_n fields.
+	// or tokens). Full payload only - see appConfigSlimResponse.
 	mobMaxParticipants     int
 	mobDefaultParticipants int
 	mobGuestNames          []string
 	// mobExecuteCheckpoints reports whether the server allows the "execute"
-	// mob phase, so the UI can enable the pill and the Best-of-N exclusion.
+	// mob phase, so the UI can enable the pill.
 	mobExecuteCheckpoints bool
 	// chatEnabled reports whether a chat backend is configured (an enabled
 	// backends.chat entry with url and api_key set - see NewRouter's
@@ -67,8 +63,6 @@ type appConfigResponse struct {
 	AuthMode               string              `json:"auth_mode"`
 	TaskBackend            string              `json:"task_backend"`
 	Favorites              map[string][]string `json:"favorites,omitempty"`
-	BestOfNMax             int                 `json:"best_of_n_max,omitempty"`
-	BestOfNDefault         int                 `json:"best_of_n_default,omitempty"`
 	MobMaxParticipants     int                 `json:"mob_max_participants,omitempty"`
 	MobDefaultParticipants int                 `json:"mob_default_participants,omitempty"`
 	MobGuestNames          []string            `json:"mob_guest_names,omitempty"`
@@ -139,8 +133,6 @@ func (h *appConfigHandlers) getAppConfig(w http.ResponseWriter, r *http.Request)
 		AuthMode:               mode,
 		TaskBackend:            h.taskBackend,
 		Favorites:              h.favorites,
-		BestOfNMax:             h.bestOfNMax,
-		BestOfNDefault:         h.bestOfNDefault,
 		MobMaxParticipants:     h.mobMaxParticipants,
 		MobDefaultParticipants: h.mobDefaultParticipants,
 		MobGuestNames:          h.mobGuestNames,

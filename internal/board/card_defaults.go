@@ -11,8 +11,7 @@ import "slices"
 //
 // Applied by the service when a top-level card is created with a field left
 // unset; subtasks never inherit - their PR and run configuration belong to the
-// parent card whose branch carries the work. Best-of-N is deliberately not a
-// project default.
+// parent card whose branch carries the work.
 type CardDefaults struct {
 	Autonomous         bool     `yaml:"autonomous,omitempty"           json:"autonomous"`
 	MaxCapability      bool     `yaml:"max_capability,omitempty"       json:"max_capability"`

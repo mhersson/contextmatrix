@@ -23,7 +23,6 @@ type registerToolsConfig struct {
 	WorkflowSkillsDir string
 	ImageStore        images.Store
 	Blacklist         BlacklistWriter
-	Outcomes          OutcomeWriter
 	Bus               *events.Bus
 	AwaitMax          time.Duration
 	Playbooks         *service.PlaybookService
@@ -71,10 +70,6 @@ func registerTools(cfg registerToolsConfig) {
 
 	if cfg.Blacklist != nil {
 		registerReportIncapableModel(server, cfg.Blacklist)
-	}
-
-	if cfg.Outcomes != nil {
-		registerReportModelOutcome(server, svc, cfg.Outcomes)
 	}
 
 	if cfg.Playbooks != nil {

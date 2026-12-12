@@ -534,18 +534,12 @@ images:
   # db_path: /var/lib/contextmatrix/images.db
 
 # Operational SQLite database (ops.db): chat sessions/transcripts, the model
-# blacklist, Best-of-N model outcomes, and the chat cost archive. The other
-# SQLite stores are images.db and auth.db.
+# blacklist, and the chat cost archive. The other SQLite stores are images.db
+# and auth.db.
 # op_store:
 #   # CONTEXTMATRIX_OP_STORE_DB_PATH overrides this.
 #   # Default: $XDG_STATE_HOME/contextmatrix/ops.db
 #   db_path: ""
-
-# Best-of-N run mode (agent backend only). A card with best_of_n >= 2 races
-# N candidate implementations and a judge picks the winner.
-# best_of_n:
-#   max_candidates: 5      # hard cap on a card's best_of_n value (CONTEXTMATRIX_BEST_OF_N_MAX_CANDIDATES)
-#   default_candidates: 3  # operator-recommended count shown in the UI tooltip (CONTEXTMATRIX_BEST_OF_N_DEFAULT_CANDIDATES)
 
 # Mob sessions (agent backend only). A card with mob_participants >= 2
 # convenes N agents that discuss its plan and review over the A2A protocol;

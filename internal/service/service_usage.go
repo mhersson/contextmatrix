@@ -811,14 +811,11 @@ func (s *CardService) runModeLabel(ctx context.Context, project string, card *bo
 }
 
 func runModeOf(card *board.Card) (string, bool) {
-	switch {
-	case card.BestOfN >= 2:
-		return "best_of_n", true
-	case card.MobParticipants >= 2:
+	if card.MobParticipants >= 2 {
 		return "mob", true
-	default:
-		return "", false
 	}
+
+	return "", false
 }
 
 // enrichSubtaskCost sets SubtaskCostUSD to the summed EstimatedCostUSD of the

@@ -52,12 +52,11 @@ describe('AutomationCheckboxes - model steering', () => {
     expect(screen.queryByLabelText('Orchestrator model pin')).not.toBeInTheDocument();
   });
 
-  it('orders the rows autonomous, model selection, Best of N, mob seats, branch, create PR', () => {
+  it('orders the rows autonomous, model selection, mob seats, branch, create PR', () => {
     render(<AutomationCheckboxes {...baseProps} taskBackend="agent" />);
     const rows = [
       screen.getByLabelText('Autonomous mode'),
       screen.getByLabelText('Automatic model selection'),
-      screen.getByLabelText('Best of N'),
       screen.getByLabelText('Mob seats'),
       screen.getByText('Branch'),
       screen.getByLabelText('Create PR'),
@@ -214,22 +213,7 @@ describe('AutomationCheckboxes - inline status hints', () => {
   });
 });
 
-describe('AutomationCheckboxes - Best of N selector', () => {
-  it('renders the "Best of N" select when taskBackend is agent', () => {
-    render(<AutomationCheckboxes {...baseProps} taskBackend="agent" />);
-    expect(screen.getByLabelText('Best of N')).toBeInTheDocument();
-  });
-
-  it('hides the "Best of N" select when taskBackend is not agent', () => {
-    render(<AutomationCheckboxes {...baseProps} taskBackend="other" />);
-    expect(screen.queryByLabelText('Best of N')).not.toBeInTheDocument();
-  });
-
-  it('hides the "Best of N" select entirely when taskBackend is unset', () => {
-    render(<AutomationCheckboxes {...baseProps} />);
-    expect(screen.queryByLabelText('Best of N')).not.toBeInTheDocument();
-  });
-
+describe('AutomationCheckboxes - maximum capability', () => {
   it('passes maxCapability to ModelPinsSection and fires the change handler', () => {
     const onMaxCapabilityChange = vi.fn();
     const { rerender } = render(
@@ -259,69 +243,6 @@ describe('AutomationCheckboxes - Best of N selector', () => {
     );
     expect(maxCapCheckbox).not.toBeChecked();
   });
-
-  it('renders the "Best of N" select in create mode when taskBackend is agent', () => {
-    // best_of_n now wires through CreateCardInput, so create mode offers
-    // the selector (the branch/PR hints still branch on mode separately).
-    render(<AutomationCheckboxes {...baseProps} taskBackend="agent" mode="create" />);
-    expect(screen.getByLabelText('Best of N')).toBeInTheDocument();
-  });
-
-  it('offers Off, 2, 3, 4, 5 as options for the default max of 5', () => {
-    render(<AutomationCheckboxes {...baseProps} taskBackend="agent" />);
-    // Scoped to the Best-of-N select: the sibling Mob selector renders the
-    // same Off/2/3/4/5 option text, so an unscoped query is ambiguous.
-    const select = screen.getByLabelText('Best of N');
-    const values = Array.from(select.querySelectorAll('option')).map((o) => o.textContent);
-    expect(values).toEqual(['Off', '2', '3', '4', '5']);
-  });
-
-  it('enabling from Off selects the default and calls onBestOfNChange with it', () => {
-    const onBestOfNChange = vi.fn();
-    render(
-      <AutomationCheckboxes
-        {...baseProps}
-        taskBackend="agent"
-        bestOfN={0}
-        bestOfNDefault={3}
-        onBestOfNChange={onBestOfNChange}
-      />,
-    );
-    fireEvent.change(screen.getByLabelText('Best of N'), { target: { value: '3' } });
-    expect(onBestOfNChange).toHaveBeenCalledWith(3);
-  });
-
-  it('choosing Off calls onBestOfNChange with 0', () => {
-    const onBestOfNChange = vi.fn();
-    render(
-      <AutomationCheckboxes
-        {...baseProps}
-        taskBackend="agent"
-        bestOfN={3}
-        onBestOfNChange={onBestOfNChange}
-      />,
-    );
-    fireEvent.change(screen.getByLabelText('Best of N'), { target: { value: '0' } });
-    expect(onBestOfNChange).toHaveBeenCalledWith(0);
-  });
-
-  it('is a plain pass-through - picking 5 from Off with a default of 3 calls back with 5, not 3', () => {
-    // Pins the contract: bestOfNDefault is a tooltip recommendation only.
-    // Selecting a value never gets snapped/overridden to the default.
-    const onBestOfNChange = vi.fn();
-    render(
-      <AutomationCheckboxes
-        {...baseProps}
-        taskBackend="agent"
-        bestOfN={0}
-        bestOfNDefault={3}
-        onBestOfNChange={onBestOfNChange}
-      />,
-    );
-    fireEvent.change(screen.getByLabelText('Best of N'), { target: { value: '5' } });
-    expect(onBestOfNChange).toHaveBeenCalledWith(5);
-    expect(onBestOfNChange).not.toHaveBeenCalledWith(3);
-  });
 });
 
 describe('AutomationCheckboxes - Mob block', () => {
@@ -341,8 +262,8 @@ describe('AutomationCheckboxes - Mob block', () => {
   });
 
   it('renders the "Mob seats" select in create mode when taskBackend is agent', () => {
-    // Mob fields now wire through CreateCardInput, so create mode offers
-    // the selector alongside the Best-of-N one.
+    // Mob fields wire through CreateCardInput, so create mode offers the
+    // selector.
     render(<AutomationCheckboxes {...baseProps} taskBackend="agent" mode="create" />);
     expect(screen.getByLabelText('Mob seats')).toBeInTheDocument();
   });
@@ -455,7 +376,7 @@ describe('AutomationCheckboxes - Mob block', () => {
   });
 });
 
-describe('AutomationCheckboxes - mob execute vs Best-of-N', () => {
+describe('AutomationCheckboxes - mob execute phase', () => {
   const noop = () => {};
   const base = {
     autonomous: false,
@@ -476,51 +397,14 @@ describe('AutomationCheckboxes - mob execute vs Best-of-N', () => {
     mobExecuteCheckpoints: true,
   };
 
-  it('disables Best of N and warns while the execute pill is active', () => {
-    render(
-      <AutomationCheckboxes
-        {...base}
-        mobPhases={['plan', 'review', 'execute']}
-        bestOfN={3}
-      />,
-    );
-    expect(screen.getByLabelText('Best of N')).toBeDisabled();
-    expect(
-      screen.getByText(
-        'Mob coding takes priority - Best of N is ignored while the mob execute phase is selected.',
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it('disables Best of N without the warning when no value is set', () => {
-    render(
-      <AutomationCheckboxes
-        {...base}
-        mobPhases={['plan', 'execute']}
-        bestOfN={0}
-      />,
-    );
-    expect(screen.getByLabelText('Best of N')).toBeDisabled();
-    expect(screen.queryByText(/Mob coding takes priority/)).not.toBeInTheDocument();
-  });
-
-  it('leaves Best of N alone when execute is not selected', () => {
-    render(
-      <AutomationCheckboxes {...base} mobPhases={['plan', 'review']} bestOfN={3} />,
-    );
-    expect(screen.getByLabelText('Best of N')).toBeEnabled();
-  });
-
-  it('no exclusion when the server has checkpoints off', () => {
+  it('disables the execute pill when the server has checkpoints off', () => {
     render(
       <AutomationCheckboxes
         {...base}
         mobExecuteCheckpoints={false}
         mobPhases={['plan', 'execute']}
-        bestOfN={3}
       />,
     );
-    expect(screen.getByLabelText('Best of N')).toBeEnabled();
     expect(screen.getByLabelText('Mob phase execute')).toBeDisabled();
     expect(screen.getByLabelText('Mob phase execute')).toHaveAttribute(
       'title',

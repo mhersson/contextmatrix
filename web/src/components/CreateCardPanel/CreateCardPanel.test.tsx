@@ -11,8 +11,6 @@ vi.mock('../../hooks/useTheme', () => ({
     setTheme: vi.fn(),
     setPalette: vi.fn(),
     taskBackend: 'agent',
-    bestOfNMax: 5,
-    bestOfNDefault: 3,
     mobMaxParticipants: 5,
     mobDefaultParticipants: 3,
     mobGuestNames: [],
@@ -304,27 +302,10 @@ describe('CreateCardPanel - onCreate contract', () => {
   });
 });
 
-describe('CreateCardPanel - Best-of-N and Mob at create time', () => {
-  it('shows the Best-of-N and Mob seats selectors in the create panel', () => {
+describe('CreateCardPanel - Mob at create time', () => {
+  it('shows the Mob seats selector in the create panel', () => {
     render(<CreateCardPanel {...makeProps()} />);
-    expect(screen.getByLabelText('Best of N')).toBeInTheDocument();
     expect(screen.getByLabelText('Mob seats')).toBeInTheDocument();
-  });
-
-  it('selecting best_of_n: 3 and clicking Just create forwards it in onCreate', async () => {
-    const onCreate = vi.fn().mockResolvedValue(undefined);
-    render(<CreateCardPanel {...makeProps({ onCreate })} />);
-
-    fireEvent.change(screen.getByPlaceholderText(/Card title/), { target: { value: 'BoN card' } });
-    fireEvent.change(screen.getByLabelText('Best of N'), { target: { value: '3' } });
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Just create' }));
-    });
-
-    expect(onCreate).toHaveBeenCalledOnce();
-    const [input] = onCreate.mock.calls[0];
-    expect(input).toMatchObject({ title: 'BoN card', best_of_n: 3 });
   });
 
   it('selecting mob_participants: 3 and clicking Just create forwards it in onCreate', async () => {
@@ -343,7 +324,7 @@ describe('CreateCardPanel - Best-of-N and Mob at create time', () => {
     expect(input).toMatchObject({ title: 'Mob card', mob_participants: 3, mob_phases: ['review'] });
   });
 
-  it('omits best_of_n but sends an explicit mob_participants: 0 when left at Off', async () => {
+  it('sends an explicit mob_participants: 0 when left at Off', async () => {
     const onCreate = vi.fn().mockResolvedValue(undefined);
     render(<CreateCardPanel {...makeProps({ onCreate })} />);
 
@@ -354,7 +335,6 @@ describe('CreateCardPanel - Best-of-N and Mob at create time', () => {
     });
 
     const [input] = onCreate.mock.calls[0];
-    expect(input.best_of_n).toBeUndefined();
     expect(input.mob_participants).toBe(0);
   });
 });

@@ -801,16 +801,6 @@ type OpStoreConfig struct {
 	DBPath string `yaml:"db_path"`
 }
 
-// BestOfNConfig bounds the Best-of-N run mode (agent backend).
-type BestOfNConfig struct {
-	// MaxCandidates is the hard cap on a card's best_of_n value (and the UI
-	// selector bound). Default 5.
-	MaxCandidates int `yaml:"max_candidates"`
-	// DefaultCandidates is the operator-recommended candidate count, surfaced in
-	// the UI control's tooltip and shipped via app config. Default 3.
-	DefaultCandidates int `yaml:"default_candidates"`
-}
-
 // MobGuest is one operator-registered external A2A discussion participant.
 // Config-file-only by design - Token is a bearer secret and the env-override
 // mechanism is scalar-only, so guests have no CONTEXTMATRIX_* override.
@@ -1004,21 +994,23 @@ type Config struct {
 	MCPAPIKey         string               `yaml:"mcp_api_key"`
 	// Backends declares the agent (task execution) and chat backend entries.
 	// The mapping's key set is closed - see Backends.UnmarshalYAML.
-	Backends      Backends        `yaml:"backends"`
-	GitHub        GitHubConfig    `yaml:"github"`
-	Jira          JiraConfig      `yaml:"jira"`
-	LogFormat     string          `yaml:"log_format"`      // "json" or "text", default "text"
-	LogLevel      string          `yaml:"log_level"`       // "debug"/"info"/"warn"/"error", default "info"
-	AdminPort     int             `yaml:"admin_port"`      // 0 = disabled
-	AdminBindAddr string          `yaml:"admin_bind_addr"` // listen address for admin server (pprof + /metrics); default "127.0.0.1"
-	Chat          ChatConfig      `yaml:"chat"`
-	Images        ImagesConfig    `yaml:"images"`
-	OpStore       OpStoreConfig   `yaml:"op_store"`
-	BestOfN       BestOfNConfig   `yaml:"best_of_n"`
-	Mob           MobConfig       `yaml:"mob"`
-	Knowledge     KnowledgeConfig `yaml:"knowledge"`
-	Auth          AuthConfig      `yaml:"auth"`
-	Instance      InstanceConfig  `yaml:"instance"`
+	Backends      Backends      `yaml:"backends"`
+	GitHub        GitHubConfig  `yaml:"github"`
+	Jira          JiraConfig    `yaml:"jira"`
+	LogFormat     string        `yaml:"log_format"`      // "json" or "text", default "text"
+	LogLevel      string        `yaml:"log_level"`       // "debug"/"info"/"warn"/"error", default "info"
+	AdminPort     int           `yaml:"admin_port"`      // 0 = disabled
+	AdminBindAddr string        `yaml:"admin_bind_addr"` // listen address for admin server (pprof + /metrics); default "127.0.0.1"
+	Chat          ChatConfig    `yaml:"chat"`
+	Images        ImagesConfig  `yaml:"images"`
+	OpStore       OpStoreConfig `yaml:"op_store"`
+	// RemovedBestOfN only lets a stale best_of_n block decode; it is warned
+	// about and never read.
+	RemovedBestOfN map[string]any  `yaml:"best_of_n,omitempty"`
+	Mob            MobConfig       `yaml:"mob"`
+	Knowledge      KnowledgeConfig `yaml:"knowledge"`
+	Auth           AuthConfig      `yaml:"auth"`
+	Instance       InstanceConfig  `yaml:"instance"`
 }
 
 func defaults() *Config {
@@ -1302,7 +1294,6 @@ func (c *Config) Validate() error {
 	applyImagesDefaults(c)
 	applyOpStoreDefaults(c)
 	applyKnowledgeDefaults(c)
-	applyBestOfNDefaults(c)
 	applyMobDefaults(c)
 
 	if c.Chat.IdleTTL <= 0 {
@@ -1536,7 +1527,6 @@ func Load(path string) (*Config, error) {
 			applyImagesDefaults(cfg)
 			applyOpStoreDefaults(cfg)
 			applyKnowledgeDefaults(cfg)
-			applyBestOfNDefaults(cfg)
 			applyMobDefaults(cfg)
 			applyAuthDefaults(cfg)
 			applyJiraDefaults(cfg)
@@ -1577,7 +1567,6 @@ func Load(path string) (*Config, error) {
 	applyImagesDefaults(cfg)
 	applyOpStoreDefaults(cfg)
 	applyKnowledgeDefaults(cfg)
-	applyBestOfNDefaults(cfg)
 	applyMobDefaults(cfg)
 	applyAuthDefaults(cfg)
 	applyJiraDefaults(cfg)
@@ -1687,6 +1676,11 @@ func warnRemovedKeys(cfg *Config) {
 		slog.Warn("mob.max_rounds is removed and ignored; delete it from the config",
 			"key", "mob.max_rounds", "value", cfg.Mob.RemovedMaxRounds)
 	}
+
+	if cfg.RemovedBestOfN != nil {
+		slog.Warn("best_of_n is removed and ignored; delete it from the config",
+			"key", "best_of_n", "value", cfg.RemovedBestOfN)
+	}
 }
 
 var instanceIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
@@ -1750,28 +1744,6 @@ func applyOpStoreDefaults(cfg *Config) {
 func applyKnowledgeDefaults(cfg *Config) {
 	if cfg.Knowledge.LogPath == "" {
 		cfg.Knowledge.LogPath = defaultSQLiteDBPath("knowledge.log")
-	}
-}
-
-// applyBestOfNDefaults sets BestOfN fields that are zero or out of range.
-// Idempotent - safe to call again after applyEnvOverrides may have
-// introduced a new out-of-range value (see the call inside Validate, which
-// runs after applyEnvOverrides completes in Load).
-func applyBestOfNDefaults(cfg *Config) {
-	if cfg.BestOfN.MaxCandidates < 2 {
-		if cfg.BestOfN.MaxCandidates != 0 {
-			slog.Warn("best_of_n.max_candidates < 2; using default", "value", cfg.BestOfN.MaxCandidates)
-		}
-
-		cfg.BestOfN.MaxCandidates = 5
-	}
-
-	if cfg.BestOfN.DefaultCandidates < 2 || cfg.BestOfN.DefaultCandidates > cfg.BestOfN.MaxCandidates {
-		if cfg.BestOfN.DefaultCandidates != 0 {
-			slog.Warn("best_of_n.default_candidates out of range; using default", "value", cfg.BestOfN.DefaultCandidates)
-		}
-
-		cfg.BestOfN.DefaultCandidates = min(3, cfg.BestOfN.MaxCandidates)
 	}
 }
 
@@ -2061,6 +2033,16 @@ func applyEnvOverrides(cfg *Config) error {
 			"key", "CONTEXTMATRIX_MOB_MAX_ROUNDS", "value", v)
 	}
 
+	for _, key := range []string{
+		"CONTEXTMATRIX_BEST_OF_N_MAX_CANDIDATES",
+		"CONTEXTMATRIX_BEST_OF_N_DEFAULT_CANDIDATES",
+		"CONTEXTMATRIX_BEST_OF_N_OUTCOME_FLOOR",
+	} {
+		if v := os.Getenv(key); v != "" {
+			slog.Warn(key+" is removed and ignored; unset it", "key", key, "value", v)
+		}
+	}
+
 	if v := os.Getenv("CONTEXTMATRIX_WORKFLOW_SKILLS_DIR"); v != "" {
 		cfg.WorkflowSkillsDir = v
 	}
@@ -2223,32 +2205,6 @@ func applyEnvOverrides(cfg *Config) error {
 
 	if v := os.Getenv("CONTEXTMATRIX_CLAUDE_CODE_EFFORT"); v != "" {
 		cfg.ClaudeCode.Effort = v
-	}
-
-	// The outcome-bias mechanism was retired. A stale YAML outcome_floor key
-	// fails startup via strict decoding, but env-configured deployments get
-	// no such signal - warn so the variable gets cleaned up.
-	if v := os.Getenv("CONTEXTMATRIX_BEST_OF_N_OUTCOME_FLOOR"); v != "" {
-		slog.Warn("CONTEXTMATRIX_BEST_OF_N_OUTCOME_FLOOR is removed and ignored; unset it", "value", v)
-	}
-
-	for _, o := range []struct {
-		env string
-		dst *int
-	}{
-		{"CONTEXTMATRIX_BEST_OF_N_MAX_CANDIDATES", &cfg.BestOfN.MaxCandidates},
-		{"CONTEXTMATRIX_BEST_OF_N_DEFAULT_CANDIDATES", &cfg.BestOfN.DefaultCandidates},
-	} {
-		if v := os.Getenv(o.env); v != "" {
-			n, err := strconv.Atoi(v)
-			if err != nil {
-				slog.Warn("invalid int env var; ignoring", "var", o.env, "value", v)
-
-				continue
-			}
-
-			*o.dst = n
-		}
 	}
 
 	for _, o := range []struct {

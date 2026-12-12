@@ -28,7 +28,6 @@ function clearSafeCardUpdate(updated: Card): Partial<Card> {
     await_copilot_review: false,
     merge_pr: false,
     max_capability: false,
-    best_of_n: 0,
     mob_participants: 0,
     base_branch: '',
     model_orchestrator: '',

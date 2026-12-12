@@ -105,7 +105,7 @@ into real enforcement.
 `FORBIDDEN` for a non-admin and gates: user management
 (`/api/admin/users*`, invite regeneration), the credential pool
 (`/api/admin/credentials*`), admin chat management (`/api/admin/chats*`),
-the model-outcomes, model-blacklist and selector
+the model-blacklist and selector
 (`/api/admin/selector/*`: ladders, candidates, preview) admin endpoints,
 the LLM channel switch (`PUT /api/admin/llm-channel`),
 `GET /api/backends/{backend}/images`, and project

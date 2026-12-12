@@ -108,14 +108,11 @@ func releaseOutcome(state string) string {
 }
 
 func runAgentCount(card *board.Card, mode string) int {
-	switch mode {
-	case "mob":
+	if mode == "mob" {
 		return card.MobParticipants + len(card.MobGuests)
-	case "best_of_n":
-		return card.BestOfN
-	default:
-		return 1
 	}
+
+	return 1
 }
 
 func (s *CardService) sweepTelemetryLocked(now time.Time) {

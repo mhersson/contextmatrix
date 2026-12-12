@@ -32,14 +32,14 @@ Read the relevant one before working in its area:
 | `docs/api-reference.md`        | REST endpoints, agent identification, error format, response codes.                                                                               |
 | `docs/gotchas.md`              | YAML, go-git, SSE, MCP, Vite, stdlib quirks. Skim before your first commit each session.                                                          |
 | `docs/remote-execution.md`     | Agent and chat backends, webhook protocol, worker lifecycle, MCP auth, Claude Code subscription mode.                                           |
-| `docs/model-selection.md`      | Model catalog pipeline, AA rating, tier bars, pins/favorites/blacklist, Best-of-N outcomes.                                                       |
+| `docs/model-selection.md`      | Model catalog pipeline, AA rating, tier bars, pins/favorites/blacklist.                                                                           |
 | `docs/configuration.md`        | Config discovery, `CONTEXTMATRIX_*` override rules, CLI subcommands, state-dir stores, troubleshooting.                                           |
 | `docs/authentication.md`       | `auth.mode` on the wire: bootstrap, invites, admin gate, credential pool, escape hatches, security posture.                                       |
 | `docs/boards.md`               | Project creation, every `.board.yaml` field, body templates, the six built-in states, custom workflow skills.                                     |
 | `docs/web-ui.md`               | Routes, board and sorting behaviour, dashboard, console, chat panes, images, appearance, shortcuts.                                               |
 | `docs/playbooks.md`            | Entry kinds, storage and the reserved name, REST and MCP surface.                                                                                 |
 | `docs/mcp.md`                  | Every MCP tool with its caller gate, slash commands, phase skills, payload rules.                                                                 |
-| `docs/running-cards.md`        | Run Auto / Run HITL, guardrails, execution fields, Best-of-N, mob, PR gates, parking, stop.                                                       |
+| `docs/running-cards.md`        | Run Auto / Run HITL, guardrails, execution fields, mob, PR gates, parking, stop.                                                                  |
 | `docs/sentinel.md`             | Sentinel: settings, controller loop, budget gate, run row, status states, and the file map for extending it.                                      |
 | `docs/shared-boards.md`        | Shared-repo sync cycle, merge rules, per-instance claims and leases, several boards repos.                                                        |
 | `docs/github-issue-import.md`  | Importer config, owner/repo resolution, vetting gate, `source` field, Enterprise hosts.                                                           |
@@ -62,7 +62,7 @@ before any auth review - the security properties fork on it.
   only as SHA-256. The session-derived `human:<username>` **always wins** over
   any `X-Agent-ID` header, upgrading the card-ownership check into real
   enforcement. `requireAdmin` gates user, credential, project, admin-chat,
-  model-outcome/blacklist, and selector (ladders, candidates, preview) management,
+  model-blacklist, and selector (ladders, candidates, preview) management,
   the LLM channel switch, plus `GET /api/backends/{backend}/images`; card work
   needs just a session.
 
@@ -100,7 +100,7 @@ internal/api/              → REST handlers (stdlib http.ServeMux) + SSE endpoi
 internal/mcp/              → MCP server: tools + prompts
 internal/backend/          → task-backend webhook client + reconcile sweep + end-session subscriber + session-log bridge (sessionlog subpkg)
 internal/chat/             → chat session manager (dispatches by session kind: chat, architect), SSE hub, chat-backend log bridge (persists via opstore)
-internal/opstore/          → ops.db (SQLite): chat sessions/messages, model outcomes, blacklist, cost archive, selector ladders and headroom, Jira writeback outbox, LLM channel mode and subscription usage, playbook pins
+internal/opstore/          → ops.db (SQLite): chat sessions/messages, blacklist, cost archive, selector ladders and headroom, Jira writeback outbox, LLM channel mode and subscription usage, playbook pins
 internal/llmchannel/       → global LLM channel mode (endpoint or claude_code): per-start endpoint and model, subscription usage readings
 internal/modelcatalog/     → cached model catalog + candidate rating (Artificial Analysis + OpenRouter or OpenAI-compatible endpoint) + the Claude Code catalog
 internal/auth/             → sessions, users, one-time tokens, credential-pool crypto, master key

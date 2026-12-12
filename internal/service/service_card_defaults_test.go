@@ -118,7 +118,6 @@ func TestCreateCard_InheritsProjectCardDefaults(t *testing.T) {
 	assert.False(t, card.CreatePR)
 	assert.True(t, card.AwaitCI)
 	assert.True(t, card.AwaitCopilotReview)
-	assert.Equal(t, 0, card.BestOfN, "best_of_n is never a project default")
 }
 
 func TestCreateCard_BuiltinDefaultsWhenProjectHasNone(t *testing.T) {

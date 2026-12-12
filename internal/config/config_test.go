@@ -3304,60 +3304,6 @@ github:
 	assert.Equal(t, "high", cfg.LLMEndpoint.ReasoningEffort)
 }
 
-// ---------- BestOfNConfig tests ----------
-
-func TestBestOfNConfigDefaultsAndOverrides(t *testing.T) {
-	t.Run("defaults", func(t *testing.T) {
-		cfg := loadConfigFromYAML(t, "port: 8080\n") // use the file's existing helper; if named differently, adapt
-		assert.Equal(t, 5, cfg.BestOfN.MaxCandidates)
-		assert.Equal(t, 3, cfg.BestOfN.DefaultCandidates)
-	})
-
-	t.Run("yaml values", func(t *testing.T) {
-		cfg := loadConfigFromYAML(t, "best_of_n:\n  max_candidates: 4\n  default_candidates: 2\n")
-		assert.Equal(t, 4, cfg.BestOfN.MaxCandidates)
-		assert.Equal(t, 2, cfg.BestOfN.DefaultCandidates)
-	})
-
-	t.Run("env overrides", func(t *testing.T) {
-		t.Setenv("CONTEXTMATRIX_BEST_OF_N_MAX_CANDIDATES", "3")
-		t.Setenv("CONTEXTMATRIX_BEST_OF_N_DEFAULT_CANDIDATES", "2")
-		cfg := loadConfigFromYAML(t, "port: 8080\n")
-		assert.Equal(t, 3, cfg.BestOfN.MaxCandidates)
-		assert.Equal(t, 2, cfg.BestOfN.DefaultCandidates)
-	})
-
-	t.Run("invalid values normalized", func(t *testing.T) {
-		cfg := loadConfigFromYAML(t, "best_of_n:\n  max_candidates: 1\n  default_candidates: 9\n")
-		assert.Equal(t, 5, cfg.BestOfN.MaxCandidates, "max < 2 falls back to default")
-		assert.Equal(t, 3, cfg.BestOfN.DefaultCandidates, "default > max falls back")
-	})
-
-	t.Run("removed outcome_floor key is rejected", func(t *testing.T) {
-		// The outcome-bias mechanism was retired; strict decoding makes a
-		// stale outcome_floor key fail loudly instead of being silently
-		// ignored, so operators clean their config at upgrade time.
-		boardsDir := filepath.Join(t.TempDir(), "boards")
-		require.NoError(t, os.MkdirAll(boardsDir, 0o755))
-
-		base := "boards:\n  dir: " + boardsDir + "\ngithub:\n  auth_mode: \"pat\"\n  pat:\n    token: \"ghp_test\"\n"
-		_, err := loadFromYAML(t, base+"best_of_n:\n  outcome_floor: 20\n")
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "outcome_floor")
-	})
-
-	t.Run("invalid env values normalized", func(t *testing.T) {
-		// Judgment point: applyEnvOverrides runs AFTER the pre-env defaults
-		// pass in Load, so an out-of-range env value must still be caught by
-		// the second applyBestOfNDefaults call inside Validate (which runs
-		// after applyEnvOverrides completes) - mirroring how AuthConfig's
-		// defaults survive env overrides via the same Validate-internal call.
-		t.Setenv("CONTEXTMATRIX_BEST_OF_N_MAX_CANDIDATES", "1")
-		cfg := loadConfigFromYAML(t, "port: 8080\n")
-		assert.Equal(t, 5, cfg.BestOfN.MaxCandidates, "env-supplied max < 2 must still fall back to default")
-	})
-}
-
 // ---------- MobConfig tests ----------
 
 // mobBaseYAML mirrors loadConfigFromYAML's always-valid base so
@@ -3462,8 +3408,7 @@ func TestMobConfigDefaultsAndOverrides(t *testing.T) {
 	t.Run("invalid env values normalized", func(t *testing.T) {
 		// applyEnvOverrides runs AFTER the pre-env defaults pass in Load, so
 		// an out-of-range env value must be caught by the second
-		// applyMobDefaults call inside Validate - same two-pass contract as
-		// applyBestOfNDefaults.
+		// applyMobDefaults call inside Validate.
 		t.Setenv("CONTEXTMATRIX_MOB_MAX_PARTICIPANTS", "1")
 		cfg := loadConfigFromYAML(t, "port: 8080\n")
 		assert.Equal(t, 5, cfg.Mob.MaxParticipants, "env-supplied max < 2 must still fall back to default")
@@ -4085,7 +4030,12 @@ func (h *slogRecords) warnedKeys() []string {
 }
 
 func TestLoad_RemovedKeysDecodeAndWarn(t *testing.T) {
-	removed := []string{"cors_origin", "mob.max_rounds", "CONTEXTMATRIX_CORS_ORIGIN", "CONTEXTMATRIX_MOB_MAX_ROUNDS"}
+	removed := []string{
+		"cors_origin", "mob.max_rounds", "best_of_n",
+		"CONTEXTMATRIX_CORS_ORIGIN", "CONTEXTMATRIX_MOB_MAX_ROUNDS",
+		"CONTEXTMATRIX_BEST_OF_N_MAX_CANDIDATES", "CONTEXTMATRIX_BEST_OF_N_DEFAULT_CANDIDATES",
+		"CONTEXTMATRIX_BEST_OF_N_OUTCOME_FLOOR",
+	}
 
 	t.Run("yaml", func(t *testing.T) {
 		logs := recordSlog(t)
@@ -4095,15 +4045,29 @@ func TestLoad_RemovedKeysDecodeAndWarn(t *testing.T) {
 		assert.Equal(t, 4, cfg.Mob.DefaultRounds, "max_rounds no longer clamps default_rounds")
 	})
 
+	t.Run("yaml best_of_n block", func(t *testing.T) {
+		logs := recordSlog(t)
+		loadConfigFromYAML(t, "best_of_n:\n  max_candidates: 5\n  default_candidates: 3\n  outcome_floor: 0.4\n")
+
+		assert.Contains(t, logs.warnedKeys(), "best_of_n")
+	})
+
 	t.Run("env", func(t *testing.T) {
 		logs := recordSlog(t)
 
 		t.Setenv("CONTEXTMATRIX_CORS_ORIGIN", "http://x")
 		t.Setenv("CONTEXTMATRIX_MOB_MAX_ROUNDS", "2")
+		t.Setenv("CONTEXTMATRIX_BEST_OF_N_MAX_CANDIDATES", "5")
+		t.Setenv("CONTEXTMATRIX_BEST_OF_N_DEFAULT_CANDIDATES", "3")
+		t.Setenv("CONTEXTMATRIX_BEST_OF_N_OUTCOME_FLOOR", "0.4")
 
 		cfg := loadConfigFromYAML(t, "port: 8080\n")
 
-		assert.Subset(t, logs.warnedKeys(), []string{"CONTEXTMATRIX_CORS_ORIGIN", "CONTEXTMATRIX_MOB_MAX_ROUNDS"})
+		assert.Subset(t, logs.warnedKeys(), []string{
+			"CONTEXTMATRIX_CORS_ORIGIN", "CONTEXTMATRIX_MOB_MAX_ROUNDS",
+			"CONTEXTMATRIX_BEST_OF_N_MAX_CANDIDATES", "CONTEXTMATRIX_BEST_OF_N_DEFAULT_CANDIDATES",
+			"CONTEXTMATRIX_BEST_OF_N_OUTCOME_FLOOR",
+		})
 		assert.Equal(t, 2, cfg.Mob.DefaultRounds)
 	})
 
@@ -4125,6 +4089,7 @@ func TestDefaults_OmitsRemovedKeys(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(out, &m))
 
 	assert.NotContains(t, m, "cors_origin")
+	assert.NotContains(t, m, "best_of_n")
 
 	mob, ok := m["mob"].(map[string]any)
 	require.True(t, ok)

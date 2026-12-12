@@ -30,10 +30,8 @@ The operator-facing controls, most direct first:
 | Widen or narrow the price band        | Price headroom                              | Model selection admin page                   | Default 1.5; stored in `ops.db`, sent with every run as `selection.price_headroom`; never a config-file setting |
 | Raise or lower a tier's quality bar   | Tier ladders                                | Model selection admin page                   | One ladder per role (coder, reviewer); the page's Separate reviewer ladder switch, when off, keeps the two equal; stored in `ops.db`, sent with every run as `selection.tier_bars`; never a config-file setting |
 | Set the orchestrator model            | `backends.agent.default_model`              | `config.yaml`                                | Card pins override it; the selector's empty-pool fallback resolves to the trigger's `default_model` when set, else the agent's serve default, else the compiled-in `deepseek/deepseek-v4-flash`
-| Clear the outcome ledger              | `DELETE /api/admin/model-outcomes`          | REST (admin)                                 | Observability data only - selection never reads it; does not touch the blacklist               |
 | Blacklist a model by hand             | `POST /api/admin/model-blacklist`           | REST (admin) / right-click on the model-selection admin page | Same row an agent report writes; excluded from every automatic pick and seat until delisted |
 | Delist a blacklisted model            | `DELETE /api/admin/model-blacklist/{slug...}` | REST (admin) / model-selection admin page  | Makes the model selectable again; the list itself is `GET /api/admin/model-blacklist`          |
-| Control Best-of-N race size           | `best_of_n.*`                               | `config.yaml`                                | Caps the number of racing candidates, never the candidate list                                 |
 
 Details for each: [The decision order](#the-decision-order),
 [Configuration reference](#configuration-reference),
@@ -49,12 +47,12 @@ flowchart TB
     subgraph cm["ContextMatrix - the data plane"]
         builder["modelcatalog.Builder<br/>rate · screen · map · join · cache (6h TTL)"]
         trigger["card-run trigger<br/>selection: candidates, favorites,<br/>blacklist, tier_bars"]
-        opsdb[("ops.db<br/>model_outcomes · model_blacklist<br/>selector_ladder")]
+        opsdb[("ops.db<br/>model_blacklist · selector_ladder")]
     end
 
     subgraph agent["agent backend - the algorithm"]
         registry["shared selector (protocol/selection)<br/>per-role ladders · pins · favorites · price band<br/>vendor diversity"]
-        picks["per-role picks<br/>orchestrator / coder / reviewer / judge / mob seats"]
+        picks["per-role picks<br/>orchestrator / coder / reviewer / mob seats"]
     end
 
     aa --> builder
@@ -64,7 +62,7 @@ flowchart TB
     opsdb -->|tier_bars| trigger
     trigger --> registry
     registry --> picks
-    picks -->|"MCP: report_model_outcome,<br/>report_incapable_model"| opsdb
+    picks -->|"MCP: report_incapable_model"| opsdb
 ```
 
 | ContextMatrix computes                                        | The agent backend computes                                  |
@@ -406,7 +404,7 @@ is no Claude Code catalog.
   one (matched by exact id, bare name or snapshot key), else 1,000,000 tokens.
 - Candidates carry the bare Claude Code ID as `slug` and an empty `creator`,
   so the selector resolves no vendor for them and the vendor-diversity
-  preference never steers a Best-of-N, mob or review-panel seat.
+  preference never steers a mob or review-panel seat.
 - Fable is an ordinary candidate. On a Pro subscription, Fable runs only on
   paid usage credits, from the first call. On Max and Ultra, it is included up
   to half the weekly limit; past that, in `claude -p`, it spends usage credits
@@ -471,9 +469,6 @@ Each `CandidateModel` carries:
 | `coder_prior`, `reviewer_prior`                   | normalized quality, `[0, 1]`                                   |
 | `creator`                                         | vendor prefix, drives the agent's vendor-diversity preference; empty on Claude Code candidates |
 
-Recorded model outcomes never ship in the trigger: selection is priors-only,
-and the outcome ledger (below) exists for operators, not the selector.
-
 Assembly rules:
 
 - **Favorites merge**: a project's `.board.yaml` `favorites` entry for a tier
@@ -482,12 +477,6 @@ Assembly rules:
 - **The blacklist read is best-effort**: a failed `ops.db` read logs
   a warning and the trigger proceeds without that input rather than blocking
   the run.
-- **`best_of_n` clamps the race size, never the candidate list**: the payload
-  always carries the full candidate set; the card's `best_of_n` value is
-  clamped to `best_of_n.max_candidates` at trigger time.
-- **Mob execute wins over Best-of-N**: when a trigger carries both, mob coding
-  takes priority and `best_of_n` is zeroed with a warning (see
-  [remote execution](remote-execution.md#mob-sessions)).
 - The payload `model` field is `backends.agent.default_model` (mapped in
   `claude_code` mode, see [the Claude Code catalog](#the-claude-code-catalog));
   card pins are resolved agent-side, not here.
@@ -664,8 +653,8 @@ would have.
    (below the floor, an endpoint model no AA family matches, or shipped with no
    catalog) is not honored: every resolution path logs a warning to the card
    and falls back. The orchestrator-model resolution warns on each call; the
-   coder, reviewer and Best-of-N picks warn once per run per pin type, so a
-   multi-subtask card cannot fill the activity log with repeats. Note the
+   coder and reviewer picks warn once per run per pin type, so a multi-subtask
+   card cannot fill the activity log with repeats. Note the
    asymmetry: ContextMatrix validates pins against the wider *served* catalog,
    which keeps below-floor models, so a pin can pass validation in the UI and
    still fall through at run time.
@@ -701,10 +690,9 @@ would have.
    default that fails one of those filters means the whole pick refuses - the
    no-model path - and each phase answers refusal differently: the coder
    phase parks the card as blocked; a fix round parks the card back to
-   review, since the code under review is already written and pushed; the
-   Best-of-N judge degrades to the unjudged-winner path; a mob discussion
-   falls back to the solo specialist panel; the verify-command proposer just
-   skips the step, since an unproposed gate is safe.
+   review, since the code under review is already written and pushed; a mob
+   discussion falls back to the solo specialist panel; the verify-command
+   proposer just skips the step, since an unproposed gate is safe.
 
 Every pick - laddered, favorite, pinned, or the capable default - emits a
 `model_selected` transcript event naming the phase, model, source, and both
@@ -723,8 +711,8 @@ card is configured for automatic selection. ContextMatrix stores the flag and
 ships it in the trigger payload; the agent backend consumes it as
 `selection.Input.MaxCapability` (contextmatrix-protocol), a run-level field set
 once when the registry is built. Every automatic pick in the run inherits it:
-the coder, the planner's model floor, the review-panel seats, the judge, the
-verify/propose step, and mob and Best-of-N seats. Only a resolvable card pin escapes it.
+the coder, the planner's model floor, the review-panel seats, the
+verify/propose step, and mob seats. Only a resolvable card pin escapes it.
 
 - A card pin (step 1) still wins. Note that a card can carry both: the
   "Maximum capability" checkbox is *hidden* when automatic selection is off,
@@ -768,9 +756,8 @@ only survivors, and the band would re-anchor on them.
 
 ### Multi-seat picks
 
-Review panels, Best-of-N candidate sets, and mob discussion seats need several
-distinct models. The selector repeats the single pick with a growing exclude
-set, plus:
+Review panels and mob discussion seats need several distinct models. The
+selector repeats the single pick with a growing exclude set, plus:
 
 - **Soft vendor diversity**: each seat prefers vendors not yet seated, but
   only when that constraint still leaves at least one qualifying candidate;
@@ -786,7 +773,7 @@ set, plus:
   repeating past the first seat - does the selector fall back to reusing the
   previous seat's pick, flagged `Duplicate: true` so a repeat is never
   presented as an independent judgment. Model scarcity never shrinks the seat
-  count - a 3-model tier with a 4-candidate race runs one model twice, marked
+  count - a 3-model tier with a 4-seat mob runs one model twice, marked
   as the duplicate it is. If even the first seat has nothing selectable, the
   whole panel comes back empty.
 - The review panel is 3 seats (correctness, design, security lenses). It
@@ -794,8 +781,6 @@ set, plus:
   is selectable, and always excludes models marked incapable during the run
   or blacklisted. When only a coder's model is selectable, that model reviews
   and the card log says so.
-- In a Best-of-N race, a card's coder pin occupies slot 1 and seeds the
-  vendor-diversity walk for the remaining seats.
 
 ### Fixed tiers per role
 
@@ -807,7 +792,6 @@ Some seats do not use the card or subtask tier:
 | Review panel                                            | reviewer   | card tier           |
 | Review-fix coder                                        | coder      | verdict `fix_tier`, else card tier |
 | Authoritative review pass and its fix run               | reviewer / coder | `complex`, or `critical` for a `complex` or `critical` card |
-| Best-of-N judge                                         | reviewer   | forced `complex`    |
 | Decision phases (plan decomposition, review synthesis, mob moderator) | reviewer | `complex` floor |
 | Mob discussion seats                                    | reviewer   | forced `complex`    |
 | Verify-command proposer                                 | reviewer   | `simple`            |
@@ -832,17 +816,11 @@ review paths); the fourth incapable model parks the card for a human. There is
 no automatic tier escalation on failure - a stronger tier is policy (the
 authoritative review pass), never a retry mechanism.
 
-## Blacklist and the outcome ledger
+## The blacklist
 
-`ops.db` holds four selection data sets: the operator-edited tier ladders
-(`selector_ladder`) and price headroom (`selector_headroom`), the blacklist,
-and the outcome ledger. Of the two outcome-derived sets, only the blacklist
-feeds back into selection; the outcome ledger is observability for operators.
-Recorded win-rates never bias a pick - the sample volumes a single instance
-collects are far too small to out-signal the Artificial Analysis priors, and
-a solo completion is not evidence of anything comparative.
-
-### The blacklist
+The blacklist is one of three selection data sets in `ops.db`, beside the
+operator-edited tier ladders (`selector_ladder`) and price headroom
+(`selector_headroom`). Agent reports and operators feed it.
 
 `report_incapable_model` records a slug with a reason, an optional sample
 card, and the reporting agent id, and increments
@@ -878,38 +856,8 @@ text of plain dropdowns (where the text also states the meaning, since a
 native `<option>` cannot host a tooltip). Selection stays enabled either way -
 the marker is what makes a pin an informed override rather than an accident.
 
-### The outcome ledger
+## Observability
 
-After a Best-of-N race, the judge phase reports one row per candidate via
-`report_model_outcome`: `win`, `loss`, or `failed` (dropped before judging),
-with verify status, cost, and field size. A card that never races
-(`n_candidates: 1`) still reports its own result - `win` or `failed`, no
-judge model. The tool requires an active claim on the card; `n_candidates`
-must be at least 1, and a solo row cannot be a `loss`. Each row increments
-`contextmatrix_model_outcomes_total{model,result}`.
-
-The rows aggregate into per-model stats served by the admin endpoint and UI,
-split by kind so the two are never conflated:
-
-- **Race stats** (`n_candidates > 1`): samples, wins, and a win rate - real
-  head-to-head measurements.
-- **Solo stats** (`n_candidates = 1`): run and failure counts. A solo
-  completion is not a win over anything, so no solo win rate exists; only
-  the failures carry signal ("this model does not finish our cards").
-
-A `failed` row from a walked-down pick - source `auto` or `favorite`, landed
-below the tier it was asked for - is not reported at all: the model was never
-rated for that tier's work, so the failure is not its record to carry. Pins
-and the capable default are never suppressed this way - their `failed` rows
-are the only evidence that exists about that choice.
-
-### Observability
-
-- `GET /api/admin/model-outcomes` - the per-model ledger: race samples, race
-  wins, race win rate, solo runs, solo failures, and cost; `DELETE` on the
-  same path clears it and returns the deleted row count (the blacklist is
-  untouched). Full schema in the
-  [API reference](api-reference.md#get-apiadminmodel-outcomes).
 - `GET /api/admin/model-blacklist` - every blacklisted model with reason,
   sample card, reporter, and timestamps;
   `POST /api/admin/model-blacklist` blacklists one model by hand
@@ -923,11 +871,10 @@ are the only evidence that exists about that choice.
   with both ladders, and the pick preview, with the blacklist panel below
   (per-row delist). Right-clicking a model on the chart or in the preview
   blacklists or delists it, except a Claude Code point struck only by an
-  entry stored under its gateway slug, which only the table delists. The outcome ledger has no page; its endpoints
-  remain.
-- Metrics: `contextmatrix_model_outcomes_total{model,result}` and
-  `contextmatrix_model_blacklists_total{model}`. There are no catalog metrics
-  (no refresh counter or candidate gauge); catalog health surfaces in logs.
+  entry stored under its gateway slug, which only the table delists.
+- Metrics: `contextmatrix_model_blacklists_total{model}`. There are no
+  catalog metrics (no refresh counter or candidate gauge); catalog health
+  surfaces in logs.
 
 ## Configuration reference
 
@@ -947,8 +894,6 @@ overrides; this table maps the knobs to their effect on selection.
 | `llm_endpoint.reasoning_effort`      | unset                | The reasoning effort the gateway pins for its OpenAI models (`openai` leg only); the join prefers the AA row carrying it for OpenAI families and ignores it for other creators. Env `CONTEXTMATRIX_LLM_ENDPOINT_REASONING_EFFORT` |
 | `claude_code.oauth_token`            | unset                | With `backends.agent.aa_api_key` set, adds the [Claude Code catalog](#the-claude-code-catalog), which `claude_code` triggers carry instead of the served one |
 | `claude_code.default_model`          | `claude-sonnet-5-5`  | The `model` of a `claude_code` trigger when `backends.agent.default_model` maps to no Claude Code ID, or to one outside a built Claude Code catalog |
-| `best_of_n.max_candidates`           | 5                    | Hard cap on a card's race size                                          |
-| `best_of_n.default_candidates`       | 3                    | UI-suggested race size                                                  |
 | Price headroom (admin page, stored in `ops.db`) | 1.5        | Width of the price band; edited on the Model selection admin page with the ladders; travels as `selection.price_headroom` |
 | Tier ladders (admin page, stored in `ops.db`) | built-in ladder (0.50 / 0.76 / 0.82 / 0.90) for both roles | Per-role quality bars; edited on the Model selection admin page, never in a config file; travel as `selection.tier_bars` |
 
@@ -970,20 +915,19 @@ endpoints, and the equal prompt+completion price weighting.
 | A model keeps disappearing from selection      | It was reported incapable and blacklisted                             | Check the admin model-selection page; delist it there, or pin it for one card      |
 | A saved ladder has no effect on picks          | The agent predates protocol v0.19 and ignores `tier_bars`             | Upgrade the agent; until then it runs its built-in ladder                         |
 | `503 catalog not available yet` on the ladders page | No `aa_api_key`, or the first catalog refresh has not completed  | The ladders still load and save; candidates and preview appear after the first refresh |
-| Recorded outcomes visibly not affecting picks  | Selection is priors-only                                              | By design - the outcome ledger is observability, never a selection input           |
 | Priors dropped across the board overnight      | A new frontier model topped the AA leaderboard                        | Priors are normalized to the current best; expected drift                          |
 | A newly served model is missing                | Catalog is cached                                                     | Up to 6h staleness; restart CM to force a refresh                                  |
 
 ## See Also
 
 - [Remote execution](remote-execution.md#post-agent_urltrigger) - the trigger
-  payload around the `selection` block, Best-of-N and mob run modes.
+  payload around the `selection` block and the mob run mode.
 - [Running cards](running-cards.md) - the user-facing view of pins,
-  favorites, Best-of-N and mob on a card.
+  favorites and mob on a card.
 - [Agent workflow](agent-workflow.md#model-allocation) - which phase runs
   which role.
 - [API reference](api-reference.md#get-apiadminselectorladders) - the admin
-  selector, model-outcomes and model-blacklist endpoints.
+  selector and model-blacklist endpoints.
 - [Data model](data-model.md#project-board-config-format) - project-level
   `favorites` in `.board.yaml`.
 - [Configuration](configuration.md) and `config.yaml.example` - every key

@@ -57,10 +57,10 @@ Every view updates live from one Server-Sent Events stream per tab
 - **Models used** (Info tab) answers what a card cost and where it went: the
   total including subtasks; a cost bar and legend split by role (review,
   execute, plan, judge, document, gates = pr_gates + integrate, plus a hatched
-  subtasks share), shown
-  when there is more than one share; this card's buckets grouped under role
-  headers with the step words (seat, moderator, gate, ...) and, over two or
-  more rows, the role subtotal;
+  subtasks share; judge is a legacy role on usage older versions recorded),
+  shown when there is more than one share; this card's buckets grouped under
+  role headers with the step words (seat, moderator, gate, ...) and, over two
+  or more rows, the role subtotal;
   then one block per costed subtask with its card id (click to open) and
   model rows. Colour means role and nothing else. `*` marks amounts that
   include rate-table estimates; `≈` marks Claude subscription usage, an
@@ -149,7 +149,7 @@ The card panel header shows one primary action: Stop while the worker is
 queued or running, otherwise a curated transition (Mark done, Unblock, Resume,
 Re-open) when the board allows it, otherwise Run Auto or Run HITL. Which run
 button appears follows the Autonomous mode switch in the Automation tab, which
-also holds Best of N and mob settings. What a run does is documented in
+also holds the model and mob settings. What a run does is documented in
 [running cards](running-cards.md). A card in a runnable playbook has its five
 playbook-owned settings locked on the Automation tab with a link to the
 playbook; while the run is active it also shows a yellow queued-in-playbook

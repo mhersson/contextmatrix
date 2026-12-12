@@ -25,10 +25,9 @@ export interface CreateCardForm {
   awaitCopilotReview: boolean;
   mergePR: boolean;
   baseBranch: string;
-  // Best-of-N and mob session - surfaced at create time when the agent backend is
-  // active (see AutomationCheckboxes). 0/[] = off / unset.
-  bestOfN: number;
   maxCapability: boolean;
+  // Mob session - surfaced at create time when the agent backend is active
+  // (see AutomationCheckboxes). 0/[] = off / unset.
   mobParticipants: number;
   mobPhases: string[];
   mobGuests: string[];
@@ -52,7 +51,6 @@ export interface CreateCardForm {
   setAwaitCopilotReview: (v: boolean) => void;
   setMergePR: (v: boolean) => void;
   setBaseBranch: (v: string) => void;
-  setBestOfN: (v: number) => void;
   setMaxCapability: (v: boolean) => void;
   setMobParticipants: (v: number) => void;
   setMobPhases: (v: string[]) => void;
@@ -107,9 +105,6 @@ export function useCreateCardForm(
   // No card_defaults seed: merge_pr is human-only and always starts off at create.
   const [mergePR, setMergePR] = useState(false);
   const [baseBranch, setBaseBranch] = useState('');
-  // 0 = off / unset; the AutomationCheckboxes selector (create mode, agent
-  // backend only) writes here, and buildInput forwards non-zero values.
-  const [bestOfN, setBestOfN] = useState(0);
   const [maxCapability, setMaxCapability] = useState(seed.max_capability);
   const [mobParticipants, setMobParticipants] = useState(seed.mob_participants);
   const [mobPhases, setMobPhases] = useState<string[]>(seed.mob_phases);
@@ -177,9 +172,6 @@ export function useCreateCardForm(
       model_orchestrator: modelOrchestrator || undefined,
       model_coder: modelCoder || undefined,
       model_reviewer: modelReviewer || undefined,
-      // Best-of-N - only forwarded when the user picked a value (0 means
-      // "off / unset" and is omitted to keep the input clean).
-      best_of_n: bestOfN || undefined,
       max_capability: maxCapability,
       mob_participants: mobParticipants,
       mob_phases: mobParticipants >= 2 && mobPhases.length ? mobPhases : undefined,
@@ -196,7 +188,7 @@ export function useCreateCardForm(
       skills: skills === null ? undefined : skills,
       assignee: assignee || undefined,
     }),
-    [title, type, priority, labels, parent, body, autonomous, modelOrchestrator, modelCoder, modelReviewer, bestOfN, maxCapability, mobParticipants, mobPhases, mobGuests, createPR, awaitCI, awaitCopilotReview, mergePR, baseBranch, skills, assignee],
+    [title, type, priority, labels, parent, body, autonomous, modelOrchestrator, modelCoder, modelReviewer, maxCapability, mobParticipants, mobPhases, mobGuests, createPR, awaitCI, awaitCopilotReview, mergePR, baseBranch, skills, assignee],
   );
 
   const ensureTitle = useCallback((): boolean => {
@@ -249,7 +241,6 @@ export function useCreateCardForm(
       awaitCopilotReview,
       mergePR,
       baseBranch,
-      bestOfN,
       maxCapability,
       mobParticipants,
       mobPhases,
@@ -281,7 +272,6 @@ export function useCreateCardForm(
       setAwaitCopilotReview,
       setMergePR,
       setBaseBranch,
-      setBestOfN,
       setMaxCapability,
       setMobParticipants,
       setMobPhases,

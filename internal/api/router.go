@@ -222,17 +222,11 @@ type RouterConfig struct {
 	// (best-effort: a failed read serves the list without flags).
 	Catalog   catalogProvider
 	Blacklist blacklistReader
-	// OutcomesAdmin supplies the read+reset surface for the admin
-	// model-outcomes endpoints (GET/DELETE /api/admin/model-outcomes) - an
-	// observability ledger; selection never reads it. In main.go this is the
-	// same opstore handle passed as Blacklist/Catalog - one store, several
-	// narrowly sliced interfaces.
-	OutcomesAdmin outcomeAdminStore
 	// BlacklistAdmin supplies the list, add and delist surface for the admin
 	// model-blacklist endpoints (GET and POST /api/admin/model-blacklist,
 	// DELETE /api/admin/model-blacklist/{slug...}). Separate from Blacklist
-	// (slug-only, trigger path) for the same narrow-interface reason as
-	// OutcomesAdmin; in main.go it is the same opstore handle.
+	// (slug-only, trigger path) so neither consumer widens the other's
+	// interface; in main.go both are the same opstore handle.
 	BlacklistAdmin blacklistAdminStore
 
 	// SelectorAdmin supplies the stored per-role tier ladders and the price
@@ -312,15 +306,9 @@ type RouterConfig struct {
 	SentinelCards SentinelCards
 	// CardRuns records the mode each card run started in; nil skips it.
 	CardRuns CardRunRecorder
-	// BestOfN bounds the card-level best_of_n field: cardHandlers rejects
-	// any value outside 0 or 2..MaxCandidates. Zero value (MaxCandidates 0)
-	// means only 0 validates - effectively disabling best_of_n until
-	// config.Load's applyBestOfNDefaults has populated it.
-	BestOfN config.BestOfNConfig
 	// Mob bounds the card-level mob session fields (participants range, phase
 	// set, guest-name registry) and feeds the trigger-time re-clamp. Zero
-	// value disables mob sessions (MaxParticipants 0 → only 0 validates),
-	// matching BestOfN's pre-config.Load-defaults contract.
+	// value disables mob sessions (MaxParticipants 0 → only 0 validates).
 	Mob config.MobConfig
 	// KnowledgeProviders are the configured knowledge.providers names: the
 	// set a project's knowledge_provider is validated against, and what app
@@ -404,7 +392,7 @@ func NewRouter(cfg RouterConfig) http.Handler {
 
 		knowledgeProviders: cfg.KnowledgeProviders,
 	}
-	ch := &cardHandlers{svc: cfg.Service, taskSkills: taskSkillsLister, bestOfNMax: cfg.BestOfN.MaxCandidates, mob: cfg.Mob}
+	ch := &cardHandlers{svc: cfg.Service, taskSkills: taskSkillsLister, mob: cfg.Mob}
 	ah := &agentHandlers{svc: cfg.Service}
 	acth := &activityHandlers{svc: cfg.Service}
 	eh := newEventHandlers(cfg.Bus)
@@ -450,8 +438,6 @@ func NewRouter(cfg RouterConfig) http.Handler {
 		taskBackend:            taskBackendName,
 		favorites:              extractFavorites(agentCfg.Favorites),
 		authMode:               cfg.AuthMode,
-		bestOfNMax:             cfg.BestOfN.MaxCandidates,
-		bestOfNDefault:         cfg.BestOfN.DefaultCandidates,
 		mobMaxParticipants:     cfg.Mob.MaxParticipants,
 		mobDefaultParticipants: cfg.Mob.DefaultParticipants,
 		mobGuestNames:          mobGuestNames(cfg.Mob.Guests),
@@ -560,20 +546,10 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	mux.HandleFunc("POST /api/jira/epics/{key}/import", jih.importEpic)
 	mux.HandleFunc("GET /api/jira/imports/{id}", jih.getImport)
 
-	// Admin model-outcomes: registered in both auth modes (open in none
-	// mode; admin-gated in multi via outcomeAdminHandlers.gate) - same
-	// trust posture as project management above.
-	if cfg.OutcomesAdmin != nil {
-		oh := &outcomeAdminHandlers{
-			store:       cfg.OutcomesAdmin,
-			authEnabled: cfg.AuthService != nil,
-		}
-		mux.HandleFunc("GET /api/admin/model-outcomes", oh.getStats)
-		mux.HandleFunc("DELETE /api/admin/model-outcomes", oh.reset)
-	}
-
-	// Admin model-blacklist: same trust posture as model-outcomes. The
-	// DELETE route uses a rest wildcard because model slugs contain a slash.
+	// Admin model-blacklist: registered in both auth modes (open in none
+	// mode; admin-gated in multi via blacklistAdminHandlers.gate) - same
+	// trust posture as project management above. The DELETE route uses a
+	// rest wildcard because model slugs contain a slash.
 	if cfg.BlacklistAdmin != nil {
 		bh := &blacklistAdminHandlers{
 			store:       cfg.BlacklistAdmin,
@@ -710,7 +686,6 @@ func NewRouter(cfg RouterConfig) http.Handler {
 		catalog:                cfg.Catalog,
 		blacklist:              cfg.Blacklist,
 		selector:               cfg.SelectorAdmin,
-		bestOfN:                cfg.BestOfN,
 		mob:                    cfg.Mob,
 		taskSkillsDir:          cfg.TaskSkillsDir,
 		taskSkillsGitRemoteURL: cfg.TaskSkillsGitRemoteURL,

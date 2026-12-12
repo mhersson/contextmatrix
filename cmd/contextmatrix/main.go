@@ -712,7 +712,6 @@ func main() {
 		ChatManager:         chatMgr,
 		ImageStore:          imageStore,
 		Blacklist:           opStore,
-		Outcomes:            opStore,
 		Bus:                 bus,
 		AwaitMax:            awaitMax,
 		Playbooks:           pbSvc,
@@ -777,8 +776,8 @@ func main() {
 	// conditionally below to avoid boxing a nil *modelcatalog.Builder into the
 	// catalogProvider interface - a typed nil defeats the h.catalog != nil guard
 	// in runCard and causes a panic on the mutex lock (nil receiver dereference).
-	// Blacklist, OutcomesAdmin, BlacklistAdmin and SelectorAdmin (all opStore)
-	// are always non-nil so they are set unconditionally.
+	// Blacklist, BlacklistAdmin and SelectorAdmin (all opStore) are always
+	// non-nil so they are set unconditionally.
 	// chatBackendCfg is the dedicated "chat" backend entry (nil when absent
 	// or disabled), already fetched above for the catalog builder switch. Its
 	// key authenticates the chat service's task-skills pointer fetch.
@@ -811,7 +810,6 @@ func main() {
 		ChatWorkerAPIKey:       chatWorkerAPIKey,
 		ImageStore:             imageStore,
 		Blacklist:              opStore,
-		OutcomesAdmin:          opStore,
 		BlacklistAdmin:         opStore,
 		SelectorAdmin:          opStore,
 		ServedModels:           servedModelsFn,      // nil when catalogBuilder == nil
@@ -828,7 +826,6 @@ func main() {
 		SentinelStore:          opStore,
 		ConfiguredBackend:      configuredBackendKinds(cfg),
 		CardRuns:               opStore,
-		BestOfN:                cfg.BestOfN,
 		Mob:                    cfg.Mob,
 		KnowledgeProviders:     cfg.Knowledge.ProviderNames(),
 		Playbooks:              pbSvc,

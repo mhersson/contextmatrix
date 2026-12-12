@@ -118,8 +118,6 @@ GET    /api/admin/chats                                  # list all chat session
 POST   /api/admin/chats/{id}/end                          # force-end any session (both auth modes; admin-gated only in multi; chat manager required)
 DELETE /api/admin/chats/{id}                              # delete any session (both auth modes; admin-gated only in multi; chat manager required)
 
-GET    /api/admin/model-outcomes                            # Best-of-N per-model outcome stats (both auth modes; admin-gated only in multi)
-DELETE /api/admin/model-outcomes                            # reset recorded outcomes (both auth modes; admin-gated only in multi)
 GET    /api/admin/model-blacklist                           # blacklisted models with reasons (both auth modes; admin-gated only in multi)
 POST   /api/admin/model-blacklist                           # blacklist one model by hand (both auth modes; admin-gated only in multi)
 DELETE /api/admin/model-blacklist/{slug...}                 # delist one model (both auth modes; admin-gated only in multi)
@@ -237,7 +235,7 @@ the request's `request_id`.
 
 | Status | When                                                                                                                                                                                                                                                                                             |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 200    | GET, PUT, PATCH; `POST /claim`, `/release`, `/force-release`, `/stop-all`, `/api/agent/status`, `/api/chats/{id}/open`, `/api/chats/{id}/end`; `POST /api/admin/model-blacklist` (body echoes the slug and whether a row was created); `DELETE /api/admin/model-outcomes` and `.../model-blacklist/{slug}` (body reports what was deleted); playbook entry DELETE (returns the playbook) |
+| 200    | GET, PUT, PATCH; `POST /claim`, `/release`, `/force-release`, `/stop-all`, `/api/agent/status`, `/api/chats/{id}/open`, `/api/chats/{id}/end`; `POST /api/admin/model-blacklist` (body echoes the slug and whether a row was created); `DELETE /api/admin/model-blacklist/{slug}` (body reports what was deleted); playbook entry DELETE (returns the playbook) |
 | 201    | `POST /api/projects`, `POST .../cards`, `POST /api/playbooks`, `POST /api/playbooks/{id}/entries`, `POST /api/chats`, `POST /api/admin/users`, `POST /api/admin/credentials`, `POST /api/images`                                                                                                 |
 | 202    | Async work kicked off: `POST .../run`, `/stop`, `/message`, `/promote`, `POST /api/chats/{id}/messages`, `/api/chats/{id}/clear`                                                                                                                                                                 |
 | 204    | DELETE of a card, project, playbook, chat, admin chat, or credential; `POST /api/auth/logout`, `POST /api/auth/password`; `GET /api/worker/logs` when no session manager is wired                                                                                                                |
@@ -357,8 +355,7 @@ Setup and operations are in [authentication.md](authentication.md).
 
 **Exception:** the chat-administration routes (`GET /api/admin/chats`,
 `POST /api/admin/chats/{id}/end`, `DELETE /api/admin/chats/{id}`), the
-model-outcomes and model-blacklist routes
-(`GET`/`DELETE /api/admin/model-outcomes`, `GET`/`POST /api/admin/model-blacklist`,
+model-blacklist routes (`GET`/`POST /api/admin/model-blacklist`,
 `DELETE /api/admin/model-blacklist/{slug...}`) and the selector routes
 (`GET`/`PUT /api/admin/selector/ladders`, `GET /api/admin/selector/candidates`,
 `POST /api/admin/selector/preview`) are registered in **both** auth modes -
@@ -759,56 +756,18 @@ dashboard aggregates stay accurate.
 There is deliberately no admin route that returns transcript content (no
 messages, stream, or open).
 
-### GET /api/admin/model-outcomes
+### GET /api/admin/model-blacklist
 
 Registered in **both** auth modes: open in `auth.mode: none` (same trust
 posture as project management), admin-gated in `multi` (**403
 `FORBIDDEN`** otherwise).
 
-Returns the per-model outcome ledger recorded via the MCP
-`report_model_outcome` tool - an observability surface only; model selection
-never reads it ([model-selection.md](model-selection.md)). Race rows
-(`n_candidates > 1`, Best-of-N head-to-head results) and solo rows
-(single-model runs) aggregate separately - a solo completion is not a win
-over anything, so there is no combined win rate:
-
-```json
-{
-  "total_samples": 84,
-  "models": [
-    {
-      "model": "deepseek/deepseek-v4-flash",
-      "race_samples": 8,
-      "race_wins": 5,
-      "race_win_rate": 0.625,
-      "solo_samples": 14,
-      "solo_failures": 2,
-      "total_cost_usd": 1.42
-    }
-  ]
-}
-```
-
-`race_win_rate` is computed over race rows alone and is `0` when
-`race_samples` is `0`. `total_samples` sums race and solo rows across all
-models. `models` is `[]` when empty.
-
-### DELETE /api/admin/model-outcomes
-
-Deletes every recorded outcome row. Returns **200 OK** with the row count:
-
-```json
-{ "deleted": 84 }
-```
-
-### GET /api/admin/model-blacklist
-
-Same registration and gating as the model-outcomes pair. Returns every model
-the agent backend has reported incapable via the MCP `report_incapable_model`
-tool or an operator has blacklisted by hand. Blacklisted models are excluded
-from every automatic pick; only a card pin overrides
-([model-selection.md](model-selection.md) § The blacklist). Timestamps are
-unix seconds; `sample_card` is omitted when the report carried none:
+Returns every model the agent backend has reported incapable via the MCP
+`report_incapable_model` tool or an operator has blacklisted by hand.
+Blacklisted models are excluded from every automatic pick; only a card pin
+overrides ([model-selection.md](model-selection.md) § The blacklist).
+Timestamps are unix seconds; `sample_card` is omitted when the report carried
+none:
 
 ```json
 {
@@ -1415,10 +1374,9 @@ livenessProbe:
 
 ## Card Endpoints
 
-Field semantics (states, types, human-only rules, `verify`, mob and
-Best-of-N fields) live in [data-model.md](data-model.md); this section covers
-the wire shapes. The human side of running a card is in
-[running-cards.md](running-cards.md).
+Field semantics (states, types, human-only rules, `verify`, mob fields) live
+in [data-model.md](data-model.md); this section covers the wire shapes. The
+human side of running a card is in [running-cards.md](running-cards.md).
 
 ### Card object
 
@@ -1441,7 +1399,7 @@ omitted when zero or empty; the rest are always present.
 | `assignee?`                                                     | string                  | Multi mode username                                                                                                                                                 |
 | `autonomous`, `vetted`                                          | bool                    | Always present                                                                                                                                                      |
 | `model_orchestrator?`, `model_coder?`, `model_reviewer?`        | string                  | Model pins                                                                                                                                                          |
-| `best_of_n?`, `max_capability?`                                 | int, bool               |                                                                                                                                                                     |
+| `max_capability?`                                               | bool                    |                                                                                                                                                                     |
 | `mob_participants?`, `mob_phases?`, `mob_guests?`               | int, string[], string[] |                                                                                                                                                                     |
 | `verify?`                                                       | object                  | Card-level verify override                                                                                                                                          |
 | `create_pr?`, `await_ci?`, `await_copilot_review?`, `merge_pr?` | bool                    |                                                                                                                                                                     |
@@ -1542,7 +1500,6 @@ Creates a card in the project's first state. Only `title` is required.
   "model_orchestrator": "",
   "model_coder": "",
   "model_reviewer": "",
-  "best_of_n": 0,
   "max_capability": false,
   "mob_participants": 0,
   "mob_phases": [],
@@ -1566,7 +1523,7 @@ names, so only the Jira import sets one.
 **Human-only fields** (403 `HUMAN_ONLY_FIELD` when a non-`human:` caller sets
 any of them, on create and PATCH alike): `autonomous`, `create_pr`,
 `await_ci`, `await_copilot_review`, `merge_pr`, `vetted`, `assignee`,
-`base_branch`, `model_orchestrator`, `model_coder`, `model_reviewer`, `best_of_n`,
+`base_branch`, `model_orchestrator`, `model_coder`, `model_reviewer`,
 `max_capability`, `mob_participants`, `mob_phases`, `mob_guests`, `verify`.
 The check runs before the card is loaded. Presence counts as setting for every
 PATCH field and for the nullable create fields - an agent sending
@@ -1578,7 +1535,7 @@ PATCH field and for the nullable create fields - an agent sending
 
 | Status | Code                                    | When                                                                                                                                                           |
 | ------ | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | `BAD_REQUEST`                           | Bad JSON, empty `title`, a `jira` source, `best_of_n` outside `0` or `2..max_candidates`, invalid mob fields                                                    |
+| 400    | `BAD_REQUEST`                           | Bad JSON, empty `title`, a `jira` source, invalid mob fields                                                                                                   |
 | 400    | `VALIDATION_ERROR`                      | A `skills` name not in `task_skills.dir` (or outside the project's `default_skills`)                                                                           |
 | 403    | `HUMAN_ONLY_FIELD`                      | See above                                                                                                                                                      |
 | 404    | `PROJECT_NOT_FOUND`, `PARENT_NOT_FOUND` |                                                                                                                                                                |
@@ -1602,7 +1559,7 @@ Partial update - only keys present in the body are applied.
 | `skills`                                                                                              | Explicit list or `[]`                                                                                                      |
 | `skills_clear`                                                                                        | `true` resets `skills` to absent (project default) - JSON cannot distinguish an omitted key from `null`                    |
 | `autonomous`, `create_pr`, `await_ci`, `await_copilot_review`, `merge_pr`, `vetted`, `max_capability` | bool                                                                                                                       |
-| `model_orchestrator`, `model_coder`, `model_reviewer`, `best_of_n`, `mob_participants`                | Pins and counts; mob fields are validated against the resulting card                                                       |
+| `model_orchestrator`, `model_coder`, `model_reviewer`, `mob_participants`                             | Pins and counts; mob fields are validated against the resulting card                                                       |
 | `verify`                                                                                              | Replaces the whole object; a zero-value object clears it                                                                   |
 
 A `state` change goes through transition validation, and a card leaving
@@ -1705,8 +1662,6 @@ payload.
   "auth_mode": "multi",
   "task_backend": "agent",
   "favorites": { "complex": ["anthropic/claude-opus-4.8"] },
-  "best_of_n_max": 5,
-  "best_of_n_default": 3,
   "mob_max_participants": 5,
   "mob_default_participants": 3,
   "mob_guest_names": ["laptop"],
@@ -1728,7 +1683,6 @@ payload.
 | `auth_mode`                                        | always          | `multi` or `none`                                                                                  |
 | `task_backend`                                     | full only       | `"agent"` when a task backend is configured, else `""`                                             |
 | `favorites`                                        | full, omitempty | Operator-configured preferred model slugs per tier (pin presets)                                   |
-| `best_of_n_max`, `best_of_n_default`               | full, omitempty | Mirror `best_of_n.max_candidates` / `default_candidates` (defaults 5 and 3)                        |
 | `mob_max_participants`, `mob_default_participants` | full, omitempty | Mirror `mob.max_participants` / `default_participants`                                             |
 | `mob_guest_names`                                  | full, omitempty | Names from the `mob.guests` registry - never URLs or tokens                                        |
 | `knowledge_providers`                              | full, omitempty | Names from `knowledge.providers` - never URLs or tokens                                            |
@@ -1748,7 +1702,7 @@ struct with exactly `theme`, `version`, and `auth_mode`:
 
 ```bash
 curl http://localhost:8080/api/app/config
-# → {"theme":"everforest","version":"v0.42.0","auth_mode":"none","task_backend":"agent","best_of_n_max":5,"best_of_n_default":3,"chat_enabled":false}
+# → {"theme":"everforest","version":"v0.42.0","auth_mode":"none","task_backend":"agent","mob_max_participants":5,"mob_default_participants":3,"mob_execute_checkpoints":true,"chat_enabled":false,"architect_enabled":false,"jira_enabled":false,"boards_repos":[{"name":"boards","shared":false}]}
 ```
 
 ### GET /api/about
@@ -2587,7 +2541,7 @@ When `interactive` is `true`, the container starts in Human-in-the-Loop
 (HITL) mode: the worker begins plan drafting immediately and pauses at its
 built-in gates (plan approval, review decision) for input
 delivered through `/message`. CM forces `interactive` off for autonomous
-cards. Best-of-N and mob settings come from the stored card, not the body.
+cards. Mob settings come from the stored card, not the body.
 
 The run never modifies the card's automation flags: the stored `create_pr`
 value decides whether the worker opens a pull request. The worker pushes its

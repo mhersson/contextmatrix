@@ -46,11 +46,13 @@ With no flag and no file in the XDG location the server logs
 `no config file found; use -config to specify a path` and exits 1.
 
 YAML decoding is strict: an unknown key fails startup with a `parse config`
-error naming the field. Two retired keys still decode so existing configs
-load: `cors_origin` and `mob.max_rounds` (and their `CONTEXTMATRIX_CORS_ORIGIN`
-and `CONTEXTMATRIX_MOB_MAX_ROUNDS` env vars). They have no effect and log a
-startup warning; delete them. `mob.default_rounds` and `mob.checkpoint_rounds`
-accept 1..5 directly.
+error naming the field. Three retired keys still decode so existing configs
+load: `cors_origin`, `mob.max_rounds` and the `best_of_n` block (and the
+`CONTEXTMATRIX_CORS_ORIGIN`, `CONTEXTMATRIX_MOB_MAX_ROUNDS` and
+`CONTEXTMATRIX_BEST_OF_N_MAX_CANDIDATES`, `_DEFAULT_CANDIDATES` and
+`_OUTCOME_FLOOR` env vars). They have no effect and log a startup warning;
+delete them. `mob.default_rounds` and `mob.checkpoint_rounds` accept 1..5
+directly.
 
 Containers use rule 1 with a path that does not exist and configure
 everything through environment variables. Defaults resolved relative to the
@@ -163,7 +165,7 @@ expansion applies to every path field.
 | Auth store              | `auth.db_path` / `CONTEXTMATRIX_AUTH_DB_PATH`                   | `<state>/auth.db`                | Users, sessions, one-time tokens, credential pool (`multi` mode only)      |
 | Master key              | `auth.master_key_file` / `CONTEXTMATRIX_AUTH_MASTER_KEY_FILE`   | `<state>/master.key`             | Hex 32-byte key encrypting pool secrets; auto-generated 0600 with a warning |
 | Image store             | `images.db_path` / `CONTEXTMATRIX_IMAGES_DB_PATH`               | `<state>/images.db`              | Pasted images for private boards repos and project-less uploads            |
-| Operational store       | `op_store.db_path` / `CONTEXTMATRIX_OP_STORE_DB_PATH`           | `<state>/ops.db`                 | Tables: `chat_sessions`, `chat_messages`, `chat_cost_archive`, `model_blacklist`, `model_outcomes`, `selector_ladder`, `selector_headroom`, `jira_writeback` (Jira writeback outbox), `llm_channel` (the LLM channel mode), `card_run_modes` (each card's last run: its mode and [launch facts](sentinel.md#the-run-row)), `subscription_usage` (newest subscription window readings), `card_park_resets` (usage-limit reset times of parked cards), `sentinel_settings` (Sentinel's switches, caps and threshold), `sentinel_heals`, `sentinel_findings`, `sentinel_spend` and `sentinel_standing_prs` (Sentinel's [heal records](sentinel.md#heal-records)). Schema v6; an older binary refuses a newer database |
+| Operational store       | `op_store.db_path` / `CONTEXTMATRIX_OP_STORE_DB_PATH`           | `<state>/ops.db`                 | Tables: `chat_sessions`, `chat_messages`, `chat_cost_archive`, `model_blacklist`, `selector_ladder`, `selector_headroom`, `jira_writeback` (Jira writeback outbox), `llm_channel` (the LLM channel mode), `card_run_modes` (each card's last run: its mode and [launch facts](sentinel.md#the-run-row)), `subscription_usage` (newest subscription window readings), `card_park_resets` (usage-limit reset times of parked cards), `sentinel_settings` (Sentinel's switches, caps and threshold), `sentinel_heals`, `sentinel_findings`, `sentinel_spend` and `sentinel_standing_prs` (Sentinel's [heal records](sentinel.md#heal-records)). A database an older binary wrote may also hold `model_outcomes`, which nothing reads and nothing drops. Schema v6; an older binary refuses a newer database |
 | Instance id             | `instance.id` / `CONTEXTMATRIX_INSTANCE_ID`                     | `<state>/instance_id`            | Generated `<hostname>-<6 hex>`; identifies this server on a shared boards repo |
 | Knowledge audit log     | `knowledge.log_path` / `CONTEXTMATRIX_KNOWLEDGE_LOG_PATH`       | `<state>/knowledge.log`          | One JSON line per knowledge-provider call; written only when `knowledge.providers` is set; 0600, rotated at 10 MiB keeping 3 |
 

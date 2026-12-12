@@ -1235,26 +1235,6 @@ func TestReportUsageLLMMetricsRunModeFromParent(t *testing.T) {
 
 	assert.InDelta(t, mobBase+1,
 		testutil.ToFloat64(metrics.LLMCallsTotal.WithLabelValues("test-project", model, "execute", "mob")), 1e-9)
-
-	// A best_of_n card reports on itself.
-	bon, err := svc.CreateCard(ctx, "test-project", CreateCardInput{
-		Title: "Best-of-N card", Type: "task", Priority: "medium", BestOfN: 3,
-	})
-	require.NoError(t, err)
-
-	bonBase := testutil.ToFloat64(metrics.LLMCallsTotal.WithLabelValues("test-project", model, "judge", "best_of_n"))
-
-	_, err = svc.ReportUsage(ctx, "test-project", bon.ID, ReportUsageInput{
-		AgentID:          "agent-metrics",
-		Model:            model,
-		PromptTokens:     10,
-		CompletionTokens: 5,
-		Phase:            "judge",
-	})
-	require.NoError(t, err)
-
-	assert.InDelta(t, bonBase+1,
-		testutil.ToFloat64(metrics.LLMCallsTotal.WithLabelValues("test-project", model, "judge", "best_of_n")), 1e-9)
 }
 
 // TestReportUsageNoModelSkipsLLMMetrics verifies that model-less health
