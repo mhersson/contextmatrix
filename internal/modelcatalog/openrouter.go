@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -25,6 +26,10 @@ type orEntry struct {
 	ContextWindow   int
 	Tools           bool
 	Aliases         []string
+	// Priced is true when the gateway published both a prompt and a completion
+	// price, 0 included, or a token_costs or AA fill priced the entry; Rate has
+	// no rate for an entry without it.
+	Priced bool
 	// PriceSource is where PromptPrice and CompletionPrice came from, set on
 	// the endpoint leg: gateway or token_costs by applyTokenCosts, aa by
 	// applyAAListPrices. Zero when nothing priced the entry (and on the
@@ -69,10 +74,10 @@ func fetchORCatalog(ctx context.Context, endpoint string) (map[string]orEntry, e
 
 	out := make(map[string]orEntry, len(raw.Data))
 	for _, d := range raw.Data {
-		pp, _ := strconv.ParseFloat(d.Pricing.Prompt, 64)
-		cp, _ := strconv.ParseFloat(d.Pricing.Completion, 64)
-		crp, _ := strconv.ParseFloat(d.Pricing.InputCacheRead, 64)
-		cwp, _ := strconv.ParseFloat(d.Pricing.InputCacheWrite, 64)
+		pp, promptOK := parsePrice(d.Pricing.Prompt)
+		cp, completionOK := parsePrice(d.Pricing.Completion)
+		crp, _ := parsePrice(d.Pricing.InputCacheRead)
+		cwp, _ := parsePrice(d.Pricing.InputCacheWrite)
 		tools := slices.Contains(d.SupportedParameters, "tools")
 
 		out[d.ID] = orEntry{
@@ -82,8 +87,21 @@ func fetchORCatalog(ctx context.Context, endpoint string) (map[string]orEntry, e
 			CacheWritePrice: cwp,
 			ContextWindow:   d.ContextLength,
 			Tools:           tools,
+			Priced:          promptOK && completionOK,
 		}
 	}
 
 	return out, nil
+}
+
+// parsePrice reads a per-token price string. ok is false for a missing,
+// unparseable, non-finite or negative value (OpenRouter publishes -1 for
+// dynamically priced routers), which reads as 0.
+func parsePrice(s string) (float64, bool) {
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0, false
+	}
+
+	return v, true
 }

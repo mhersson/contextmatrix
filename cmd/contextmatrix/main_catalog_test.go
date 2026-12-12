@@ -11,6 +11,7 @@ import (
 
 	"github.com/mhersson/contextmatrix/internal/config"
 	"github.com/mhersson/contextmatrix/internal/modelcatalog"
+	"github.com/mhersson/contextmatrix/internal/service"
 )
 
 // TestNewCatalogBuilder_QualityFloor verifies the floor value on the Builder
@@ -197,4 +198,26 @@ func TestUnpricedClaudeCodeDefault(t *testing.T) {
 			assert.Equal(t, tt.want, unpricedClaudeCodeDefault(cfg, tt.agentAA))
 		})
 	}
+}
+
+// TestCatalogRateLookup_PublishedPrice: a served endpoint model without a
+// published price has no rate, and a model published at 0 has a zero rate.
+func TestCatalogRateLookup_PublishedPrice(t *testing.T) {
+	endpointSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"vendor/unpriced","capabilities":{"features":["tools"]}},
+			{"id":"vendor/free","pricing":{"prompt":"0","completion":"0"},"capabilities":{"features":["tools"]}}
+		]}`))
+	}))
+	t.Cleanup(endpointSrv.Close)
+
+	lookup := catalogRateLookup(t.Context(), modelcatalog.NewBuilder("", 0.5, nil, time.Hour,
+		modelcatalog.WithEndpoint(endpointSrv.URL, "secret", nil)))
+
+	_, ok := lookup("vendor/unpriced")
+	assert.False(t, ok)
+
+	rate, ok := lookup("vendor/free")
+	require.True(t, ok)
+	assert.Equal(t, service.ModelRate{}, rate)
 }

@@ -288,16 +288,17 @@ the gateway lists - which is how a table keyed on dated model names
 rate row that prices neither prompt nor completion tokens counts as absent.
 
 **The candidate** the selector sees is priced from the gateway when it
-published a price, else from the joined AA row's list price, else from
-`token_costs`, else 0. AA beats `token_costs` on purpose: the list price is
+published a non-zero price, else from the joined AA row's list price, else
+from `token_costs`, else 0. AA beats `token_costs` on purpose: the list price is
 live, the table is whatever the operator last typed. The gateway's own price
 always wins, so a gateway that does publish prices is unaffected. The
 `model_priors` path has no AA row and resolves gateway, then `token_costs`,
 then 0.
 
-**Card costs** follow the same order. After the join, every served model
-the gateway left unpriced adopts the list price of the AA row the join
-chose for it, all four rates, on the catalog entry behind `Rate()`,
+**Card costs** follow the same order, except that a model the gateway
+publishes at 0 bills at $0 although the selector ranks it on the list price.
+After the join, every served model the gateway left unpriced adopts the list
+price of the AA row the join chose for it, all four rates, on the catalog entry behind `Rate()`,
 replacing a `token_costs` fill. The floor and the allowlist gate selection,
 not billing: a model they exclude is priced the same way, so a pinned or
 chat-picked model outside the candidate set still costs. Every cost path

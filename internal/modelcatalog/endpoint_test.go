@@ -99,3 +99,51 @@ func TestFetchEndpointCatalogPrefersPerTokenDialect(t *testing.T) {
 	assert.InDelta(t, 3e-6, out["vendor/model-a"].PromptPrice, 1e-15)
 	assert.InDelta(t, 15e-6, out["vendor/model-a"].CompletionPrice, 1e-15)
 }
+
+// TestFetchEndpointCatalogPricedFlag: a pricing block in either dialect
+// prices the model, a published 0 included; a missing block, one without a
+// prompt and completion pair, or a negative price is no price.
+func TestFetchEndpointCatalogPricedFlag(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"per-token","pricing":{"prompt":"0.000003","completion":"0.000015"}},
+			{"id":"per-token-free","pricing":{"prompt":"0","completion":"0"}},
+			{"id":"per-million","pricing":{"input_per_1m":2.5,"output_per_1m":15}},
+			{"id":"per-million-free","pricing":{"input_per_1m":0,"output_per_1m":0}},
+			{"id":"no-block"},
+			{"id":"empty-block","pricing":{}},
+			{"id":"cache-only","pricing":{"cache_read_per_1m":0.25}},
+			{"id":"negative","pricing":{"prompt":"-1","completion":"-1"}}
+		]}`))
+	}))
+	defer srv.Close()
+
+	out, err := fetchEndpointCatalog(context.Background(), srv.URL, "secret")
+	require.NoError(t, err)
+
+	tests := []struct {
+		id         string
+		priced     bool
+		prompt     float64
+		completion float64
+	}{
+		{id: "per-token", priced: true, prompt: 3e-6, completion: 15e-6},
+		{id: "per-token-free", priced: true},
+		{id: "per-million", priced: true, prompt: 2.5e-6, completion: 15e-6},
+		{id: "per-million-free", priced: true},
+		{id: "no-block"},
+		{id: "empty-block"},
+		{id: "cache-only"},
+		{id: "negative"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.id, func(t *testing.T) {
+			e, ok := out[tt.id]
+			require.True(t, ok)
+			assert.Equal(t, tt.priced, e.Priced)
+			assert.InDelta(t, tt.prompt, e.PromptPrice, 1e-15)
+			assert.InDelta(t, tt.completion, e.CompletionPrice, 1e-15)
+		})
+	}
+}

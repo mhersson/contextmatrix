@@ -219,6 +219,46 @@ func TestRateForFallsBackToCatalog(t *testing.T) {
 	assert.False(t, ok)
 }
 
+// TestRateForUnpricedAndFreeCatalogModels: the catalog answers no rate for a
+// served model without a published price and a zero rate for a free one;
+// every rate path reports the first as unknown and prices the second at $0.
+func TestRateForUnpricedAndFreeCatalogModels(t *testing.T) {
+	svc, _, cleanup := setupTest(t)
+	defer cleanup()
+
+	svc.SetCatalogRateLookup(func(model string) (ModelRate, bool) {
+		if model == "vendor/model:free" {
+			return ModelRate{}, true
+		}
+
+		return ModelRate{}, false
+	})
+
+	tests := []struct {
+		name   string
+		model  string
+		wantOK bool
+	}{
+		{name: "served model without a published price", model: "vendor/unpriced"},
+		{name: "free model", model: "vendor/model:free", wantOK: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, ok := svc.rateFor(tt.model)
+			assert.Equal(t, tt.wantOK, ok)
+
+			cost, ok := svc.PriceTokens(tt.model, 1_000_000, 1000, 1000, 1_000_000)
+			assert.Equal(t, tt.wantOK, ok)
+			assert.Zero(t, cost)
+
+			rate, ok := svc.ResolvedRate(tt.model)
+			assert.Equal(t, tt.wantOK, ok)
+			assert.Equal(t, ModelRate{}, rate)
+		})
+	}
+}
+
 // TestStaticTokenCostsOverrideCatalog verifies that a static tokenCosts entry
 // wins over a catalog fallback for the same model slug.
 func TestStaticTokenCostsOverrideCatalog(t *testing.T) {

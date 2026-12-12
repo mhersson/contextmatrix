@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -66,53 +65,65 @@ type endpointPricing struct {
 	Completion      string `json:"completion"`
 	InputCacheRead  string `json:"input_cache_read"`
 	InputCacheWrite string `json:"input_cache_write"`
-	// Per-million dialect: USD per 1M tokens, as numbers.
-	InputPer1M      float64 `json:"input_per_1m"`
-	OutputPer1M     float64 `json:"output_per_1m"`
-	CacheReadPer1M  float64 `json:"cache_read_per_1m"`
-	CacheWritePer1M float64 `json:"cache_write_per_1m"`
+	// Per-million dialect: USD per 1M tokens, as numbers. Pointers tell a
+	// published 0 from a missing key.
+	InputPer1M      *float64 `json:"input_per_1m"`
+	OutputPer1M     *float64 `json:"output_per_1m"`
+	CacheReadPer1M  *float64 `json:"cache_read_per_1m"`
+	CacheWritePer1M *float64 `json:"cache_write_per_1m"`
 }
 
 // rate resolves the block to per-token USD. The per-token dialect wins when it
 // prices anything at all; otherwise the per-million numbers are scaled down.
+// priced is true when the per-token dialect publishes both a prompt and a
+// completion price (0 included), or when its prompt and completion read as 0
+// and the per-million dialect publishes both; a missing or negative price is
+// no price and reads as 0.
 // Cache rates resolve independently of the prompt/completion pair, so a gateway
 // that omits them still yields usable input/output rates (0 leaves the
 // multiplier convention in PriceTokens to derive them).
-func (p endpointPricing) rate() ModelPrice {
-	perTok := func(s string) float64 {
-		v, _ := strconv.ParseFloat(s, 64)
+func (p endpointPricing) rate() (ModelPrice, bool) {
+	prompt, promptOK := parsePrice(p.Prompt)
+	completion, completionOK := parsePrice(p.Completion)
+	cacheRead, _ := parsePrice(p.InputCacheRead)
+	cacheWrite, _ := parsePrice(p.InputCacheWrite)
 
-		return v
-	}
-
-	out := ModelPrice{
-		Prompt:     perTok(p.Prompt),
-		Completion: perTok(p.Completion),
-		CacheRead:  perTok(p.InputCacheRead),
-		CacheWrite: perTok(p.InputCacheWrite),
-	}
+	out := ModelPrice{Prompt: prompt, Completion: completion, CacheRead: cacheRead, CacheWrite: cacheWrite}
+	priced := promptOK && completionOK
 
 	if out.Prompt == 0 && out.Completion == 0 {
-		out.Prompt = p.InputPer1M / 1e6
-		out.Completion = p.OutputPer1M / 1e6
+		in, inOK := perMillionPrice(p.InputPer1M)
+		output, outputOK := perMillionPrice(p.OutputPer1M)
+		out.Prompt, out.Completion = in, output
+		priced = priced || (inOK && outputOK)
 	}
 
 	if out.CacheRead == 0 {
-		out.CacheRead = p.CacheReadPer1M / 1e6
+		out.CacheRead, _ = perMillionPrice(p.CacheReadPer1M)
 	}
 
 	if out.CacheWrite == 0 {
-		out.CacheWrite = p.CacheWritePer1M / 1e6
+		out.CacheWrite, _ = perMillionPrice(p.CacheWritePer1M)
 	}
 
-	return out
+	return out, priced
+}
+
+// perMillionPrice scales a per-million price to per-token USD. ok is false for
+// a missing or negative value, which reads as 0.
+func perMillionPrice(v *float64) (float64, bool) {
+	if v == nil || *v < 0 {
+		return 0, false
+	}
+
+	return *v / 1e6, true
 }
 
 // fetchEndpointCatalog GETs an OpenAI-compatible /models listing (authenticated)
 // and flattens it to the same orEntry shape used by the OpenRouter leg, so the
 // fusion and cost code are leg-agnostic. Tool capability is read from
 // capabilities.features, pricing from either dialect endpointPricing supports.
-// A gateway that publishes no pricing at all yields zero-priced entries;
+// A gateway that publishes no pricing at all yields unpriced entries;
 // alias_names is carried so applyTokenCosts can resolve those against the
 // operator's rate table.
 func fetchEndpointCatalog(ctx context.Context, endpoint, apiKey string) (map[string]orEntry, error) {
@@ -155,7 +166,7 @@ func fetchEndpointCatalog(ctx context.Context, endpoint, apiKey string) (map[str
 
 	out := make(map[string]orEntry, len(raw.Data))
 	for _, d := range raw.Data {
-		p := d.Pricing.rate()
+		p, priced := d.Pricing.rate()
 
 		out[d.ID] = orEntry{
 			PromptPrice:     p.Prompt,
@@ -165,6 +176,7 @@ func fetchEndpointCatalog(ctx context.Context, endpoint, apiKey string) (map[str
 			ContextWindow:   d.ContextLength,
 			Tools:           slices.Contains(d.Capabilities.Features, "tools"),
 			Aliases:         d.AliasNames,
+			Priced:          priced,
 		}
 	}
 

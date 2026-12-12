@@ -272,12 +272,13 @@ type rateResolver interface {
 }
 
 // architectPriceFor builds chat.Config.ArchitectPrice over the card service's
-// resolved rates. An unpriceable rate reports no price: sent as zero, a
-// capped blueprint would run under a cap that can never bind.
+// resolved rates. A model without a published price reports no price: sent as
+// zero, a capped blueprint would run under a cap that can never bind. A free
+// model is priced at zero.
 func architectPriceFor(rates rateResolver) func(model string) (protocol.ModelPrice, bool) {
 	return func(model string) (protocol.ModelPrice, bool) {
 		rate, ok := rates.ResolvedRate(model)
-		if !ok || !priceable(rate) {
+		if !ok {
 			return protocol.ModelPrice{}, false
 		}
 
@@ -293,12 +294,6 @@ func modelPricedFor(price func(model string) (protocol.ModelPrice, bool)) func(m
 
 		return ok
 	}
-}
-
-// priceable reports whether a rate prices prompt or completion tokens; a
-// catalog entry without pricing resolves to an all-zero rate.
-func priceable(rate service.ModelRate) bool {
-	return rate.Prompt > 0 || rate.Completion > 0
 }
 
 // modelPriceFromRate converts a rate in USD per token to the wire's USD per
