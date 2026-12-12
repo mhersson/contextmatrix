@@ -1999,7 +1999,8 @@ subscription usage, not billed. It is omitted when zero.
   ],
   "chat_cost_usd_last_30d": 0.142,
   "chat_cost_usd_prior_30d": 0.098,
-  "chat_cost_series_30d": [0.001, 0.004, 0.009, "... 30 daily buckets, oldest first"]
+  "chat_cost_series_30d": [0.001, 0.004, 0.009, "... 30 daily buckets, oldest first"],
+  "chat_cost_has_unpriced_last_30d": true
 }
 ```
 
@@ -2048,12 +2049,15 @@ subscription usage, not billed. It is omitted when zero.
   The summary is cached for 30 seconds, so the fan-out requests the All
   Projects view makes return identical values.
   `chat_cost_series_30d` is omitted when empty; treat missing as `0`.
+  `chat_cost_has_unpriced_last_30d` is `true` when a session counted in
+  `chat_cost_usd_last_30d` has `has_unpriced` set: metered usage with no
+  gateway cost and no price, which the figure leaves out. Omitted when false.
 
 Prometheus counters related to chat cost (admin `/metrics` listener):
 
 | Counter                                        | Labels  | Meaning                                                                                   |
 | ---------------------------------------------- | ------- | ----------------------------------------------------------------------------------------- |
-| `contextmatrix_chat_usage_unknown_model_total` | `model` | A chat usage frame without a gateway cost named a model not in `token_costs`; tokens accumulate, cost stays `$0` |
+| `contextmatrix_chat_usage_unknown_model_total` | `model` | A chat usage frame had no gateway cost and no price for its model; tokens accumulate, cost stays `$0`, and a metered frame with tokens sets the session's `has_unpriced` |
 | `contextmatrix_chat_cost_summary_errors_total` | -       | The chat-cost summary failed inside the dashboard; chat-cost fields render as zero        |
 | `contextmatrix_chat_subscription_cost_usd_total` | `project`, `model` | Chat subscription usage priced from the rate table as an API-equivalent estimate; not billed spend, never added to `contextmatrix_chat_cost_usd_total` |
 
@@ -2981,6 +2985,7 @@ management lives under `/api/admin/chats`.
 | `prompt_tokens`, `completion_tokens`, `cache_read_tokens`, `cache_creation_tokens` | omitempty | Cumulative totals across usage frames                                                      |
 | `estimated_cost_usd`                                                               | omitempty | Running cost: per usage frame the gateway's `cost_usd` when reported, else the `report_usage` cache-tier formula. A subscription frame always takes the formula, never a gateway cost; see [Claude Code cost](remote-execution.md#cost) for its rates |
 | `subscription_cost_usd`                                                            | omitempty | The part of `estimated_cost_usd` that is an API-equivalent estimate of Claude Code subscription usage, not billed spend |
+| `has_unpriced`                                                                     | omitempty | `true` once a metered usage frame with tokens had no gateway cost and no price: the session's cost (`estimated_cost_usd`, `spent_usd` for a blueprint) leaves that usage out. Never cleared |
 | `pinned`                                                                           | omitempty | `true` once pinned; set through `PATCH /api/chats/{id}`                                    |
 | `spent_usd`                                                                        | omitempty | Architect sessions only: the architect's `cost.spent_usd` as CM last read it; absent until the first read. CM reads it on each blueprint view read, after each architect run, and once at startup for a blueprint without one or with a stored wait |
 | `assistant_working`, `assistant_working_since`                                     | omitempty | In-memory presence derived from `status` log frames                                        |
@@ -3413,6 +3418,7 @@ Three event kinds share the wire:
   | `rehydration_active`                                                                                     | `false` once `chat_rehydration_complete` is called            |
   | `status`                                                                                                 | Present only when the lifecycle state changed; never `ending` |
   | `prompt_tokens`, `completion_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `estimated_cost_usd`, `subscription_cost_usd` | New cumulative totals; omitted when zero |
+  | `has_unpriced`                                                                                           | The session's `has_unpriced` after the usage frame; omitted when false |
   | `assistant_working`, `assistant_working_since`                                                           | Presence derived from `status` log frames                     |
   | `usage_limit`                                                                                            | `{window?, resets_at?}`: a Claude Code subscription usage limit stopped the turn; `resets_at` is absent when the vendor reported none |
 

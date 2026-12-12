@@ -13,6 +13,35 @@ var ErrSessionNotFound = errors.New("chat: session not found")
 // started from the same hand-off.
 var ErrHandoffTaken = errors.New("chat: a blueprint was already started from this hand-off")
 
+// SessionCost is a session's running token and cost totals.
+type SessionCost struct {
+	PromptTokens        int64
+	CompletionTokens    int64
+	CacheReadTokens     int64
+	CacheCreationTokens int64
+	EstimatedCostUSD    float64
+	SubscriptionCostUSD float64
+	HasUnpriced         bool
+}
+
+// CostSummary is the chat cost over a 30-day window and the window before it.
+type CostSummary struct {
+	// Last30d sums each session's cost (a chat's estimate, a blueprint's
+	// recorded spend, 0 until recorded) for sessions last active in the window.
+	Last30d float64
+	// Prior30d is the same sum over the equal-width window before.
+	Prior30d float64
+	// SubscriptionLast30d is the part of Last30d that is an API-equivalent
+	// subscription estimate, never above a session's own cost.
+	SubscriptionLast30d float64
+	// Series30d holds one daily sum per day of the window, index 0 the first
+	// day, 0.0 for days with no sessions.
+	Series30d []float64
+	// HasUnpriced is true when a session in the window used a model with no
+	// gateway cost and no price, which Last30d leaves out.
+	HasUnpriced bool
+}
+
 // Store persists chat sessions and messages. Implementations must be
 // safe for concurrent use.
 type Store interface {
@@ -48,11 +77,12 @@ type Store interface {
 	// ErrSessionNotFound when no row matches (errors.Is(err, sql.ErrNoRows)).
 	// dSubscriptionCost is the subscription-priced share of the frame: it is
 	// added to the all-usage cost and to the subscription total, so pass 0 in
-	// dCost for a frame that is all subscription.
+	// dCost for a frame that is all subscription. unpriced sets the session's
+	// HasUnpriced flag; false never clears it.
 	IncrementSessionCost(ctx context.Context, sessionID string,
 		dPrompt, dCompletion, dCacheRead, dCacheCreation int64,
-		dCost, dSubscriptionCost float64, model string,
-	) (newPrompt, newCompletion, newCacheRead, newCacheCreation int64, newCost, newSubscriptionCost float64, err error)
+		dCost, dSubscriptionCost float64, unpriced bool, model string,
+	) (SessionCost, error)
 
 	// UpdateSessionTitle writes only the title column without touching the
 	// rest of the session row. Used by the AppendMessage auto-title path so
@@ -119,17 +149,11 @@ type Store interface {
 	// without fetching full rows just for len().
 	CountSessionsByStatus(ctx context.Context, statuses ...Status) (int, error)
 
-	// AggregateCost returns cost aggregates over the supplied time windows.
-	// last30d is the sum of each session's cost (a chat's estimate, a
-	// blueprint's recorded spend, 0 until recorded) for sessions whose
-	// last_active falls in [since, until). prior30d covers the prior window of
-	// equal width ending at since. series30d is a length-30 daily slice (index
-	// 0 = since, index 29 = the day before until), filled with 0.0 for days
-	// with no sessions. subscriptionLast30d is the part of last30d that is an
-	// API-equivalent subscription estimate, never above a session's own cost.
-	// The caller is responsible for aligning since/until to UTC midnight
+	// AggregateCost returns cost aggregates over the supplied time windows:
+	// [since, until) and the prior window of equal width ending at since. The
+	// caller is responsible for aligning since/until to UTC midnight
 	// boundaries; no boundary adjustment is performed here.
-	AggregateCost(ctx context.Context, since, until time.Time) (last30d, prior30d, subscriptionLast30d float64, series30d []float64, err error)
+	AggregateCost(ctx context.Context, since, until time.Time) (CostSummary, error)
 
 	Close() error
 }

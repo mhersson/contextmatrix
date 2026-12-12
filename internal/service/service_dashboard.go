@@ -16,9 +16,22 @@ import (
 
 // ChatCostSummarizer is the consumer-defined interface for retrieving server-wide
 // chat session cost aggregates. Defined here (not in the chat package) to avoid a
-// service → chat import edge. *chat.Manager satisfies it without modification.
+// service → chat import edge; main adapts *chat.Manager to it.
 type ChatCostSummarizer interface {
-	GetChatCostSummary(ctx context.Context) (last30d, prior30d, subscriptionLast30d float64, series30d []float64, err error)
+	GetChatCostSummary(ctx context.Context) (ChatCostSummary, error)
+}
+
+// ChatCostSummary is the server-wide chat cost over the last 30 days and the
+// 30 days before. Its fields mirror chat.CostSummary so main converts one to
+// the other.
+type ChatCostSummary struct {
+	Last30d             float64
+	Prior30d            float64
+	SubscriptionLast30d float64
+	Series30d           []float64
+	// HasUnpriced is true when a session in the last 30 days used a model with
+	// no gateway cost and no price, which Last30d leaves out.
+	HasUnpriced bool
 }
 
 // ActiveAgent describes an agent currently working on a card.
@@ -148,6 +161,9 @@ type DashboardData struct {
 	// ChatSubscriptionCostUSD is the part of ChatCostUSDLast30d that is a
 	// subscription estimate.
 	ChatSubscriptionCostUSD float64 `json:"chat_subscription_cost_usd,omitempty"`
+	// ChatCostHasUnpricedLast30d is true when ChatCostUSDLast30d leaves out the usage
+	// of a session with no gateway cost and no price.
+	ChatCostHasUnpricedLast30d bool `json:"chat_cost_has_unpriced_last_30d,omitempty"`
 }
 
 // GetDashboard computes aggregated dashboard data for a project.
@@ -210,23 +226,17 @@ func (s *CardService) GetDashboard(ctx context.Context, project string) (*Dashbo
 
 	// Server-wide chat cost summary. Errors here are non-fatal: the rest of
 	// the dashboard still renders with zero values for the chat-cost fields.
-	var (
-		chatLast30d, chatPrior30d, chatSubscription float64
-		chatSeries30d                               []float64
-	)
+	var chatCost ChatCostSummary
 
 	if cs := s.chatCostSummarizerOrNil(); cs != nil {
 		var chatErr error
 
-		chatLast30d, chatPrior30d, chatSubscription, chatSeries30d, chatErr = cs.GetChatCostSummary(ctx)
+		chatCost, chatErr = cs.GetChatCostSummary(ctx)
 		if chatErr != nil {
 			ctxlog.Logger(ctx).Warn("chat cost summary failed", "error", chatErr)
 			metrics.ChatCostSummaryErrorsTotal.Inc()
-			// Zero-value fallback: chatLast30d, chatPrior30d stay 0, chatSeries30d stays nil.
-			chatLast30d = 0
-			chatPrior30d = 0
-			chatSubscription = 0
-			chatSeries30d = nil
+
+			chatCost = ChatCostSummary{}
 		}
 	}
 
@@ -252,10 +262,11 @@ func (s *CardService) GetDashboard(ctx context.Context, project string) (*Dashbo
 		MetricSeries:                 sparkline,
 		ModelCosts30d:                modelCosts30d,
 		CardCosts30d:                 cardCosts30d,
-		ChatCostUSDLast30d:           chatLast30d,
-		ChatCostUSDPrior30d:          chatPrior30d,
-		ChatCostSeries30d:            chatSeries30d,
-		ChatSubscriptionCostUSD:      chatSubscription,
+		ChatCostUSDLast30d:           chatCost.Last30d,
+		ChatCostUSDPrior30d:          chatCost.Prior30d,
+		ChatCostSeries30d:            chatCost.Series30d,
+		ChatSubscriptionCostUSD:      chatCost.SubscriptionLast30d,
+		ChatCostHasUnpricedLast30d:   chatCost.HasUnpriced,
 	}, nil
 }
 

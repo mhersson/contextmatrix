@@ -1174,18 +1174,25 @@ func TestStateAtTimeFromChanges_ReturnsLatestAtOrBeforeT(t *testing.T) {
 
 // stubChatCostSummarizer is a test double that returns fixed values.
 type stubChatCostSummarizer struct {
-	last30d    float64
-	prior30d   float64
-	subLast30d float64
-	series30d  []float64
-	err        error
-	calls      int
+	last30d     float64
+	prior30d    float64
+	subLast30d  float64
+	series30d   []float64
+	hasUnpriced bool
+	err         error
+	calls       int
 }
 
-func (s *stubChatCostSummarizer) GetChatCostSummary(_ context.Context) (float64, float64, float64, []float64, error) {
+func (s *stubChatCostSummarizer) GetChatCostSummary(_ context.Context) (ChatCostSummary, error) {
 	s.calls++
 
-	return s.last30d, s.prior30d, s.subLast30d, s.series30d, s.err
+	return ChatCostSummary{
+		Last30d:             s.last30d,
+		Prior30d:            s.prior30d,
+		SubscriptionLast30d: s.subLast30d,
+		Series30d:           s.series30d,
+		HasUnpriced:         s.hasUnpriced,
+	}, s.err
 }
 
 func TestGetDashboard_ChatCostSummarizer_PopulatesFields(t *testing.T) {
@@ -1196,9 +1203,10 @@ func TestGetDashboard_ChatCostSummarizer_PopulatesFields(t *testing.T) {
 	t.Cleanup(cleanup)
 
 	stub := &stubChatCostSummarizer{
-		last30d:   12.50,
-		prior30d:  8.00,
-		series30d: make([]float64, 30),
+		last30d:     12.50,
+		prior30d:    8.00,
+		series30d:   make([]float64, 30),
+		hasUnpriced: true,
 	}
 	stub.series30d[29] = 12.50
 
@@ -1211,6 +1219,7 @@ func TestGetDashboard_ChatCostSummarizer_PopulatesFields(t *testing.T) {
 	assert.InDelta(t, 8.00, data.ChatCostUSDPrior30d, 1e-9, "ChatCostUSDPrior30d should match stub")
 	require.Len(t, data.ChatCostSeries30d, 30)
 	assert.InDelta(t, 12.50, data.ChatCostSeries30d[29], 1e-9, "ChatCostSeries30d[29] should match stub")
+	assert.True(t, data.ChatCostHasUnpricedLast30d, "the summary's unpriced flag reaches the dashboard")
 	assert.Equal(t, 1, stub.calls, "GetChatCostSummary must be called exactly once")
 }
 
@@ -1222,7 +1231,12 @@ func TestGetDashboard_ChatCostSummarizer_ErrorFallsBackToZero(t *testing.T) {
 	t.Cleanup(cleanup)
 
 	stub := &stubChatCostSummarizer{
-		err: fmt.Errorf("injected chat cost error"),
+		last30d:     3,
+		prior30d:    2,
+		subLast30d:  1,
+		series30d:   make([]float64, 30),
+		hasUnpriced: true,
+		err:         fmt.Errorf("injected chat cost error"),
 	}
 	svc.SetChatCostSummarizer(stub)
 
@@ -1233,7 +1247,9 @@ func TestGetDashboard_ChatCostSummarizer_ErrorFallsBackToZero(t *testing.T) {
 	// Chat cost fields must be zero.
 	assert.InDelta(t, 0.0, data.ChatCostUSDLast30d, 1e-9, "ChatCostUSDLast30d must be zero on error")
 	assert.InDelta(t, 0.0, data.ChatCostUSDPrior30d, 1e-9, "ChatCostUSDPrior30d must be zero on error")
+	assert.Zero(t, data.ChatSubscriptionCostUSD)
 	assert.Nil(t, data.ChatCostSeries30d, "ChatCostSeries30d must be nil on error")
+	assert.False(t, data.ChatCostHasUnpricedLast30d)
 }
 
 func TestGetDashboard_NilChatCostSummarizer_ReturnsZero(t *testing.T) {
@@ -1261,9 +1277,9 @@ type concurrentSafeSummarizer struct {
 	series30d []float64
 }
 
-func (c *concurrentSafeSummarizer) GetChatCostSummary(_ context.Context) (float64, float64, float64, []float64, error) {
+func (c *concurrentSafeSummarizer) GetChatCostSummary(_ context.Context) (ChatCostSummary, error) {
 	// Return copies so callers cannot race on the backing array.
-	return c.last30d, c.prior30d, 0, append([]float64(nil), c.series30d...), nil
+	return ChatCostSummary{Last30d: c.last30d, Prior30d: c.prior30d, Series30d: append([]float64(nil), c.series30d...)}, nil
 }
 
 // TestSetChatCostSummarizer_ConcurrentReadWrite exercises SetChatCostSummarizer

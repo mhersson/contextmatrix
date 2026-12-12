@@ -3251,12 +3251,12 @@ type incrementFailingStore struct {
 
 func (s *incrementFailingStore) FailNextIncrement() { s.failNext.Store(true) }
 
-func (s *incrementFailingStore) IncrementSessionCost(ctx context.Context, sessionID string, dPrompt, dCompletion, dCacheRead, dCacheCreation int64, dCost, dSub float64, model string) (int64, int64, int64, int64, float64, float64, error) {
+func (s *incrementFailingStore) IncrementSessionCost(ctx context.Context, sessionID string, dPrompt, dCompletion, dCacheRead, dCacheCreation int64, dCost, dSub float64, unpriced bool, model string) (chat.SessionCost, error) {
 	if s.failNext.CompareAndSwap(true, false) {
-		return 0, 0, 0, 0, 0, 0, errors.New("injected: IncrementSessionCost failure")
+		return chat.SessionCost{}, errors.New("injected: IncrementSessionCost failure")
 	}
 
-	return s.Store.IncrementSessionCost(ctx, sessionID, dPrompt, dCompletion, dCacheRead, dCacheCreation, dCost, dSub, model)
+	return s.Store.IncrementSessionCost(ctx, sessionID, dPrompt, dCompletion, dCacheRead, dCacheCreation, dCost, dSub, unpriced, model)
 }
 
 // openAndWaitForUsageEvent opens the session and waits for a session_updated
@@ -3827,7 +3827,7 @@ type aggregateCountingStore struct {
 	calls atomic.Int64
 }
 
-func (a *aggregateCountingStore) AggregateCost(ctx context.Context, since, until time.Time) (float64, float64, float64, []float64, error) {
+func (a *aggregateCountingStore) AggregateCost(ctx context.Context, since, until time.Time) (chat.CostSummary, error) {
 	a.calls.Add(1)
 
 	return a.Store.AggregateCost(ctx, since, until)
@@ -3840,10 +3840,10 @@ type failingAggregateCostStore struct {
 	calls atomic.Int64
 }
 
-func (f *failingAggregateCostStore) AggregateCost(_ context.Context, _, _ time.Time) (float64, float64, float64, []float64, error) {
+func (f *failingAggregateCostStore) AggregateCost(_ context.Context, _, _ time.Time) (chat.CostSummary, error) {
 	f.calls.Add(1)
 
-	return 0, 0, 0, nil, errors.New("injected AggregateCost failure")
+	return chat.CostSummary{}, errors.New("injected AggregateCost failure")
 }
 
 // TestGetChatCostSummary_UTCAlignment seeds a session with last_active = now-2h
@@ -3881,11 +3881,13 @@ func TestGetChatCostSummary_UTCAlignment(t *testing.T) {
 	}))
 
 	// Add cost via IncrementSessionCost.
-	_, _, _, _, _, _, err = realStore.IncrementSessionCost(ctx, sessID, 100, 50, 0, 0, 1.50, 0, "claude-sonnet-4-6")
+	_, err = realStore.IncrementSessionCost(ctx, sessID, 100, 50, 0, 0, 1.50, 0, false, "claude-sonnet-4-6")
 	require.NoError(t, err)
 
-	last30d, _, _, series30d, err := mgr.GetChatCostSummary(ctx)
+	sum, err := mgr.GetChatCostSummary(ctx)
 	require.NoError(t, err)
+
+	last30d, series30d := sum.Last30d, sum.Series30d
 
 	// last30d should include the cost.
 	assert.InDelta(t, 1.50, last30d, 1e-9, "last30d must include the session seeded 2h ago")
@@ -3920,12 +3922,12 @@ func TestGetChatCostSummary_Cache(t *testing.T) {
 	ctx := context.Background()
 
 	// First call: cache miss → store hit (count = 1).
-	_, _, _, _, err = mgr.GetChatCostSummary(ctx)
+	_, err = mgr.GetChatCostSummary(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), countingStore.calls.Load(), "first call should hit store")
 
 	// Second call: cache hit → store NOT hit (count stays 1).
-	_, _, _, _, err = mgr.GetChatCostSummary(ctx)
+	_, err = mgr.GetChatCostSummary(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), countingStore.calls.Load(), "second call within TTL should use cache")
 
@@ -3933,9 +3935,39 @@ func TestGetChatCostSummary_Cache(t *testing.T) {
 	clk.Advance(31 * time.Second)
 
 	// Third call: cache expired → store hit again (count = 2).
-	_, _, _, _, err = mgr.GetChatCostSummary(ctx)
+	_, err = mgr.GetChatCostSummary(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), countingStore.calls.Load(), "third call after TTL expiry should re-query store")
+}
+
+func TestGetChatCostSummary_CachesUnpricedFlag(t *testing.T) {
+	realStore, err := sqlite.Open(filepath.Join(t.TempDir(), "chats.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = realStore.Close() })
+
+	countingStore := &aggregateCountingStore{Store: realStore}
+	now := time.Date(2026, 5, 22, 14, 0, 0, 0, time.UTC)
+	ctx := context.Background()
+
+	sessID := chat.NewID()
+	require.NoError(t, realStore.CreateSession(ctx, chat.Session{
+		ID: sessID, Title: "t", Status: chat.StatusCold,
+		CreatedAt: now.Add(-time.Hour), LastActive: now.Add(-time.Hour), CreatedBy: "human:test",
+	}))
+	_, err = realStore.IncrementSessionCost(ctx, sessID, 100, 50, 0, 0, 0, 0, true, "m")
+	require.NoError(t, err)
+
+	mgr := newManager(t, chat.Config{
+		Store: countingStore, Backend: &stubBackend{}, Clock: clock.Fake(now), IdleTTL: time.Hour,
+	})
+
+	for range 2 {
+		sum, err := mgr.GetChatCostSummary(ctx)
+		require.NoError(t, err)
+		assert.True(t, sum.HasUnpriced)
+	}
+
+	assert.Equal(t, int64(1), countingStore.calls.Load(), "the second summary comes from the cache")
 }
 
 // TestGetChatCostSummary_ErrorNotCached verifies that errors from AggregateCost
@@ -3963,12 +3995,12 @@ func TestGetChatCostSummary_ErrorNotCached(t *testing.T) {
 	ctx := context.Background()
 
 	// First error call → count = 1.
-	_, _, _, _, err = mgr.GetChatCostSummary(ctx)
+	_, err = mgr.GetChatCostSummary(ctx)
 	require.Error(t, err, "should return error from failing store")
 	assert.Equal(t, int64(1), failStore.calls.Load())
 
 	// Second call → error not cached → count = 2.
-	_, _, _, _, err = mgr.GetChatCostSummary(ctx)
+	_, err = mgr.GetChatCostSummary(ctx)
 	require.Error(t, err)
 	assert.Equal(t, int64(2), failStore.calls.Load(), "error must not be cached: second call should also hit store")
 }
@@ -4007,12 +4039,14 @@ func TestGetChatCostSummary_SeriesDefensiveCopy(t *testing.T) {
 		LastActive: now.Add(-1 * time.Hour),
 		CreatedBy:  "human:test",
 	}))
-	_, _, _, _, _, _, err = realStore.IncrementSessionCost(ctx, sessID, 100, 50, 0, 0, 2.00, 0, "claude-sonnet-4-6")
+	_, err = realStore.IncrementSessionCost(ctx, sessID, 100, 50, 0, 0, 2.00, 0, false, "claude-sonnet-4-6")
 	require.NoError(t, err)
 
 	// First call - populates cache and returns a copy.
-	_, _, _, series1, err := mgr.GetChatCostSummary(ctx)
+	sum, err := mgr.GetChatCostSummary(ctx)
 	require.NoError(t, err)
+
+	series1 := sum.Series30d
 	require.Len(t, series1, 30, "series1 must have 30 elements")
 
 	// Mutate the returned slice.
@@ -4021,8 +4055,10 @@ func TestGetChatCostSummary_SeriesDefensiveCopy(t *testing.T) {
 
 	// Second call - still within TTL window, must use the cache.
 	// The cached entry must be unaffected by the mutation above.
-	_, _, _, series2, err := mgr.GetChatCostSummary(ctx)
+	sum, err = mgr.GetChatCostSummary(ctx)
 	require.NoError(t, err)
+
+	series2 := sum.Series30d
 	require.Len(t, series2, 30, "series2 must have 30 elements")
 
 	assert.InDelta(t, origVal, series2[29], 1e-9,
@@ -8292,6 +8328,182 @@ func TestHandleUsage_MeteredUnchanged(t *testing.T) {
 	assert.InDelta(t, chatBase+0.5, testutil.ToFloat64(metrics.ChatCostUSDTotal.WithLabelValues(project, model)), 1e-9)
 	assert.InDelta(t, subBase, testutil.ToFloat64(metrics.ChatSubscriptionCostUSDTotal.WithLabelValues(project, model)), 1e-9)
 	assert.Empty(t, rec.calls())
+}
+
+// TestHandleUsage_UnpricedFlag covers when a usage frame flags its session as
+// holding usage the session cost leaves out.
+func TestHandleUsage_UnpricedFlag(t *testing.T) {
+	usage := func(model string, u chat.TokenUsage) chat.LogEntry {
+		return chat.LogEntry{Type: "usage", Model: model, Usage: &u}
+	}
+
+	tests := []struct {
+		name        string
+		model       string // the model whose unknown-model counter is checked
+		prices      map[string]float64
+		noPricer    bool
+		frames      []chat.LogEntry
+		want        bool
+		wantUnknown float64
+	}{
+		{
+			name: "metered frame with no gateway cost and no price", model: "unpriced-flag-unknown",
+			prices: map[string]float64{},
+			frames: []chat.LogEntry{usage("unpriced-flag-unknown", chat.TokenUsage{InputTokens: 100, OutputTokens: 50})},
+			want:   true, wantUnknown: 1,
+		},
+		{
+			name: "metered frame without a pricer", model: "unpriced-flag-no-pricer",
+			noPricer: true,
+			frames:   []chat.LogEntry{usage("unpriced-flag-no-pricer", chat.TokenUsage{InputTokens: 100, OutputTokens: 50})},
+			want:     true,
+		},
+		{
+			name: "gateway cost", model: "unpriced-flag-gateway",
+			prices: map[string]float64{},
+			frames: []chat.LogEntry{usage("unpriced-flag-gateway", chat.TokenUsage{InputTokens: 100, OutputTokens: 50, CostUSD: 0.3})},
+		},
+		{
+			name: "free model", model: "unpriced-flag-free",
+			prices: map[string]float64{"unpriced-flag-free": 0},
+			frames: []chat.LogEntry{usage("unpriced-flag-free", chat.TokenUsage{InputTokens: 100, OutputTokens: 50})},
+		},
+		{
+			name: "subscription frame with no price", model: "unpriced-flag-subscription",
+			prices: map[string]float64{},
+			frames: []chat.LogEntry{usage("unpriced-flag-subscription", chat.TokenUsage{
+				InputTokens: 100, OutputTokens: 50, CostBasis: protocol.CostBasisSubscription,
+			})},
+			wantUnknown: 1,
+		},
+		{
+			name: "frame without tokens", model: "unpriced-flag-no-tokens",
+			prices: map[string]float64{"unpriced-flag-priced": 0.01},
+			frames: []chat.LogEntry{
+				usage("unpriced-flag-no-tokens", chat.TokenUsage{}),
+				usage("unpriced-flag-priced", chat.TokenUsage{InputTokens: 100, OutputTokens: 50}),
+			},
+			wantUnknown: 1,
+		},
+		{
+			name: "a later priced frame keeps the flag", model: "unpriced-flag-sticky",
+			prices: map[string]float64{},
+			frames: []chat.LogEntry{
+				usage("unpriced-flag-sticky", chat.TokenUsage{InputTokens: 100, OutputTokens: 50}),
+				usage("unpriced-flag-sticky", chat.TokenUsage{InputTokens: 10, CostUSD: 0.2}),
+			},
+			want: true, wantUnknown: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hub := chat.NewSSEHub(64)
+
+			store, err := sqlite.Open(filepath.Join(t.TempDir(), "chats.db"))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = store.Close() })
+
+			// A nil interface, not a typed nil *stubPricer, so the manager sees no pricer.
+			var pricer chat.Pricer
+			if !tt.noPricer {
+				pricer = newStubPricer(tt.prices)
+			}
+
+			mgr := newManager(t, chat.Config{
+				Store: store, Backend: &usageStreamingBackend{entries: tt.frames}, Clock: clock.Real(),
+				IdleTTL: time.Hour, Hub: hub, DefaultModel: tt.model, Pricer: pricer,
+			})
+
+			unknownBase := testutil.ToFloat64(metrics.ChatUsageUnknownModelTotal.WithLabelValues(tt.model))
+
+			sess, err := mgr.CreateSession(context.Background(), chat.CreateInput{Title: "t", CreatedBy: "x"})
+			require.NoError(t, err)
+
+			ev := waitForLastUsageUpdate(t, mgr, hub, sess.ID, tt.frames)
+			assert.Equal(t, tt.want, ev.SessionUpdate.HasUnpriced)
+
+			raw, err := json.Marshal(ev.SessionUpdate)
+			require.NoError(t, err)
+
+			var wire map[string]any
+			require.NoError(t, json.Unmarshal(raw, &wire))
+
+			if tt.want {
+				assert.Equal(t, true, wire["has_unpriced"])
+			} else {
+				assert.NotContains(t, wire, "has_unpriced")
+			}
+
+			got, err := store.GetSession(context.Background(), sess.ID)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got.HasUnpriced)
+
+			assert.InDelta(t, unknownBase+tt.wantUnknown,
+				testutil.ToFloat64(metrics.ChatUsageUnknownModelTotal.WithLabelValues(tt.model)), 1e-9)
+		})
+	}
+}
+
+func TestHandleUsage_ArchitectUnpricedFlag(t *testing.T) {
+	hub := chat.NewSSEHub(64)
+
+	store, err := sqlite.Open(filepath.Join(t.TempDir(), "chats.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	mgr, _, arch := newManagerWithArchitectStub(t, func(c *chat.Config) {
+		c.Store = store
+		c.Hub = hub
+		c.Pricer = newStubPricer(map[string]float64{})
+	})
+	arch.streamLogsFn = streamEntries(chat.LogEntry{
+		Type: "usage", Model: "arch-unpriced",
+		Usage: &chat.TokenUsage{InputTokens: 100, OutputTokens: 50},
+	})
+
+	sess, err := mgr.CreateSession(context.Background(), chat.CreateInput{
+		Kind: chat.KindArchitect, Projects: []string{"alpha"}, CreatedBy: "human:web",
+	})
+	require.NoError(t, err)
+
+	ev := openAndWaitForUsageEvent(t, mgr, hub, sess.ID)
+	assert.True(t, ev.SessionUpdate.HasUnpriced)
+
+	got, err := store.GetSession(context.Background(), sess.ID)
+	require.NoError(t, err)
+	assert.True(t, got.HasUnpriced)
+}
+
+// waitForLastUsageUpdate opens the session and returns the first
+// session_updated event whose prompt total covers every frame's prompt tokens:
+// the update of the last frame that carries any.
+func waitForLastUsageUpdate(t *testing.T, mgr *chat.Manager, hub *chat.SSEHub, sessionID string, frames []chat.LogEntry) chat.SSEEvent {
+	t.Helper()
+
+	var wantPrompt int64
+	for _, f := range frames {
+		wantPrompt += f.Usage.InputTokens
+	}
+
+	events, _, err := hub.Subscribe(sessionID, 0)
+	require.NoError(t, err)
+
+	_, err = mgr.OpenSession(context.Background(), sessionID)
+	require.NoError(t, err)
+
+	deadline := time.After(2 * time.Second)
+
+	for {
+		select {
+		case e := <-events:
+			if e.Kind == chat.SSEKindSessionUpdate && e.SessionUpdate != nil && e.SessionUpdate.PromptTokens == wantPrompt {
+				return e
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for a usage update with %d prompt tokens", wantPrompt)
+		}
+	}
 }
 
 func TestUsageLimitFrame_PublishesState(t *testing.T) {

@@ -135,15 +135,14 @@ var (
 		Help: "Metered report_usage calls with tokens and no gateway cost and no published price (usage stored unpriced).",
 	}, []string{"model"})
 
-	// ChatUsageUnknownModelTotal counts handleUsageEntry calls priced from the
-	// rate table (no gateway cost on the frame) where the resolved model name
-	// is not in the configured token_costs map. Cost is persisted as $0 for
-	// that frame; tokens still accumulate.
+	// ChatUsageUnknownModelTotal counts chat usage frames with no gateway cost
+	// whose model has no price. The frame adds $0 and its tokens still
+	// accumulate; a metered frame with tokens flags its session has_unpriced.
 	// The model label lets operators detect deprecated or misconfigured model
 	// names in active chat sessions.
 	ChatUsageUnknownModelTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "contextmatrix_chat_usage_unknown_model_total",
-		Help: "chat usage frames without a gateway cost where the model is not in the token_costs map (cost recorded as $0).",
+		Help: "Chat usage frames with no gateway cost and no price for the model (metered usage flags its session has_unpriced).",
 	}, []string{"model"})
 
 	// GitHubPagesTruncatedTotal counts FetchOpenIssues / FetchBranches calls

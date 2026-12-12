@@ -1,13 +1,19 @@
 package main
 
 import (
+	"context"
+	"path/filepath"
 	"testing"
+	"time"
 
 	protocol "github.com/mhersson/contextmatrix-protocol"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/mhersson/contextmatrix/internal/board"
+	"github.com/mhersson/contextmatrix/internal/chat"
 	"github.com/mhersson/contextmatrix/internal/config"
+	opsqlite "github.com/mhersson/contextmatrix/internal/opstore/sqlite"
 	"github.com/mhersson/contextmatrix/internal/service"
 )
 
@@ -130,4 +136,27 @@ func TestArchitectResearch(t *testing.T) {
 	assert.Nil(t, architectResearch(&config.ArchitectBackendConfig{Research: config.ResearchOff, ResearchAPIKey: "k"}))
 	assert.Equal(t, &protocol.ResearchStart{Provider: "brave", APIKey: "k"},
 		architectResearch(&config.ArchitectBackendConfig{Research: config.ResearchSearch, ResearchAPIKey: "k"}))
+}
+
+func TestChatCostSummarizer_CarriesUnpricedFlag(t *testing.T) {
+	store, err := opsqlite.Open(filepath.Join(t.TempDir(), "ops.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	sessID := chat.NewID()
+	require.NoError(t, store.CreateSession(ctx, chat.Session{
+		ID: sessID, Title: "t", Status: chat.StatusCold, CreatedAt: now, LastActive: now, CreatedBy: "human:test",
+	}))
+	_, err = store.IncrementSessionCost(ctx, sessID, 100, 50, 0, 0, 0.5, 0, true, "m")
+	require.NoError(t, err)
+
+	mgr := chat.NewManager(chat.Config{Store: store, Backend: chatBackendDisabled{}, IdleTTL: time.Hour})
+
+	got, err := chatCostSummarizer{mgr: mgr}.GetChatCostSummary(ctx)
+	require.NoError(t, err)
+	assert.True(t, got.HasUnpriced)
+	assert.InDelta(t, 0.5, got.Last30d, 1e-9)
 }

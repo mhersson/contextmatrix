@@ -203,7 +203,7 @@ func wireChat(
 
 	// Wire the chat cost summarizer so GetDashboard can populate the
 	// "Chat cost · 30d" tile. Done after both chatMgr and svc are constructed.
-	svc.SetChatCostSummarizer(chatMgr)
+	svc.SetChatCostSummarizer(chatCostSummarizer{mgr: chatMgr})
 
 	// Resume worker-log consumers for sessions that survived a CM restart.
 	// Without this, active/warm-idle sessions stay marked alive in the DB
@@ -317,4 +317,14 @@ func architectResearch(entry *config.ArchitectBackendConfig) *protocol.ResearchS
 	}
 
 	return &protocol.ResearchStart{Provider: entry.ResearchProviderName(), APIKey: entry.ResearchAPIKey}
+}
+
+// chatCostSummarizer hands the chat manager's cost summary to the dashboard,
+// which does not import the chat package.
+type chatCostSummarizer struct{ mgr *chat.Manager }
+
+func (c chatCostSummarizer) GetChatCostSummary(ctx context.Context) (service.ChatCostSummary, error) {
+	s, err := c.mgr.GetChatCostSummary(ctx)
+
+	return service.ChatCostSummary(s), err
 }

@@ -1354,6 +1354,7 @@ and a unique index on `(session_id, seq)`.
 | `llm_channel`               | TEXT    | `endpoint` | The LLM channel mode the session starts in, `endpoint` or `claude_code`: the current mode at creation and at every cold open, kept until the session goes cold. |
 | `waiting_kind`              | TEXT    | `''`    | A blueprint's open prompt kind while the architect waits on the operator (`other` without one); empty otherwise. |
 | `waiting_since`             | INTEGER | NULL    | Unix epoch when that wait began; NULL while `waiting_kind` is empty. |
+| `has_unpriced`              | INTEGER | `0`     | `1` once a metered usage frame with tokens had no gateway cost and no price: the session's cost (`estimated_cost_usd`, `spent_usd` for a blueprint) leaves that usage out. Never cleared. |
 
 A partial unique index on `(origin_chat, origin_seq) WHERE origin_chat != ''`
 allows one blueprint per hand-off; deleting the blueprint frees the hand-off.
@@ -1376,6 +1377,7 @@ blueprint's `spent_usd` (0 until recorded). Rows are retained indefinitely; ther
 | `cache_creation_tokens` | INTEGER | `0`     | Cumulative cache-creation tokens.          |
 | `estimated_cost_usd`    | REAL    | `0`     | The session's cost at delete time (a blueprint's `spent_usd`, else the estimate); rows archived earlier keep the estimate. |
 | `subscription_cost_usd` | REAL    | `0`     | The part of `estimated_cost_usd` that is an API-equivalent subscription estimate, capped at the session's cost at delete time. |
+| `has_unpriced`          | INTEGER | `0`     | The session's `has_unpriced` at delete time. |
 | `deleted_at`            | INTEGER | -       | Unix epoch of deletion.                    |
 
 `estimated_cost_usd` is a SQLite `REAL` (IEEE 754 double); rounding drift

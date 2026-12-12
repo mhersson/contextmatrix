@@ -263,14 +263,20 @@ func ensureSchema(ctx context.Context, db *sql.DB) error {
 		{"subscription_cost_usd", "REAL NOT NULL DEFAULT 0"},
 		{"waiting_kind", "TEXT NOT NULL DEFAULT ''"},
 		{"waiting_since", "INTEGER"},
+		{"has_unpriced", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		if err := addColumnIfMissing(ctx, db, "chat_sessions", col.name, col.decl); err != nil {
 			return err
 		}
 	}
 
-	if err := addColumnIfMissing(ctx, db, "chat_cost_archive", "subscription_cost_usd", "REAL NOT NULL DEFAULT 0"); err != nil {
-		return err
+	for _, col := range []struct{ name, decl string }{
+		{"subscription_cost_usd", "REAL NOT NULL DEFAULT 0"},
+		{"has_unpriced", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		if err := addColumnIfMissing(ctx, db, "chat_cost_archive", col.name, col.decl); err != nil {
+			return err
+		}
 	}
 
 	for _, col := range []struct{ name, decl string }{

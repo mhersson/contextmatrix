@@ -445,6 +445,38 @@ func TestEnsureSchema_AddsUnattendedWithoutABump(t *testing.T) {
 	assert.False(t, old.Unattended)
 }
 
+// An older database without has_unpriced on either chat cost table grows it on
+// open and keeps its version, so an older image still opens the database.
+func TestEnsureSchema_AddsHasUnpricedWithoutABump(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ops.db")
+
+	s, err := Open(path)
+	require.NoError(t, err)
+	require.NoError(t, s.Close())
+
+	db, err := sql.Open("sqlite", sqliteutil.DSN(path, sqliteutil.WithForeignKeys()))
+	require.NoError(t, err)
+
+	for _, table := range []string{"chat_sessions", "chat_cost_archive"} {
+		_, err = db.Exec("ALTER TABLE " + table + " DROP COLUMN has_unpriced")
+		require.NoError(t, err, table)
+	}
+
+	require.NoError(t, db.Close())
+
+	s2, err := Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s2.Close() })
+
+	assert.True(t, columnExists(t, s2.db, "chat_sessions", "has_unpriced"))
+	assert.True(t, columnExists(t, s2.db, "chat_cost_archive", "has_unpriced"))
+
+	var v int
+
+	require.NoError(t, s2.db.QueryRow("PRAGMA user_version").Scan(&v))
+	assert.Equal(t, schemaVersion, v)
+}
+
 func TestEnsureSchema_AddsPlaybookPinsWithoutABump(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ops.db")
 
