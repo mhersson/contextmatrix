@@ -376,6 +376,7 @@ type Card struct {
     UsageBreakdown          []UsageBucket     `yaml:"usage_breakdown,omitempty"       json:"usage_breakdown,omitempty"`
     SubtaskCostUSD          float64           `yaml:"-"                               json:"subtask_cost_usd,omitempty"`
     SubtaskCostHasEstimates bool              `yaml:"-"                               json:"subtask_cost_has_estimates,omitempty"`
+    SubtaskCostHasUnpriced  bool              `yaml:"-"                               json:"subtask_cost_has_unpriced,omitempty"`
     SubtaskUsage            []SubtaskUsage    `yaml:"-"                               json:"subtask_usage,omitempty"`
     ParkResetsAt            *time.Time        `yaml:"-"                               json:"park_resets_at,omitempty"`
     InPlaybooks             []string          `yaml:"-"                             json:"in_playbooks,omitempty"`
@@ -482,10 +483,13 @@ one card. Empty-agent buckets roll up to the dashboard's `unassigned` label.
   `contextmatrix_llm_subscription_cost_usd_total`, never on
   `contextmatrix_llm_cost_usd_total`.
 - An `unpriced` bucket holds its tokens at `$0` with `cost_source: none`, so
-  the card's cost total leaves that usage out. It adds nothing to
-  `contextmatrix_llm_cost_usd_total`, and each report with tokens that names a
-  model counts on `contextmatrix_report_usage_unknown_model_total`. Priced and
-  unpriced usage of one model are two buckets. Once the model has a price,
+  the card's cost total leaves that usage out; the
+  [dashboard](api-reference.md#get-apiprojectsprojectdashboard)'s unpriced
+  flags and a parent's `subtask_cost_has_unpriced` say so. It
+  adds nothing to `contextmatrix_llm_cost_usd_total`, and each report with
+  tokens that names a model counts on
+  `contextmatrix_report_usage_unknown_model_total`. Priced and unpriced usage
+  of one model are two buckets. Once the model has a price,
   `RecalculateCosts` prices the bucket and moves it into the metered bucket of
   the same agent, model and role (the sticky source rules apply), or turns it
   into one with `cost_source: estimated`; it drops an `unpriced` bucket with
@@ -616,8 +620,8 @@ entries winning per tier. `json:"-"`: no REST path writes it; hand-edit
 `last_heartbeat`, `claimed_via`, `claimed_at`, `claim_epoch`, `activity_log`,
 `worker_status`, `review_attempts`, `token_usage`,
 `usage_breakdown`, `dependencies_met`, `blocked_by`, `subtask_cost_usd`,
-`subtask_cost_has_estimates`, `subtask_usage`, `in_playbooks`, `playbook_lock`,
-`sentinel`.
+`subtask_cost_has_estimates`, `subtask_cost_has_unpriced`, `subtask_usage`,
+`in_playbooks`, `playbook_lock`, `sentinel`.
 
 `branch_name` is predicted by CM at create as `<lowercase-id>/<title-slug>`
 (a Jira import keeps its key uppercase: `<lowercase-id>/<KEY>-<slug of the rest of the title>`)
@@ -628,10 +632,10 @@ parent's branch and carry no `branch_name`; `report_push` on a subtask never
 adds one (see [`create_pr` semantics](#create_pr-semantics)).
 
 `dependencies_met`, `blocked_by`, `subtask_cost_usd`,
-`subtask_cost_has_estimates`, `in_playbooks`, `playbook_lock` and `sentinel` are
-computed on read and never written to frontmatter. `blocked_by` is the subset of
-`depends_on` that is not `done`, in `depends_on` order; absent when every
-dependency is met.
+`subtask_cost_has_estimates`, `subtask_cost_has_unpriced`, `in_playbooks`,
+`playbook_lock` and `sentinel` are computed on read and never written to
+frontmatter. `blocked_by` is the subset of `depends_on` that is not `done`, in
+`depends_on` order; absent when every dependency is met.
 
 `sentinel` is `{action, label, working}`: the mark of a card Sentinel touched,
 from the card's latest heal. `action` is `healing` (investigating, checking or
@@ -647,6 +651,9 @@ and get reads carry it; a failure reading it leaves the cards unmarked.
 `subtask_cost_usd` sums the `estimated_cost_usd` of direct subtasks
 (single-card GET only; omitted when zero) and `subtask_cost_has_estimates`
 reports whether any of those costs include rate-table-estimated buckets.
+`subtask_cost_has_unpriced` reports whether any direct subtask holds an
+`unpriced` bucket with tokens: usage with no price, which `subtask_cost_usd`
+leaves out. Both flags are omitted when false.
 `in_playbooks` lists the playbooks holding a card entry for the card (GET and
 list); omitted when empty and best-effort, so a playbook-store failure leaves
 it empty rather than failing the read.

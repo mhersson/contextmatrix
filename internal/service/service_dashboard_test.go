@@ -823,6 +823,265 @@ func TestGetDashboard_CostHasEstimatesLast30d_FalseWhenEstimateOutsideWindow(t *
 	assert.Greater(t, data.TotalCostUSDLast30d, 0.0, "30d cost must be non-zero from the recent actual card")
 }
 
+// newDashboardCard creates a card, a subtask of parent when parent is set.
+func newDashboardCard(ctx context.Context, t *testing.T, svc *CardService, project, title, parent string) string {
+	t.Helper()
+
+	card, err := svc.CreateCard(ctx, project, CreateCardInput{
+		Title: title, Type: "task", Priority: "medium", Parent: parent,
+	})
+	require.NoError(t, err)
+
+	return card.ID
+}
+
+// setCardBuckets stores buckets as the card's usage, with TokenUsage equal to
+// their sum, and stamps Updated when updated is non-zero.
+func setCardBuckets(
+	ctx context.Context, t *testing.T, svc *CardService, project, id string, updated time.Time, buckets ...board.UsageBucket,
+) {
+	t.Helper()
+
+	c, err := svc.GetCard(ctx, project, id)
+	require.NoError(t, err)
+
+	usage := &board.TokenUsage{}
+	for _, b := range buckets {
+		usage.PromptTokens += b.PromptTokens
+		usage.CompletionTokens += b.CompletionTokens
+		usage.CacheReadTokens += b.CacheReadTokens
+		usage.CacheCreationTokens += b.CacheCreationTokens
+		usage.EstimatedCostUSD += b.CostUSD
+	}
+
+	c.TokenUsage = usage
+	c.UsageBreakdown = buckets
+
+	if !updated.IsZero() {
+		c.Updated = updated
+	}
+
+	require.NoError(t, svc.store.UpdateCard(ctx, project, c))
+}
+
+func unpricedBucket(model string, prompt, completion int64) board.UsageBucket {
+	return board.UsageBucket{
+		Agent: "a", Model: model, PromptTokens: prompt, CompletionTokens: completion,
+		CostSource: board.CostSourceNone, CostBasis: board.CostBasisUnpriced,
+	}
+}
+
+func actualBucket(model string, prompt, completion int64, cost float64) board.UsageBucket {
+	return board.UsageBucket{
+		Agent: "a", Model: model, PromptTokens: prompt, CompletionTokens: completion,
+		CostUSD: cost, CostSource: board.CostSourceActual,
+	}
+}
+
+func TestCostHasUnpriced(t *testing.T) {
+	tests := []struct {
+		name string
+		card board.Card
+		want bool
+	}{
+		{
+			name: "unpriced bucket with tokens",
+			card: board.Card{UsageBreakdown: []board.UsageBucket{unpricedBucket("m", 10, 5)}},
+			want: true,
+		},
+		{
+			name: "unpriced bucket with only cache tokens",
+			card: board.Card{UsageBreakdown: []board.UsageBucket{{
+				Model: "m", CacheReadTokens: 7, CostSource: board.CostSourceNone, CostBasis: board.CostBasisUnpriced,
+			}}},
+			want: true,
+		},
+		{
+			name: "unpriced bucket beside a priced one",
+			card: board.Card{UsageBreakdown: []board.UsageBucket{actualBucket("m", 10, 5, 1), unpricedBucket("m", 3, 1)}},
+			want: true,
+		},
+		{
+			name: "zero-token unpriced bucket left by a merge",
+			card: board.Card{UsageBreakdown: []board.UsageBucket{actualBucket("m", 10, 5, 1), unpricedBucket("m", 0, 0)}},
+			want: false,
+		},
+		{
+			name: "unpriced bucket that carries a cost",
+			card: board.Card{UsageBreakdown: []board.UsageBucket{{
+				Model: "m", PromptTokens: 10, CostUSD: 0.5, CostSource: board.CostSourceEstimated, CostBasis: board.CostBasisUnpriced,
+			}}},
+			want: false,
+		},
+		{
+			name: "subscription bucket without a figure",
+			card: board.Card{UsageBreakdown: []board.UsageBucket{{
+				Model: "m", PromptTokens: 10, CostSource: board.CostSourceNone, CostBasis: protocol.CostBasisSubscription,
+			}}},
+			want: false,
+		},
+		{
+			name: "legacy usage with no breakdown and no cost",
+			card: board.Card{TokenUsage: &board.TokenUsage{PromptTokens: 10, CompletionTokens: 5}},
+			want: false,
+		},
+		{
+			name: "no usage",
+			card: board.Card{},
+			want: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, costHasUnpriced(&tt.card))
+		})
+	}
+}
+
+func TestGetDashboard_CostHasUnpriced_RecentUnpricedCard_BothTrue(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC)
+
+	svc, project, cleanup := setupDashboardServiceAt(t, now)
+	t.Cleanup(cleanup)
+
+	id := newDashboardCard(ctx, t, svc, project, "recent unpriced", "")
+	setCardBuckets(ctx, t, svc, project, id, time.Time{}, unpricedBucket("model-a", 100, 50))
+
+	data, err := svc.GetDashboard(ctx, project)
+	require.NoError(t, err)
+
+	assert.True(t, data.TotalCostHasUnpriced, "all-time flag must be true")
+	assert.True(t, data.TotalCostHasUnpricedLast30d, "30d flag must be true for a recent unpriced card")
+	assert.False(t, data.TotalCostHasEstimates, "unpriced usage is not an estimate")
+}
+
+func TestGetDashboard_CostHasUnpricedLast30d_FalseWhenUnpricedOutsideWindow(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC)
+
+	svc, project, cleanup := setupDashboardServiceAt(t, now)
+	t.Cleanup(cleanup)
+
+	oldID := newDashboardCard(ctx, t, svc, project, "old unpriced", "")
+	setCardBuckets(ctx, t, svc, project, oldID, now.Add(-35*24*time.Hour), unpricedBucket("model-a", 100, 50))
+
+	recentID := newDashboardCard(ctx, t, svc, project, "recent actual", "")
+	setCardBuckets(ctx, t, svc, project, recentID, time.Time{}, actualBucket("model-b", 10, 5, 0.50))
+
+	data, err := svc.GetDashboard(ctx, project)
+	require.NoError(t, err)
+
+	assert.True(t, data.TotalCostHasUnpriced, "all-time flag must still be true because of the old unpriced card")
+	assert.False(t, data.TotalCostHasUnpricedLast30d, "30d flag must be false: the only in-window card is priced")
+}
+
+func TestGetDashboard_CostHasUnpriced_ModelRows(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC)
+
+	svc, project, cleanup := setupDashboardServiceAt(t, now)
+	t.Cleanup(cleanup)
+
+	id := newDashboardCard(ctx, t, svc, project, "mixed", "")
+	setCardBuckets(ctx, t, svc, project, id, time.Time{},
+		actualBucket("priced", 10, 5, 1.00),
+		unpricedBucket("no-price", 100, 40),
+		actualBucket("partly", 20, 10, 0.25),
+		unpricedBucket("partly", 30, 15),
+		board.UsageBucket{Model: "cache-only", CacheReadTokens: 500, CostSource: board.CostSourceNone, CostBasis: board.CostBasisUnpriced},
+	)
+
+	data, err := svc.GetDashboard(ctx, project)
+	require.NoError(t, err)
+
+	models := map[string]ModelCost{}
+	for _, mc := range data.ModelCosts30d {
+		models[mc.Model] = mc
+	}
+
+	assert.False(t, models["priced"].HasUnpriced, "a priced model on a card with unpriced usage is not flagged")
+
+	noPrice, ok := models["no-price"]
+	require.True(t, ok, "the rollup keeps listing a model whose usage has no price")
+	assert.True(t, noPrice.HasUnpriced)
+	assert.Equal(t, int64(100), noPrice.PromptTokens)
+	assert.Equal(t, int64(40), noPrice.CompletionTokens)
+	assert.Zero(t, noPrice.EstimatedCostUSD)
+	assert.Equal(t, 1, noPrice.CardCount)
+
+	partly := models["partly"]
+	assert.True(t, partly.HasUnpriced)
+	assert.Equal(t, int64(50), partly.PromptTokens)
+	assert.InDelta(t, 0.25, partly.EstimatedCostUSD, 1e-9)
+
+	cacheOnly, ok := models["cache-only"]
+	require.True(t, ok, "an unpriced bucket holding only cache tokens still lists its model")
+	assert.True(t, cacheOnly.HasUnpriced)
+}
+
+func TestGetDashboard_CostHasUnpriced_CardRowFoldsSubtask(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC)
+
+	svc, project, cleanup := setupDashboardServiceAt(t, now)
+	t.Cleanup(cleanup)
+
+	parentID := newDashboardCard(ctx, t, svc, project, "parent", "")
+	setCardBuckets(ctx, t, svc, project, parentID, time.Time{}, actualBucket("model-a", 10, 5, 1.00))
+
+	subID := newDashboardCard(ctx, t, svc, project, "subtask", parentID)
+	setCardBuckets(ctx, t, svc, project, subID, time.Time{}, unpricedBucket("model-b", 30, 10))
+
+	otherID := newDashboardCard(ctx, t, svc, project, "other", "")
+	setCardBuckets(ctx, t, svc, project, otherID, time.Time{}, actualBucket("model-a", 10, 5, 0.50))
+
+	data, err := svc.GetDashboard(ctx, project)
+	require.NoError(t, err)
+
+	cards := map[string]CardCost{}
+	for _, cc := range data.CardCosts30d {
+		cards[cc.CardID] = cc
+	}
+
+	assert.NotContains(t, cards, subID, "the subtask folds into its parent's row")
+	assert.True(t, cards[parentID].HasUnpriced, "an unpriced subtask flags the parent's row")
+	assert.False(t, cards[otherID].HasUnpriced)
+	assert.True(t, data.TotalCostHasUnpriced)
+}
+
+func TestGetDashboard_CostHasUnpriced_IgnoresZeroTokenBucketAndLegacyUsage(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC)
+
+	svc, project, cleanup := setupDashboardServiceAt(t, now)
+	t.Cleanup(cleanup)
+
+	mergedID := newDashboardCard(ctx, t, svc, project, "merge leftover", "")
+	setCardBuckets(ctx, t, svc, project, mergedID, time.Time{},
+		actualBucket("model-a", 10, 5, 1.00),
+		unpricedBucket("model-a", 0, 0),
+	)
+
+	// Legacy usage with no breakdown and no cost.
+	createCardWithUsage(ctx, t, svc, project, "legacy", "model-b", 100, 50, 0)
+
+	data, err := svc.GetDashboard(ctx, project)
+	require.NoError(t, err)
+
+	assert.False(t, data.TotalCostHasUnpriced)
+	assert.False(t, data.TotalCostHasUnpricedLast30d)
+
+	for _, mc := range data.ModelCosts30d {
+		assert.False(t, mc.HasUnpriced, "model %s", mc.Model)
+	}
+
+	for _, cc := range data.CardCosts30d {
+		assert.False(t, cc.HasUnpriced, "card %s", cc.CardID)
+	}
+}
+
 func TestExtractStateChanges_IgnoresNonStateChanged(t *testing.T) {
 	card := &board.Card{
 		State: board.StateTodo,

@@ -1410,6 +1410,7 @@ omitted when zero or empty; the rest are always present.
 | `token_usage?`                                                  | object                  | `{model?, prompt_tokens, completion_tokens, cache_read_tokens?, cache_creation_tokens?, estimated_cost_usd}`                                                        |
 | `usage_breakdown?`                                              | object[]                | Per `(agent, model, role, cost_basis)` buckets: `{agent, model, role?, steps?, prompt_tokens, completion_tokens, cache_read_tokens?, cache_creation_tokens?, cost_usd, cost_source, counts_source?, cost_basis?}`; `cost_source` is `actual`, `estimated` or `none`, `cost_basis` is `subscription` or `unpriced` (see [usage breakdown](data-model.md#usage-breakdown)) |
 | `subtask_cost_usd?`, `subtask_cost_has_estimates?`              | float, bool             | Computed on `GET .../cards/{id}` only                                                                                                                               |
+| `subtask_cost_has_unpriced?`                                    | bool                    | Computed on `GET .../cards/{id}` only: a direct subtask holds `unpriced` usage, which `subtask_cost_usd` leaves out                                                 |
 | `subtask_usage?`                                                | object[]                | Computed on `GET .../cards/{id}` only: `{card_id, buckets}` per costed direct subtask, in id order                                                                  |
 | `park_resets_at?`                                               | RFC 3339                | Computed on read while `worker_status` is `parked`: when the subscription usage limit that parked the run resets                                                    |
 | `in_playbooks?`                                                 | string[]                | Computed on read                                                                                                                                                    |
@@ -1968,8 +1969,10 @@ subscription usage, not billed. It is omitted when zero.
   ],
   "total_cost_usd": 0.315,
   "total_cost_has_estimates": true,
+  "total_cost_has_unpriced": true,
   "total_cost_usd_last_30d": 0.284,
   "total_cost_has_estimates_last_30d": true,
+  "total_cost_has_unpriced_last_30d": true,
   "total_cost_usd_prior_30d": 0.241,
   "cost_series_30d": [0.003, 0.012, 0.008, "... 30 daily buckets, oldest first"],
   "cards_completed_today": 2,
@@ -1988,10 +1991,11 @@ subscription usage, not billed. It is omitted when zero.
     "shipped_parents":   [0, 0, 1, 1, 0, 1, 1, 1]
   },
   "model_costs_30d": [
-    { "model": "claude-sonnet-4-5", "prompt_tokens": 25000, "completion_tokens": 6000, "estimated_cost_usd": 0.18, "card_count": 4, "has_estimates": true }
+    { "model": "claude-sonnet-4-5", "prompt_tokens": 25000, "completion_tokens": 6000, "estimated_cost_usd": 0.18, "card_count": 4, "has_estimates": true },
+    { "model": "vendor/new-model", "prompt_tokens": 8000, "completion_tokens": 1500, "estimated_cost_usd": 0, "card_count": 1, "has_unpriced": true }
   ],
   "card_costs_30d": [
-    { "card_id": "ALPHA-003", "card_title": "...", "assigned_agent": "claude-7a3f", "prompt_tokens": 5000, "completion_tokens": 1200, "estimated_cost_usd": 0.033, "has_estimates": true }
+    { "card_id": "ALPHA-003", "card_title": "...", "assigned_agent": "claude-7a3f", "prompt_tokens": 5000, "completion_tokens": 1200, "estimated_cost_usd": 0.033, "has_estimates": true, "has_unpriced": true }
   ],
   "chat_cost_usd_last_30d": 0.142,
   "chat_cost_usd_prior_30d": 0.098,
@@ -2003,6 +2007,12 @@ subscription usage, not billed. It is omitted when zero.
   can show run-level numbers next to card-level ones.
 - `total_cost_has_estimates*` and each row's `has_estimates` are `true` when
   any contributing bucket has `cost_source: estimated`; omitted when false.
+- `total_cost_has_unpriced*` and each row's `has_unpriced` are `true` when a
+  contributing card holds an `unpriced` bucket with tokens: metered usage with
+  no price, which the cost totals leave out. A card row counts the subtasks
+  folded into it; a model row counts only that model's own buckets and keeps
+  listing the usage, its tokens counted and its cost 0. An `unpriced` bucket
+  with no tokens is ignored. Omitted when false.
 - `total_subscription_cost_usd`, `chat_subscription_cost_usd`, each
   `card_costs_30d` row's `subscription_cost_usd` and each `model_costs_30d`
   row's `subscription` say how much of a total is API-equivalent cost of

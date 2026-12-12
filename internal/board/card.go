@@ -105,6 +105,10 @@ type Card struct {
 	// includes rate-table-estimated buckets. Computed on read alongside
 	// SubtaskCostUSD, never persisted.
 	SubtaskCostHasEstimates bool `yaml:"-" json:"subtask_cost_has_estimates,omitempty"`
+	// SubtaskCostHasUnpriced reports whether any direct subtask holds metered
+	// usage with no price, which SubtaskCostUSD leaves out. Computed on read
+	// alongside SubtaskCostUSD, never persisted.
+	SubtaskCostHasUnpriced bool `yaml:"-" json:"subtask_cost_has_unpriced,omitempty"`
 	// SubtaskUsage lists each direct subtask's usage buckets. Computed on
 	// read alongside SubtaskCostUSD, never persisted.
 	SubtaskUsage []SubtaskUsage `yaml:"-" json:"subtask_usage,omitempty"`

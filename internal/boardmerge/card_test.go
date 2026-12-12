@@ -280,6 +280,7 @@ func TestMergeCards(t *testing.T) {
 				c.InPlaybooks = []string{"release"}
 				c.BlockedBy = []string{"X-1"}
 				c.SubtaskCostHasEstimates = true
+				c.SubtaskCostHasUnpriced = true
 			},
 			func(t *testing.T, got *board.Card, _ []Resolution) {
 				assert.Nil(t, got.DependenciesMet)
@@ -287,6 +288,7 @@ func TestMergeCards(t *testing.T) {
 				assert.Nil(t, got.InPlaybooks)
 				assert.Zero(t, got.SubtaskCostUSD)
 				assert.False(t, got.SubtaskCostHasEstimates)
+				assert.False(t, got.SubtaskCostHasUnpriced)
 			},
 		},
 		{

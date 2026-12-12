@@ -942,6 +942,7 @@ func (s *CardService) enrichSubtaskCost(ctx context.Context, card *board.Card) {
 	var sum float64
 
 	card.SubtaskCostHasEstimates = false
+	card.SubtaskCostHasUnpriced = false
 	card.SubtaskUsage = nil
 
 	for _, sub := range subs {
@@ -950,6 +951,7 @@ func (s *CardService) enrichSubtaskCost(ctx context.Context, card *board.Card) {
 		}
 
 		card.SubtaskCostHasEstimates = card.SubtaskCostHasEstimates || costHasEstimates(sub)
+		card.SubtaskCostHasUnpriced = card.SubtaskCostHasUnpriced || costHasUnpriced(sub)
 
 		if buckets := subtaskBuckets(sub); len(buckets) > 0 {
 			card.SubtaskUsage = append(card.SubtaskUsage, board.SubtaskUsage{CardID: sub.ID, Buckets: buckets})

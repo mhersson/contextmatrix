@@ -225,7 +225,7 @@ func mergeCards(base, ours, theirs *board.Card, project string, c Context) (*boa
 
 	// Computed on read, never persisted: recomputed by whoever loads the card.
 	out.DependenciesMet, out.BlockedBy, out.InPlaybooks = nil, nil, nil
-	out.SubtaskCostUSD, out.SubtaskCostHasEstimates, out.SubtaskUsage = 0, false, nil
+	out.SubtaskCostUSD, out.SubtaskCostHasEstimates, out.SubtaskCostHasUnpriced, out.SubtaskUsage = 0, false, false, nil
 
 	body, bodyRes, bodyAudit := mergeBody(base, ours, theirs, path, oursLater, c)
 	out.Body = body

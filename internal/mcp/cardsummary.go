@@ -62,6 +62,7 @@ type CardSummary struct {
 	TokenUsage              *board.TokenUsage   `json:"token_usage,omitempty"`
 	SubtaskCostUSD          float64             `json:"subtask_cost_usd,omitempty"`
 	SubtaskCostHasEstimates bool                `json:"subtask_cost_has_estimates,omitempty"`
+	SubtaskCostHasUnpriced  bool                `json:"subtask_cost_has_unpriced,omitempty"`
 	ParkResetsAt            *time.Time          `json:"park_resets_at,omitempty"`
 	InPlaybooks             []string            `json:"in_playbooks,omitempty"`
 	// PlaybookLock names the runnable playbook that owns this card's execution
@@ -126,6 +127,7 @@ func summarizeCard(c *board.Card) *CardSummary {
 		TokenUsage:              c.TokenUsage,
 		SubtaskCostUSD:          c.SubtaskCostUSD,
 		SubtaskCostHasEstimates: c.SubtaskCostHasEstimates,
+		SubtaskCostHasUnpriced:  c.SubtaskCostHasUnpriced,
 		ParkResetsAt:            c.ParkResetsAt,
 		InPlaybooks:             c.InPlaybooks,
 		PlaybookLock:            c.PlaybookLock,

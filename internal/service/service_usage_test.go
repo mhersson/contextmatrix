@@ -1488,6 +1488,49 @@ func TestGetCard_SubtaskCostRollup_AllActualNoEstimates(t *testing.T) {
 	assert.False(t, parent.SubtaskCostHasEstimates, "all-actual subtasks must not flag the parent")
 }
 
+func TestGetCard_SubtaskCostRollup_HasUnpriced(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC)
+	svc, project, cleanup := setupDashboardServiceAt(t, now)
+	t.Cleanup(cleanup)
+
+	parentID := createCardWithUsage(ctx, t, svc, project, "parent", "model-a", 100, 50, 4.42)
+	pricedID := newDashboardCard(ctx, t, svc, project, "priced subtask", parentID)
+	setCardBuckets(ctx, t, svc, project, pricedID, time.Time{}, actualBucket("model-b", 10, 5, 0.30))
+
+	unpricedID := newDashboardCard(ctx, t, svc, project, "unpriced subtask", parentID)
+	setCardBuckets(ctx, t, svc, project, unpricedID, time.Time{}, unpricedBucket("model-c", 20, 8))
+
+	parent, err := svc.GetCard(ctx, project, parentID)
+	require.NoError(t, err)
+	assert.True(t, parent.SubtaskCostHasUnpriced, "a subtask with unpriced usage must flag the parent")
+	assert.False(t, parent.SubtaskCostHasEstimates, "unpriced usage is not an estimate")
+	assert.InDelta(t, 0.30, parent.SubtaskCostUSD, 1e-9)
+}
+
+func TestGetCard_SubtaskCostRollup_PricedSubtasksNoUnpriced(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 7, 18, 12, 0, 0, 0, time.UTC)
+	svc, project, cleanup := setupDashboardServiceAt(t, now)
+	t.Cleanup(cleanup)
+
+	parentID := createCardWithUsage(ctx, t, svc, project, "parent", "model-a", 100, 50, 4.42)
+	subID := newDashboardCard(ctx, t, svc, project, "subtask", parentID)
+	setCardBuckets(ctx, t, svc, project, subID, time.Time{},
+		actualBucket("model-b", 10, 5, 0.30),
+		unpricedBucket("model-b", 0, 0),
+	)
+
+	parent, err := svc.GetCard(ctx, project, parentID)
+	require.NoError(t, err)
+	assert.False(t, parent.SubtaskCostHasUnpriced, "priced subtasks must not flag the parent")
+
+	// The rollup assigns the flag, so a value carried in is overwritten.
+	parent.SubtaskCostHasUnpriced = true
+	svc.enrichSubtaskCost(ctx, parent)
+	assert.False(t, parent.SubtaskCostHasUnpriced)
+}
+
 func TestGetCard_SubtaskCostListFailureDoesNotFailRead(t *testing.T) {
 	card := &board.Card{
 		ID: "CMX-001", Title: "t", Project: "p", Type: "task",
