@@ -61,9 +61,6 @@ type CreateCardInput struct {
 	ModelOrchestrator string
 	ModelCoder        string
 	ModelReviewer     string
-	// BestOfN: human-set only, like the model pins. 0 (the zero value) means
-	// off; a value in 2..maxCandidates races that many candidates.
-	BestOfN int
 	// MaxCapability: human-set only, like the model pins. true = ignore cost,
 	// pick the most capable model in tier.
 	MaxCapability *bool
@@ -113,9 +110,6 @@ type PatchCardInput struct {
 	ModelOrchestrator *string
 	ModelCoder        *string
 	ModelReviewer     *string
-	// BestOfN: human-set only, like the model pins. nil = don't change;
-	// non-nil (including pointer-to-zero) sets/clears the field.
-	BestOfN *int
 	// MaxCapability: human-set only, like the model pins. nil = don't change;
 	// non-nil sets/clears the field.
 	MaxCapability *bool
@@ -787,7 +781,6 @@ func (s *CardService) buildNewCardFromInput(
 		ModelOrchestrator:  input.ModelOrchestrator,
 		ModelCoder:         input.ModelCoder,
 		ModelReviewer:      input.ModelReviewer,
-		BestOfN:            input.BestOfN,
 		MaxCapability:      valueOr(input.MaxCapability, defaults.maxCapability),
 		MobParticipants:    mobParticipants,
 		MobPhases:          mobPhases,
@@ -1326,10 +1319,6 @@ func (s *CardService) buildPatchApply(ctx context.Context, input PatchCardInput)
 
 		if input.ModelReviewer != nil {
 			card.ModelReviewer = *input.ModelReviewer
-		}
-
-		if input.BestOfN != nil {
-			card.BestOfN = *input.BestOfN
 		}
 
 		if input.MaxCapability != nil {

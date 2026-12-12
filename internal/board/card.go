@@ -52,10 +52,6 @@ type Card struct {
 	ModelOrchestrator string `yaml:"model_orchestrator,omitempty" json:"model_orchestrator,omitempty"`
 	ModelCoder        string `yaml:"model_coder,omitempty"        json:"model_coder,omitempty"`
 	ModelReviewer     string `yaml:"model_reviewer,omitempty"     json:"model_reviewer,omitempty"`
-	// BestOfN, when >= 2, makes agent-backend runs race N candidate
-	// implementations and judge a winner. 0/absent = normal run. Human-set
-	// only, like the model pins.
-	BestOfN int `yaml:"best_of_n,omitempty"          json:"best_of_n,omitempty"`
 	// MaxCapability, when true, tells the agent backend to ignore cost and
 	// select the most capable model in the card's tier. Human-set only, like
 	// the model pins.
@@ -361,7 +357,8 @@ func isClaimEntry(e ActivityEntry) bool {
 }
 
 // ValidPhase reports whether p is a recognized orchestrator phase. Empty
-// clears the field and is always valid.
+// clears the field and is always valid. Keep "judge": older worker images
+// still write it on every run, and rejecting it fails the run after execute.
 func ValidPhase(p string) bool {
 	switch p {
 	case "", "plan", "execute", "judge", "document", "review", "integrate", "pr_gates", "done":

@@ -57,10 +57,10 @@ Every view updates live from one Server-Sent Events stream per tab
 - **Models used** (Info tab) answers what a card cost and where it went: the
   total including subtasks; a cost bar and legend split by role (review,
   execute, plan, judge, document, gates = pr_gates + integrate, plus a hatched
-  subtasks share), shown
-  when there is more than one share; this card's buckets grouped under role
-  headers with the step words (seat, moderator, gate, ...) and, over two or
-  more rows, the role subtotal;
+  subtasks share; judge is a legacy role on usage older versions recorded),
+  shown when there is more than one share; this card's buckets grouped under
+  role headers with the step words (seat, moderator, gate, ...) and, over two
+  or more rows, the role subtotal;
   then one block per costed subtask with its card id (click to open) and
   model rows. Colour means role and nothing else. `*` marks amounts that
   include rate-table estimates; `≈` marks Claude subscription usage, an

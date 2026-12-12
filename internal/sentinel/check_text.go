@@ -10,7 +10,8 @@ import (
 // agentHeadings are the H2 sections agents write on a card: the
 // contextmatrix-agent orchestrator's recordSection headings and those CM's
 // workflow-skills tell agents to upsert. Review Findings and Copilot Review
-// rounds after the first carry a " (Round N)" suffix.
+// rounds after the first carry a " (Round N)" suffix. Best-of-N Report is
+// only on cards that older agent versions ran.
 var agentHeadings = []string{
 	"Plan", "Decisions", "Design", "Diagnosis", "Discussion", "Execute Discussions",
 	"Split", "Unreachable Criteria", "Progress", "Verify Command", "Best-of-N Report",

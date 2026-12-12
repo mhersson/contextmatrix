@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"slices"
 	"strings"
 
 	protocol "github.com/mhersson/contextmatrix-protocol"
@@ -90,10 +89,7 @@ func (h *backendHandlers) runCard(w http.ResponseWriter, r *http.Request) {
 // lowered since the card was written); Rounds carries mob.default_rounds,
 // which applyMobDefaults guarantees is within 1..5. Unknown guest
 // names and a blocked "execute" phase degrade with a warning instead of
-// failing the trigger - a discussion must never block a run. Mob coding
-// takes trigger-time priority over Best-of-N: a live execute phase zeroes
-// payload.BestOfN with a warning; with the flag off, execute is dropped
-// (also with a warning) and Best-of-N is left untouched.
+// failing the trigger - a discussion must never block a run.
 func (h *backendHandlers) attachMob(ctx context.Context, payload *protocol.TriggerPayload, card *board.Card, project, id string) {
 	if card.MobParticipants < 2 {
 		return
@@ -128,8 +124,7 @@ func (h *backendHandlers) attachMob(ctx context.Context, payload *protocol.Trigg
 	}
 
 	// Phases pass through except "execute", which is dropped when the server
-	// flag is off. The Best-of-N interaction is resolved AFTER the loop: mob
-	// coding wins (the reverse of the original rule).
+	// flag is off.
 	for _, phase := range card.MobPhases {
 		if phase == "execute" && !h.mob.ExecuteCheckpoints() {
 			h.recordMobWarning(ctx, project, id,
@@ -151,17 +146,6 @@ func (h *backendHandlers) attachMob(ctx context.Context, payload *protocol.Trigg
 			"mob skipped: all requested phases are unavailable for this run; proceeding solo")
 
 		return
-	}
-
-	// Mob coding takes priority over Best-of-N: a live execute phase zeroes
-	// the candidate race. Checkpointing candidates would multiply cost xN
-	// and break race independence, so one of the two must win - and the
-	// operator's explicit execute selection is the stronger signal.
-	if payload.BestOfN >= 2 && slices.Contains(spec.Phases, "execute") {
-		h.recordMobWarning(ctx, project, id,
-			"best_of_n ignored: mob coding takes priority (mutually exclusive with execute checkpoints)")
-
-		payload.BestOfN = 0
 	}
 
 	payload.Mob = spec

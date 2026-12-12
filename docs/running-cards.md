@@ -91,15 +91,14 @@ All fields except `autonomous` and `skills` are human-only; the MCP
 `update_card` tool does not expose them. Project Settings → Card defaults
 pre-fills autonomous, maximum capability, mob seats/phases, and the CI /
 Copilot PR gates (`await_ci`, `await_copilot_review`) for new cards;
-`merge_pr` has no default. Best-of-N stays per card.
+`merge_pr` has no default.
 
 | Field                                                 | Effect                                                                                                                                       |
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `autonomous`                                          | Routes `start_workflow` to `run-autonomous`; forces HITL off.                                                                                |
-| `best_of_n`                                           | 2 or more races that many candidates; clamped to `best_of_n.max_candidates`.                                                                 |
 | `max_capability`                                      | Ignore price inside the tier and bypass favorites ("Maximum capability" checkbox).                                                           |
 | `mob_participants`                                    | 2 or more convenes that many discussion seats; clamped to `mob.max_participants`.                                                            |
-| `mob_phases`                                          | Subset of `plan`, `review`, `execute`; execute checkpoints drop `best_of_n`.                                                                 |
+| `mob_phases`                                          | Subset of `plan`, `review`, `execute`.                                                                                                       |
 | `mob_guests`                                          | Names from the `mob.guests` registry joining the discussion.                                                                                 |
 | `verify`                                              | Command, timeout and env names for the verify gate; card over project, field by field.                                                       |
 | `create_pr`                                           | Open a pull request after the push (default from the project's card_defaults; built-in true for top-level cards, always false for subtasks). |
@@ -114,14 +113,6 @@ A card that belongs to a runnable playbook has `autonomous`, `create_pr`,
 `await_ci`, `merge_pr` and `base_branch` set by that playbook and locked; the
 card panel shows them read-only as "Set by playbook <title>". See
 [playbooks](playbooks.md#running-a-playbook).
-
-## Best-of-N
-
-One container. After the plan phase the agent cuts N worktrees from the
-plan-approved base, gives each a distinct auto-selected coder model and, on an
-endpoint, its own budget, and races them. A judge (reviewer role, complex
-tier) picks the winner; only the winner's branch is pushed, the rest are
-removed.
 
 ## Mob sessions
 
@@ -152,7 +143,7 @@ after a switch-off gets the full workflow.
   seats, the three-specialist authoritative pass, the cleanup pass and
   unfiltered fix requests. Its test scope still follows the flag.
 - **Unchanged.** Both verify gates, models and tiers, budget, turn limits,
-  the review attempts cap, PR gates, the document phase and Best-of-N.
+  the review attempts cap, PR gates and the document phase.
 - **Local runs.** `review-task`, which `run-autonomous` and `create-plan` run
   inline, reads `poc` from `get_task_context` and runs one generic reviewer on
   the same bar unless the card has mob review.
@@ -177,7 +168,7 @@ subscription instead of calling the endpoint (see
 - **Usage limit.** A run that hits the subscription's usage limit parks (see
   [Parked cards](#parked-cards)); Sentinel can rerun it after the reset (see
   [Sentinel reruns](#sentinel-reruns)).
-- **Models.** Automatic picks, Best-of-N and mob seats included, draw on the
+- **Models.** Automatic picks, mob seats included, draw on the
   Claude Code catalog (see
   [model selection](model-selection.md#the-claude-code-catalog)).
 - **Cost.** See [Cost tracking](#cost-tracking).

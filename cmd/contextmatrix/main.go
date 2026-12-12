@@ -826,7 +826,6 @@ func main() {
 		SentinelStore:          opStore,
 		ConfiguredBackend:      configuredBackendKinds(cfg),
 		CardRuns:               opStore,
-		BestOfN:                cfg.BestOfN,
 		Mob:                    cfg.Mob,
 		KnowledgeProviders:     cfg.Knowledge.ProviderNames(),
 		Playbooks:              pbSvc,

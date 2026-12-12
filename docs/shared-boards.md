@@ -94,8 +94,8 @@ Cards:
   state kept unchanged from the ancestor absorbs nothing, so a reopen on the
   other side stands.
 - Scalars and flags (title, type, priority, parent, assignee, model pins,
-  branch fields, `autonomous`, PR flags, `best_of_n`, `mob_participants`,
-  `verify`, `custom`): three-way pick, later `updated` breaks a real conflict.
+  branch fields, `autonomous`, PR flags, `mob_participants`, `verify`,
+  `custom`): three-way pick, later `updated` breaks a real conflict.
 - `review_attempts` takes the max; token usage and usage buckets add.
 - Sets (labels, skills, subtasks, depends_on, context, mob phases and
   guests): union, with a removal on either side honored.

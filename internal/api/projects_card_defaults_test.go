@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/mhersson/contextmatrix/internal/board"
-	"github.com/mhersson/contextmatrix/internal/config"
 )
 
 // cardDefaultsServer is noneModeServer plus the mob bounds the card_defaults
@@ -24,7 +23,6 @@ func cardDefaultsServer(t *testing.T) *httptest.Server {
 	router := newTestRouter(RouterConfig{
 		Service: svc,
 		Bus:     bus,
-		BestOfN: config.BestOfNConfig{MaxCandidates: 5},
 		Mob:     mobTestConfig(),
 	})
 	server := httptest.NewServer(router)

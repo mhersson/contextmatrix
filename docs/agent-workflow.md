@@ -488,8 +488,8 @@ agent backend does not take this path. See
   `external_url`. See [GitHub issue import](github-issue-import.md).
 
 The orchestrator halts only on an exhausted review budget, a third stall, or
-a sub-agent reporting `needs_human: true`. Best-of-N, mob sessions and the
-operator view of PR gates are in [running cards](running-cards.md).
+a sub-agent reporting `needs_human: true`. Mob sessions and the operator
+view of PR gates are in [running cards](running-cards.md).
 
 ## HITL chat surface
 
@@ -845,7 +845,7 @@ also pin `model_coder` and `model_reviewer`.
 | Review-fix coder                                                      | coder            | Verdict `fix_tier`, else card tier                          |
 | Authoritative review pass and its fix run                             | reviewer / coder | `complex`, or `critical` for a `complex` or `critical` card |
 | Decision phases (plan decomposition, review synthesis, mob moderator) | reviewer         | `complex` floor                                             |
-| Best-of-N judge, mob seats                                            | reviewer         | Forced `complex`                                            |
+| Mob seats                                                             | reviewer         | Forced `complex`                                            |
 | Verify-command proposer                                               | reviewer         | `simple`                                                    |
 
 The algorithm, tier bars, favorites and pins are in

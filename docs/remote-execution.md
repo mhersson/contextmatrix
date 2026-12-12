@@ -146,7 +146,6 @@ Sent when a human clicks Run Auto or Run HITL on a `todo` card, calls the
   "worker_image": "ghcr.io/example-org/cm-worker:2026-07-01",
   "interactive": false,
   "model": "deepseek/deepseek-v4-flash",
-  "best_of_n": 3,
   "max_capability": true,
   "mob": {
     "participants": 3,
@@ -177,7 +176,6 @@ Sent when a human clicks Run Auto or Run HITL on a `todo` card, calls the
 | `worker_image`         | The project's `remote_execution.worker_image`; omitted when unset, and the backend uses its own `base_image`. This is the language-toolchain seam for card runs. See [Worker image split](#worker-image-split).                                                                                                             |
 | `interactive`          | `true` for Run HITL. Forced `false` for autonomous cards server-side, whatever the client sent.                                                                                                                                                                                                                             |
 | `model`                | `backends.agent.default_model`; empty when unset, and the agent resolves its own default. In `claude_code` mode it is mapped to its Claude Code ID, else `claude_code.default_model` (also when a built catalog lacks the ID), so it is always set. Per-card pins are applied agent-side.                                                                                                                                                                                            |
-| `best_of_n`            | Present only when the card's value is `>= 2`, clamped to `best_of_n.max_candidates` (a card can hold a larger value if the cap was lowered after it was set). See [Best-of-N run](#best-of-n-run).                                                                                                                       |
 | `max_capability`       | Mirrors the card flag; present only when `true`. The agent honors it for every automatic pick (see [model selection](model-selection.md#the-decision-order)).                                                                                                                                                              |
 | `mob`                  | Present only when `mob_participants >= 2`. See [Mob sessions](#mob-sessions) for the assembly rules.                                                                                                                                                                                                                       |
 | `task_skills`          | `card.skills > project.default_skills > nil`. See [Task skills](#task-skills).                                                                                                                                                                                                                                             |
@@ -875,26 +873,6 @@ CM explicitly.
    without the sweep one dropped event leaks a container until the backend's
    own container timeout.
 
-### Best-of-N run
-
-Best-of-N is task-backend only: CM sends `best_of_n` only to the agent, only
-when the card's value is `>= 2`, and clamps it to `best_of_n.max_candidates`.
-Everything below happens inside the agent:
-
-- A Best-of-N run still gets exactly one worker container. After the plan
-  phase the agent adds N git worktrees on local-only branches cut from the
-  plan-approved base, gives each candidate a distinct auto-selected coder
-  model and its own budget ledger, and races them concurrently.
-- Candidates never push and make no per-candidate board writes. The run
-  claims each subtask once when the first candidate reaches it, held by a
-  single heartbeater until the winner's completions replay after judging.
-- A judge phase (reviewer-role selection, `complex` tier) picks the winner;
-  the orchestrator adopts it onto the main clone before the run's first push
-  and removes the losing worktrees.
-- Wall-clock time is roughly the slowest candidate plus the judge pass. On an
-  endpoint the per-card budget ceiling scales to `MaxCardCost x (N + 1)`; a
-  Claude Code run has no card budget ceiling.
-
 ### Mob sessions
 
 Mob sessions are task-backend only: CM sends `mob` only to the agent, only
@@ -912,11 +890,9 @@ time (`attachMob` in `internal/api/backend_run.go`):
 Every degradation appends a `mob-warning` activity entry instead of failing
 the trigger. When the card selected phases and every one was filtered out,
 `mob` is omitted and the run proceeds solo rather than falling into the
-agent's review-only default. Mob coding wins over Best-of-N: a payload that
-carries both an `execute` phase and `best_of_n >= 2` has `best_of_n` zeroed
-with a warning. Guest tokens are bearer secrets; the backend stages them into
-the per-run secrets file, never plain container env, and registers them with
-its log redactor.
+agent's review-only default. Guest tokens are bearer secrets; the backend
+stages them into the per-run secrets file, never plain container env, and
+registers them with its log redactor.
 
 Inside the agent:
 
@@ -1171,7 +1147,7 @@ A subscription usage limit parks work and never falls back to the endpoint.
 - **Human-only controls.** Only humans (no `X-Agent-ID`, or a `human:*`
   prefix) can trigger, stop, message, or promote a run, or set the
   run-control card fields (`autonomous`, `create_pr`, PR gates,
-  `base_branch`, model pins, `best_of_n`, `max_capability`, mob fields,
+  `base_branch`, model pins, `max_capability`, mob fields,
   `verify`, `assignee`). A worker cannot escalate itself to autonomous mode;
   promotion is verified server-side.
 
@@ -1344,8 +1320,6 @@ name, a leftover `runner` entry, or an unknown per-entry key fails startup.
 | `claude_code.backends`                 | global                 | `[]`        | Backend kinds (`agent`, `chat`, `architect`) that run Claude Code in `claude_code` mode; needs the token.                                |
 | `claude_code.default_model`            | global                 | `claude-sonnet-5-5` | The model of a `claude_code` start whose own model maps to no Claude Code ID, or to one outside a built Claude Code catalog.     |
 | `claude_code.effort`                   | global                 | unset       | Claude Code's `--effort` level (`low`, `medium`, `high`, `xhigh`, `max`), sent as `llm_endpoint.effort` on every `claude_code` start; unset sends none. |
-| `best_of_n.max_candidates`             | global                 | `5`         | Hard cap on a card's race size.                                                                                                          |
-| `best_of_n.default_candidates`         | global                 | `3`         | Race size the UI suggests.                                                                                                               |
 | `mob.*`                                | global                 | see example | Participant and round caps, budget factor, checkpoint flags, guest registry.                                                             |
 | `chat.idle_ttl`                        | global                 | `1h`        | How long a chat container survives after the browser disconnects. Blueprint sessions are exempt: the idle reaper never ends a blueprint. |
 | `chat.max_concurrent`                  | global                 | `0`         | Cap on active plus warm-idle chat containers; `0` means unlimited.                                                                       |
@@ -1372,9 +1346,8 @@ The related globals have their own names: `CONTEXTMATRIX_MCP_API_KEY`,
 `CONTEXTMATRIX_LLM_ENDPOINT_{TYPE,BASE_URL,API_KEY}`,
 `CONTEXTMATRIX_CLAUDE_CODE_{OAUTH_TOKEN,BACKENDS,DEFAULT_MODEL,EFFORT}`,
 `CONTEXTMATRIX_OP_STORE_DB_PATH`, `CONTEXTMATRIX_CHAT_IDLE_TTL`,
-`CONTEXTMATRIX_CHAT_MAX_CONCURRENT`, `CONTEXTMATRIX_BEST_OF_N_*`, and
-`CONTEXTMATRIX_MOB_*` (the guest registry is file-only because tokens are
-secrets).
+`CONTEXTMATRIX_CHAT_MAX_CONCURRENT`, and `CONTEXTMATRIX_MOB_*` (the guest
+registry is file-only because tokens are secrets).
 
 ### Backend configuration
 
@@ -1421,7 +1394,7 @@ work. The drain window and force-cleanup behavior are backend-internal.
 ## See Also
 
 - [Running cards](running-cards.md) - the user-facing view: Run Auto and Run
-  HITL, guardrails, Best-of-N, mob, PR gates, verify, status badges.
+  HITL, guardrails, mob, PR gates, verify, status badges.
 - [Model selection](model-selection.md) - the candidate catalog, tier bars,
   and the favorites / blacklist inputs behind the `selection` payload.
 - [API reference](api-reference.md#worker--backend-endpoints) - the REST

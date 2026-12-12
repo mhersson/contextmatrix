@@ -33,7 +33,7 @@ func mobRunConfig() config.MobConfig {
 	}
 }
 
-// runMobTrigger creates a todo card, applies patch (mob fields, best_of_n),
+// runMobTrigger creates a todo card, applies patch (the mob fields),
 // triggers /run against a payload-capturing mock backend wired with mobCfg,
 // and returns the captured payload, the service (for activity assertions),
 // and the card ID.
@@ -69,7 +69,6 @@ func runMobTrigger(t *testing.T, mobCfg config.MobConfig, patch *service.PatchCa
 	router := newTestRouter(RouterConfig{
 		Service: svc, Bus: bus, Backend: backendClient,
 		AgentBackendCfg: &config.AgentBackendConfig{APIKey: "aaaabbbbccccddddeeeeffffgggghhhhiiiijjjj"},
-		BestOfN:         config.BestOfNConfig{MaxCandidates: 5, DefaultCandidates: 3},
 		Mob:             mobCfg,
 	})
 
@@ -201,9 +200,7 @@ func TestRunCard_MobExecutePhaseMatrix(t *testing.T) {
 	cases := []struct {
 		name          string
 		checkpointsOn bool
-		bestOfN       int
 		wantPhases    []string
-		wantBestOfN   int
 		wantWarning   string // substring; "" = no warning expected
 	}{
 		{
@@ -213,25 +210,9 @@ func TestRunCard_MobExecutePhaseMatrix(t *testing.T) {
 			wantWarning:   "execute_checkpoints_enabled",
 		},
 		{
-			name:          "flag off keeps best-of-n",
-			checkpointsOn: false,
-			bestOfN:       3,
-			wantPhases:    []string{"plan"},
-			wantBestOfN:   3,
-			wantWarning:   "execute_checkpoints_enabled",
-		},
-		{
 			name:          "flag on keeps execute",
 			checkpointsOn: true,
 			wantPhases:    []string{"plan", "execute"},
-		},
-		{
-			name:          "mob coding wins over best-of-n",
-			checkpointsOn: true,
-			bestOfN:       3,
-			wantPhases:    []string{"plan", "execute"},
-			wantBestOfN:   0,
-			wantWarning:   "best_of_n ignored: mob coding takes priority",
 		},
 	}
 
@@ -246,15 +227,10 @@ func TestRunCard_MobExecutePhaseMatrix(t *testing.T) {
 				MobPhases:       []string{"plan", "execute"},
 			}
 
-			if tc.bestOfN > 0 {
-				patch.BestOfN = &tc.bestOfN
-			}
-
 			payload, svc, cardID := runMobTrigger(t, cfg, patch)
 
 			require.NotNil(t, payload.Mob)
 			assert.Equal(t, tc.wantPhases, payload.Mob.Phases)
-			assert.Equal(t, tc.wantBestOfN, payload.BestOfN)
 			assert.Equal(t, 3, payload.Mob.CheckpointRounds)
 
 			msgs := mobWarnings(t, svc, cardID)

@@ -41,9 +41,6 @@ type listCardsResponse struct {
 type cardHandlers struct {
 	svc        *service.CardService
 	taskSkills *taskSkillsLister
-	// bestOfNMax is the configured config.BestOfNConfig.MaxCandidates, wired
-	// from RouterConfig. Bounds the accepted best_of_n range (0 or 2..max).
-	bestOfNMax int
 	// mob is the configured mob session block, wired from RouterConfig. Bounds
 	// mob_participants (0 or 2..MaxParticipants) and supplies the guest
 	// registry names for mob_guests validation.
@@ -77,7 +74,6 @@ type createCardRequest struct {
 	ModelOrchestrator  string              `json:"model_orchestrator,omitempty"`
 	ModelCoder         string              `json:"model_coder,omitempty"`
 	ModelReviewer      string              `json:"model_reviewer,omitempty"`
-	BestOfN            int                 `json:"best_of_n"`
 	MaxCapability      *bool               `json:"max_capability"`
 	MobParticipants    *int                `json:"mob_participants"`
 	MobPhases          []string            `json:"mob_phases"`
@@ -115,7 +111,6 @@ type patchCardRequest struct {
 	ModelOrchestrator  *string   `json:"model_orchestrator,omitempty"`
 	ModelCoder         *string   `json:"model_coder,omitempty"`
 	ModelReviewer      *string   `json:"model_reviewer,omitempty"`
-	BestOfN            *int      `json:"best_of_n,omitempty"`
 	MaxCapability      *bool     `json:"max_capability,omitempty"`
 	// Mob session fields: MobParticipants nil = don't change; the two slices
 	// follow the Labels convention (nil = don't change, [] = clear).
@@ -253,13 +248,6 @@ func validateAgentOwnership(r *http.Request, card *board.Card, svc *service.Card
 	return ""
 }
 
-// validBestOfN reports whether v is an accepted best_of_n value: 0 (off) or
-// in the inclusive range 2..maxCandidates. 1 is always rejected - racing a
-// single candidate is meaningless.
-func validBestOfN(v, maxCandidates int) bool {
-	return v == 0 || (v >= 2 && v <= maxCandidates)
-}
-
 // mobPhaseAllowed is the closed set of phases a card may request
 // discussions in. "execute" is accepted at write time even while the
 // server-side mob.execute_checkpoints_enabled flag is off - the trigger
@@ -268,10 +256,10 @@ func validBestOfN(v, maxCandidates int) bool {
 var mobPhaseAllowed = map[string]bool{"plan": true, "review": true, "execute": true}
 
 // validMob validates the card-level mob session fields against the
-// configured bounds, mirroring validBestOfN: participants must be 0 (off) or
-// 2..cfg.MaxParticipants; phases must be a duplicate-free subset of
-// {plan, review, execute}; guests require participants >= 2 and every name
-// must be registered in cfg.Guests. Returns nil when valid.
+// configured bounds: participants must be 0 (off) or 2..cfg.MaxParticipants;
+// phases must be a duplicate-free subset of {plan, review, execute}; guests
+// require participants >= 2 and every name must be registered in cfg.Guests.
+// Returns nil when valid.
 func validMob(cfg config.MobConfig, participants int, phases, guests []string) error {
 	if participants != 0 && (participants < 2 || participants > cfg.MaxParticipants) {
 		return fmt.Errorf("mob_participants must be 0 or 2..%d", cfg.MaxParticipants)
@@ -481,24 +469,17 @@ func (h *cardHandlers) createCard(w http.ResponseWriter, r *http.Request) {
 		req.MergePR != nil ||
 		req.BaseBranch != "" || req.Vetted ||
 		req.ModelOrchestrator != "" || req.ModelCoder != "" || req.ModelReviewer != "" ||
-		req.BestOfN != 0 || req.MaxCapability != nil || req.MobParticipants != nil || len(req.MobPhases) > 0 || len(req.MobGuests) > 0 ||
+		req.MaxCapability != nil || req.MobParticipants != nil || len(req.MobPhases) > 0 || len(req.MobGuests) > 0 ||
 		req.Verify != nil || req.Assignee != "") {
 		writeError(w, http.StatusForbidden, ErrCodeHumanOnlyField,
 			"forbidden",
-			"autonomous, create_pr, await_ci, await_copilot_review, merge_pr, base_branch, vetted, model pins, best_of_n, max_capability, mob fields, verify, and assignee can only be set via the UI")
+			"autonomous, create_pr, await_ci, await_copilot_review, merge_pr, base_branch, vetted, model pins, max_capability, mob fields, verify, and assignee can only be set via the UI")
 
 		return
 	}
 
 	if err := h.validateCardSkills(r, projectName, req.Skills); err != nil {
 		writeError(w, http.StatusBadRequest, ErrCodeValidationError, err.Error(), "")
-
-		return
-	}
-
-	if !validBestOfN(req.BestOfN, h.bestOfNMax) {
-		writeError(w, http.StatusBadRequest, ErrCodeBadRequest,
-			"invalid best_of_n", fmt.Sprintf("must be 0 or 2..%d", h.bestOfNMax))
 
 		return
 	}
@@ -538,7 +519,6 @@ func (h *cardHandlers) createCard(w http.ResponseWriter, r *http.Request) {
 		ModelOrchestrator:  req.ModelOrchestrator,
 		ModelCoder:         req.ModelCoder,
 		ModelReviewer:      req.ModelReviewer,
-		BestOfN:            req.BestOfN,
 		MaxCapability:      req.MaxCapability,
 		MobParticipants:    req.MobParticipants,
 		MobPhases:          req.MobPhases,
@@ -608,7 +588,6 @@ func (h *cardHandlers) patchCard(w http.ResponseWriter, r *http.Request) {
 		req.ModelOrchestrator != nil ||
 		req.ModelCoder != nil ||
 		req.ModelReviewer != nil ||
-		req.BestOfN != nil ||
 		req.MaxCapability != nil ||
 		req.MobParticipants != nil ||
 		req.MobPhases != nil ||
@@ -617,14 +596,7 @@ func (h *cardHandlers) patchCard(w http.ResponseWriter, r *http.Request) {
 		req.Assignee != nil) {
 		writeError(w, http.StatusForbidden, ErrCodeHumanOnlyField,
 			"forbidden",
-			"autonomous, create_pr, await_ci, await_copilot_review, merge_pr, vetted, base_branch, model pins, best_of_n, max_capability, mob fields, verify, and assignee can only be set via the UI")
-
-		return
-	}
-
-	if req.BestOfN != nil && !validBestOfN(*req.BestOfN, h.bestOfNMax) {
-		writeError(w, http.StatusBadRequest, ErrCodeBadRequest,
-			"invalid best_of_n", fmt.Sprintf("must be 0 or 2..%d", h.bestOfNMax))
+			"autonomous, create_pr, await_ci, await_copilot_review, merge_pr, vetted, base_branch, model pins, max_capability, mob fields, verify, and assignee can only be set via the UI")
 
 		return
 	}
@@ -708,7 +680,6 @@ func (h *cardHandlers) patchCard(w http.ResponseWriter, r *http.Request) {
 		ModelOrchestrator:  req.ModelOrchestrator,
 		ModelCoder:         req.ModelCoder,
 		ModelReviewer:      req.ModelReviewer,
-		BestOfN:            req.BestOfN,
 		MaxCapability:      req.MaxCapability,
 		MobParticipants:    req.MobParticipants,
 		MobPhases:          req.MobPhases,

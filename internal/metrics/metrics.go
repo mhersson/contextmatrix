@@ -219,7 +219,7 @@ var (
 
 	RunAgents = prometheus.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "contextmatrix_run_agents",
-		Help:    "Agents participating in a card run (mob participants + guests, best-of-N candidates, or 1), by run mode.",
+		Help:    "Agents participating in a card run (mob participants + guests, or 1), by run mode.",
 		Buckets: []float64{1, 2, 3, 4, 5, 6, 8, 10},
 	}, []string{"run_mode"})
 

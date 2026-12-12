@@ -43,7 +43,6 @@ type CardSummary struct {
 	ModelOrchestrator       string              `json:"model_orchestrator,omitempty"`
 	ModelCoder              string              `json:"model_coder,omitempty"`
 	ModelReviewer           string              `json:"model_reviewer,omitempty"`
-	BestOfN                 int                 `json:"best_of_n,omitempty"`
 	MaxCapability           bool                `json:"max_capability,omitempty"`
 	MobParticipants         int                 `json:"mob_participants,omitempty"`
 	MobPhases               []string            `json:"mob_phases,omitempty"`
@@ -108,7 +107,6 @@ func summarizeCard(c *board.Card) *CardSummary {
 		ModelOrchestrator:       c.ModelOrchestrator,
 		ModelCoder:              c.ModelCoder,
 		ModelReviewer:           c.ModelReviewer,
-		BestOfN:                 c.BestOfN,
 		MaxCapability:           c.MaxCapability,
 		MobParticipants:         c.MobParticipants,
 		MobPhases:               c.MobPhases,

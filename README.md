@@ -122,9 +122,6 @@ Each bullet links to the document that covers it in full.
   parks the card instead of failing.
   [Guardrails](docs/running-cards.md#guardrails),
   [Parked cards](docs/running-cards.md#parked-cards)
-- **Best-of-N** - `best_of_n` races N coder models in parallel worktrees; a
-  judge picks the one branch that is pushed.
-  [Best-of-N](docs/running-cards.md#best-of-n)
 - **Mob sessions (A2A)** - `mob_participants` turns chosen phases into
   moderated multi-model discussions over the A2A protocol, with optional
   registered guest agents. [Mob sessions](docs/running-cards.md#mob-sessions)
@@ -236,7 +233,7 @@ run cards unattended in containers, add an agent backend; see
 | [Web UI](docs/web-ui.md)                                                   | Routes, board view, sorting, dashboard, console, chat, images, appearance              |
 | [Playbooks](docs/playbooks.md)                                             | Cross-project runbooks: entries, detail view, storage, API and MCP                     |
 | [MCP integration](docs/mcp.md)                                             | Connecting a client, every MCP tool, slash commands, payload rules                     |
-| [Running cards](docs/running-cards.md)                                     | Run Auto / Run HITL, guardrails, Best-of-N, mob, PR gates, parking, cost               |
+| [Running cards](docs/running-cards.md)                                     | Run Auto / Run HITL, guardrails, mob, PR gates, parking, cost                          |
 | [Agent workflow](docs/agent-workflow.md)                                   | Orchestration model, workflow and task skills, phases, heartbeat, model allocation     |
 | [Remote execution](docs/remote-execution.md)                               | Backend webhook protocol, worker lifecycle, log streaming, kill switch                 |
 | [Model selection](docs/model-selection.md)                                 | Candidate catalog, tiers, pins, favorites, blacklist                                   |

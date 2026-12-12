@@ -269,7 +269,8 @@ export function MetadataUsage({ card, onSubtaskClick }: MetadataUsageProps) {
           )}
           <div className={GRID}>
             {groups.map((g) => {
-              // "judge judge" reads as a stutter: a step named like its role adds nothing.
+              // Usage older versions recorded under role and step "judge" would read
+              // "judge judge": a step named like its role adds nothing.
               const steps = g.steps.map(stepWord).filter((w) => w !== roleWord(g.role));
               return (
                 <Fragment key={g.role || 'other'}>

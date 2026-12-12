@@ -1374,10 +1374,9 @@ livenessProbe:
 
 ## Card Endpoints
 
-Field semantics (states, types, human-only rules, `verify`, mob and
-Best-of-N fields) live in [data-model.md](data-model.md); this section covers
-the wire shapes. The human side of running a card is in
-[running-cards.md](running-cards.md).
+Field semantics (states, types, human-only rules, `verify`, mob fields) live
+in [data-model.md](data-model.md); this section covers the wire shapes. The
+human side of running a card is in [running-cards.md](running-cards.md).
 
 ### Card object
 
@@ -1400,7 +1399,7 @@ omitted when zero or empty; the rest are always present.
 | `assignee?`                                                     | string                  | Multi mode username                                                                                                                                                 |
 | `autonomous`, `vetted`                                          | bool                    | Always present                                                                                                                                                      |
 | `model_orchestrator?`, `model_coder?`, `model_reviewer?`        | string                  | Model pins                                                                                                                                                          |
-| `best_of_n?`, `max_capability?`                                 | int, bool               |                                                                                                                                                                     |
+| `max_capability?`                                               | bool                    |                                                                                                                                                                     |
 | `mob_participants?`, `mob_phases?`, `mob_guests?`               | int, string[], string[] |                                                                                                                                                                     |
 | `verify?`                                                       | object                  | Card-level verify override                                                                                                                                          |
 | `create_pr?`, `await_ci?`, `await_copilot_review?`, `merge_pr?` | bool                    |                                                                                                                                                                     |
@@ -1501,7 +1500,6 @@ Creates a card in the project's first state. Only `title` is required.
   "model_orchestrator": "",
   "model_coder": "",
   "model_reviewer": "",
-  "best_of_n": 0,
   "max_capability": false,
   "mob_participants": 0,
   "mob_phases": [],
@@ -1525,7 +1523,7 @@ names, so only the Jira import sets one.
 **Human-only fields** (403 `HUMAN_ONLY_FIELD` when a non-`human:` caller sets
 any of them, on create and PATCH alike): `autonomous`, `create_pr`,
 `await_ci`, `await_copilot_review`, `merge_pr`, `vetted`, `assignee`,
-`base_branch`, `model_orchestrator`, `model_coder`, `model_reviewer`, `best_of_n`,
+`base_branch`, `model_orchestrator`, `model_coder`, `model_reviewer`,
 `max_capability`, `mob_participants`, `mob_phases`, `mob_guests`, `verify`.
 The check runs before the card is loaded. Presence counts as setting for every
 PATCH field and for the nullable create fields - an agent sending
@@ -1537,7 +1535,7 @@ PATCH field and for the nullable create fields - an agent sending
 
 | Status | Code                                    | When                                                                                                                                                           |
 | ------ | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | `BAD_REQUEST`                           | Bad JSON, empty `title`, a `jira` source, `best_of_n` outside `0` or `2..max_candidates`, invalid mob fields                                                    |
+| 400    | `BAD_REQUEST`                           | Bad JSON, empty `title`, a `jira` source, invalid mob fields                                                                                                   |
 | 400    | `VALIDATION_ERROR`                      | A `skills` name not in `task_skills.dir` (or outside the project's `default_skills`)                                                                           |
 | 403    | `HUMAN_ONLY_FIELD`                      | See above                                                                                                                                                      |
 | 404    | `PROJECT_NOT_FOUND`, `PARENT_NOT_FOUND` |                                                                                                                                                                |
@@ -1561,7 +1559,7 @@ Partial update - only keys present in the body are applied.
 | `skills`                                                                                              | Explicit list or `[]`                                                                                                      |
 | `skills_clear`                                                                                        | `true` resets `skills` to absent (project default) - JSON cannot distinguish an omitted key from `null`                    |
 | `autonomous`, `create_pr`, `await_ci`, `await_copilot_review`, `merge_pr`, `vetted`, `max_capability` | bool                                                                                                                       |
-| `model_orchestrator`, `model_coder`, `model_reviewer`, `best_of_n`, `mob_participants`                | Pins and counts; mob fields are validated against the resulting card                                                       |
+| `model_orchestrator`, `model_coder`, `model_reviewer`, `mob_participants`                             | Pins and counts; mob fields are validated against the resulting card                                                       |
 | `verify`                                                                                              | Replaces the whole object; a zero-value object clears it                                                                   |
 
 A `state` change goes through transition validation, and a card leaving
@@ -1664,8 +1662,6 @@ payload.
   "auth_mode": "multi",
   "task_backend": "agent",
   "favorites": { "complex": ["anthropic/claude-opus-4.8"] },
-  "best_of_n_max": 5,
-  "best_of_n_default": 3,
   "mob_max_participants": 5,
   "mob_default_participants": 3,
   "mob_guest_names": ["laptop"],
@@ -1687,7 +1683,6 @@ payload.
 | `auth_mode`                                        | always          | `multi` or `none`                                                                                  |
 | `task_backend`                                     | full only       | `"agent"` when a task backend is configured, else `""`                                             |
 | `favorites`                                        | full, omitempty | Operator-configured preferred model slugs per tier (pin presets)                                   |
-| `best_of_n_max`, `best_of_n_default`               | full, omitempty | Mirror `best_of_n.max_candidates` / `default_candidates` (defaults 5 and 3)                        |
 | `mob_max_participants`, `mob_default_participants` | full, omitempty | Mirror `mob.max_participants` / `default_participants`                                             |
 | `mob_guest_names`                                  | full, omitempty | Names from the `mob.guests` registry - never URLs or tokens                                        |
 | `knowledge_providers`                              | full, omitempty | Names from `knowledge.providers` - never URLs or tokens                                            |
@@ -1707,7 +1702,7 @@ struct with exactly `theme`, `version`, and `auth_mode`:
 
 ```bash
 curl http://localhost:8080/api/app/config
-# → {"theme":"everforest","version":"v0.42.0","auth_mode":"none","task_backend":"agent","best_of_n_max":5,"best_of_n_default":3,"chat_enabled":false}
+# → {"theme":"everforest","version":"v0.42.0","auth_mode":"none","task_backend":"agent","mob_max_participants":5,"mob_default_participants":3,"mob_execute_checkpoints":true,"chat_enabled":false,"architect_enabled":false,"jira_enabled":false,"boards_repos":[{"name":"boards","shared":false}]}
 ```
 
 ### GET /api/about
@@ -2546,7 +2541,7 @@ When `interactive` is `true`, the container starts in Human-in-the-Loop
 (HITL) mode: the worker begins plan drafting immediately and pauses at its
 built-in gates (plan approval, review decision) for input
 delivered through `/message`. CM forces `interactive` off for autonomous
-cards. Best-of-N and mob settings come from the stored card, not the body.
+cards. Mob settings come from the stored card, not the body.
 
 The run never modifies the card's automation flags: the stored `create_pr`
 value decides whether the worker opens a pull request. The worker pushes its

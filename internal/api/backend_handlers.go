@@ -108,18 +108,10 @@ type backendHandlers struct {
 	// built-in ladder and headroom.
 	selector selectorSettingsReader
 
-	// bestOfN bounds the card-level best_of_n value forwarded to the agent
-	// backend (payload.BestOfN = min(card.BestOfN, bestOfN.MaxCandidates)).
-	// Zero value (MaxCandidates 0) clamps every non-zero card value down to 0,
-	// matching RouterConfig.BestOfN's pre-config.Load-defaults zero-value
-	// contract.
-	bestOfN config.BestOfNConfig
-
 	// mob supplies the trigger-time mob session re-clamp bounds and the guest
 	// registry. The stored card values were validated against the config in
 	// effect at WRITE time; the trigger clamp against the CURRENT config is
-	// authoritative. Zero value (MaxParticipants 0) clamps everything off,
-	// matching bestOfN's zero-value contract.
+	// authoritative. Zero value (MaxParticipants 0) clamps everything off.
 	mob config.MobConfig
 
 	// replayCache guards the backend-callback authentication path against

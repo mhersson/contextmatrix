@@ -147,14 +147,6 @@ func (h *backendHandlers) launch(ctx context.Context, project, id string, opts l
 		TaskSkills:  taskSkills,
 	}
 
-	// Clamp Best-of-N against the configured max - the stored card value can
-	// exceed it if max_candidates was lowered after the card was set, since
-	// the REST create/PATCH validation only checks the max in effect at write
-	// time.
-	if card.BestOfN >= 2 {
-		payload.BestOfN = min(card.BestOfN, h.bestOfN.MaxCandidates)
-	}
-
 	// MaxCapability: copy the card-level flag so the agent backend can
 	// honour it (ignores cost, picks most capable in the tier).
 	payload.MaxCapability = card.MaxCapability

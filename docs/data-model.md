@@ -356,7 +356,6 @@ type Card struct {
     ModelOrchestrator       string            `yaml:"model_orchestrator,omitempty"    json:"model_orchestrator,omitempty"`
     ModelCoder              string            `yaml:"model_coder,omitempty"           json:"model_coder,omitempty"`
     ModelReviewer           string            `yaml:"model_reviewer,omitempty"        json:"model_reviewer,omitempty"`
-    BestOfN                 int               `yaml:"best_of_n,omitempty"             json:"best_of_n,omitempty"`
     MaxCapability           bool              `yaml:"max_capability,omitempty"        json:"max_capability,omitempty"`
     MobParticipants         int               `yaml:"mob_participants,omitempty"      json:"mob_participants,omitempty"`
     MobPhases               []string          `yaml:"mob_phases,omitempty"            json:"mob_phases,omitempty"`
@@ -488,10 +487,11 @@ one card. Empty-agent buckets roll up to the dashboard's `unassigned` label.
 - `role` is the orchestrator role the spend served: the `phase` on
   `report_usage`, falling back to the card's current phase, with `pr_gates`
   and `integrate` collapsed into `gates`. Only `plan`, `execute`, `judge`,
-  `document`, `review` and `gates` name a role; an empty role means the
-  spend is unattributed - written before roles existed, seeded from legacy
-  cumulative usage, or reported under `done`, an unknown phase, or no phase
-  on a card without one. A roled report never merges into that bucket; it
+  `document`, `review` and `gates` name a role (`judge` is a legacy role:
+  usage that older versions recorded still carries it); an empty role means
+  the spend is unattributed - written before roles existed, seeded from legacy
+  cumulative usage, or reported under `done`, an unknown phase, or no phase on
+  a card without one. A roled report never merges into that bucket; it
   opens a new one beside it. `steps` lists the step words (`mob_seat`,
   `mob_moderator`, `gate`, ...) that fed the bucket beyond the primary phase
   call, sorted; `main` and unknown words are not recorded. On a shared board,
@@ -643,16 +643,16 @@ run_status}` of the runnable playbook that owns the card's `autonomous`,
 `create_pr`, `await_ci`, `merge_pr`, `base_branch`; `run_status` set only
 while that run is `running` or `waiting`.
 
-**Agent-managed field** `phase`: the orchestrator's position within a run,
-one of `plan`, `execute`, `judge`, `document`, `review`, `integrate`,
-`pr_gates`, `done`; orthogonal to `state`. `judge` is used only by a Best-of-N
-run to pick a winner before `document`. `pr_gates` waits on the PR's CI and
-Copilot review when `await_ci` / `await_copilot_review` are set. Enum
-validated; the empty string clears it. Settable via `update_card` and REST
-`PATCH`. Any move out of `done` clears it and `pr_url`, so a reopened card's
-next run starts fresh and never gates the finished run's PR (the activity log
-keeps that PR's link); every other state change keeps both, which is how the
-agent resumes a relaunched failed, parked or stalled card.
+**Agent-managed field** `phase`: the orchestrator's position within a run, one
+of `plan`, `execute`, `judge`, `document`, `review`, `integrate`, `pr_gates`,
+`done`; orthogonal to `state`. `judge` is a legacy name: older worker images
+still write it, and no current agent runs anything in it. `pr_gates` waits on
+the PR's CI and Copilot review when `await_ci` / `await_copilot_review` are
+set. Enum validated; the empty string clears it. Settable via `update_card`
+and REST `PATCH`. Any move out of `done` clears it and `pr_url`, so a reopened
+card's next run starts fresh and never gates the finished run's PR (the
+activity log keeps that PR's link); every other state change keeps both, which
+is how the agent resumes a relaunched failed, parked or stalled card.
 
 **Section upsert**: the MCP `update_card` tool accepts
 `upsert_section_heading` plus `upsert_section_content` (both or neither).
@@ -668,8 +668,7 @@ mirrored by `service.PatchCardInput.UpsertSection`.
 others get 403 `HUMAN_ONLY_FIELD`): `vetted`, `assignee`, `autonomous`,
 `create_pr`, `await_ci`, `await_copilot_review`, `merge_pr`, `base_branch`,
 the model pins (`model_orchestrator`, `model_coder`, `model_reviewer`),
-`best_of_n`, `max_capability`, the mob fields, and `verify`. Where each is
-exposed:
+`max_capability`, the mob fields, and `verify`. Where each is exposed:
 
 | Field                              | POST | PATCH | MCP `update_card` |
 | ---------------------------------- | ---- | ----- | ----------------- |
@@ -681,7 +680,6 @@ exposed:
 | `merge_pr`                         | yes  | yes   | no                |
 | `base_branch`                      | yes  | yes   | no                |
 | model pins                         | yes  | yes   | no                |
-| `best_of_n`                        | yes  | yes   | no                |
 | `max_capability`                   | yes  | yes   | no                |
 | mob fields                         | yes  | yes   | no                |
 | `verify`                           | yes  | yes   | no                |
@@ -694,11 +692,6 @@ are nullable on POST: absent falls back to the project's
 explicit value from an agent, including `false` or `0`, is rejected.
 `merge_pr` has no `card_defaults` entry, so absent on POST always means off,
 not a project default.
-`best_of_n` is range-validated for every
-caller to `0` (off) or `2..best_of_n.max_candidates`, else 400
-`BAD_REQUEST`; it is sticky (no per-trigger override), acts only on the agent
-backend, and is zeroed at trigger with a warning when the card's mob session
-covers `execute` and the server allows checkpoints.
 
 ### `max_capability` (optional, bool)
 
@@ -738,13 +731,12 @@ it. See [agent workflow](agent-workflow.md) and
 | `mob_guests`       | names from the `mob.guests` registry; requires `mob_participants >= 2` | `[]` |
 
 With `mob_participants >= 2` an agent-backend run convenes that many internal
-discussion seats in each listed phase; guests add operator-registered
-external participants. Sticky like `best_of_n`. `execute` is accepted at
-write time even while `mob.execute_checkpoints_enabled` is off; that gate
+discussion seats in each listed phase; guests add operator-registered external
+participants. Sticky: there is no per-trigger override. `execute` is accepted
+at write time even while `mob.execute_checkpoints_enabled` is off; that gate
 applies at trigger. PATCH validates the resulting card, so adding a guest is
 checked against the stored participant count. Values are re-clamped against
-the current config at trigger, and the trigger clamp is authoritative. Mob
-coding takes priority over `best_of_n`. See
+the current config at trigger, and the trigger clamp is authoritative. See
 [remote execution](remote-execution.md#mob-sessions).
 
 ### `verify` (optional, `*VerifyConfig`)
@@ -1122,8 +1114,8 @@ What a new top-level card starts with for the human-set automation fields:
 (everything off, `create_pr` on). Inside a present block every field is
 explicit except `create_pr`, whose absence still means `true` - only an
 explicit `false` is persisted, so a hand-written block cannot switch pull
-requests off by omission. `best_of_n`, `mob_guests` and `merge_pr` are never
-project defaults.
+requests off by omission. `mob_guests` and `merge_pr` are never project
+defaults.
 
 Applied by the service at card create for every field the caller left unset:
 the web form pre-fills from it and sends explicit values; MCP `create_card`
