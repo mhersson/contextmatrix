@@ -1963,8 +1963,10 @@ present except `subscription_cost_usd`; `card_count` counts cards with a
 ```
 
 `subscription_cost_usd` is the part of `estimated_cost_usd` from
-subscription-basis buckets: Claude Code's API-equivalent figure for flat-rate
-subscription usage, not billed. It is omitted when zero.
+subscription-basis buckets: the API-equivalent cost of flat-rate subscription
+usage (Claude Code's figure, or an older rate-table estimate), not billed. It
+is omitted when zero. `estimated_cost_usd` leaves out `unpriced` usage, whose
+tokens are still counted.
 
 ### GET /api/projects/{project}/dashboard
 

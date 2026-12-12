@@ -138,7 +138,7 @@ func warnUnpriced(cat map[string]orEntry, slugs []string) {
 			continue
 		}
 
-		slog.Warn("endpoint model has no gateway, Artificial Analysis or token_costs price; card costs for it will report as 0",
+		slog.Warn("endpoint model has no gateway, Artificial Analysis or token_costs price; its card usage will be stored unpriced",
 			"slug", slug, "hint", "add a token_costs entry for this slug, its vendor-stripped name, or one of its gateway aliases")
 	}
 }

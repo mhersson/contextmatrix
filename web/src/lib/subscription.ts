@@ -7,11 +7,14 @@ export const SUBSCRIPTION_TOOLTIP = 'API-equivalent cost, not billed: the Claude
 export const UNPRICED_MARK = '†';
 export const UNPRICED_TOOLTIP = 'Some usage had no price: it is left out of this total';
 
-/** The tooltip of an amount marked * on the dashboard. */
+/** The tooltip of an amount marked *. */
 export const ESTIMATE_TOOLTIP = 'includes costs estimated from a known price';
 
 /** The tooltip of "no price" standing in for an amount. */
 export const NO_PRICE_TOOLTIP = 'no price: includes usage with no provider cost and no known price';
+
+/** The tooltip of "no price" on a bucket whose usage had no price at all. */
+export const NO_PRICE_BUCKET_TOOLTIP = 'no price: no provider cost and no known price';
 
 // The total and the subscription part come from separate float sums; a gap
 // under a micro-dollar is rounding, not metered spend.

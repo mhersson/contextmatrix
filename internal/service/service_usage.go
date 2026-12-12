@@ -280,7 +280,7 @@ func (s *CardService) ReportUsage(ctx context.Context, project, id string, input
 	card.TokenUsage.CacheCreationTokens += input.CacheCreationTokens
 
 	// A reported cost (a gateway's, or Claude Code's figure on a subscription
-	// report) wins; else metered usage is priced from a published rate; else it
+	// report) wins; else metered usage is priced from a known rate; else it
 	// is recorded under the unpriced basis at $0.
 	var deltaCost float64
 

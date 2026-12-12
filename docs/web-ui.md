@@ -76,9 +76,10 @@ Every view updates live from one Server-Sent Events stream per tab
   subtasks' usage had no price, a note under the total says it is left out
   of the total and of any cost cap. A parent whose only usage is in its
   subtasks shows the section whatever that usage cost.
-  Roles come from the phase the agent reports on `report_usage`; buckets written before roles existed, or
-  reported with no phase (chat-driven cards), show as `other`. That spend cannot be
-  re-attributed, so there is no migration.
+  Roles come from the phase the agent reports on `report_usage`; buckets
+  written before roles existed, or reported with no phase (chat-driven cards),
+  show as `other`. That spend cannot be re-attributed, so there is no
+  migration.
 - **Card timers**: while an agent holds a card in a state where work happens
   (not todo, blocked, stalled, done or not planned), its expanded and
   collapsed tiles show a clock icon and the time in the current state. The
@@ -137,7 +138,7 @@ Drag-to-reorder rules:
   rows), a projects table, an activity feed and a top-cards panel. With more
   than one boards repository the projects table and the sidebar group projects
   by repository. The totals keep
-  Claude subscription estimates in: a cost tile's tooltip names that part
+  API-equivalent subscription cost in: a cost tile's tooltip names that part
   ("$X incl. ≈ $Y API-equivalent"), and a cost tile, a model row or a
   top-cards or projects row with a subscription part carries `≈`. Without a
   subscription part, the Cost tile, a model row and a top-cards row mark

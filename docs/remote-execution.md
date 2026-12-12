@@ -964,7 +964,8 @@ any worker implementation, including custom worker images:
   Claude Code's own figure in `actual_cost_usd` when Claude Code reported
   one, and the last-seen windows in `subscription_usage` (see
   [Claude Code cost](#cost)).
-- Pass `model` as the gateway's vendor-prefixed slug, or the bare Claude Code ID (`claude-sonnet-5-5`) on a subscription run. Metered usage of a slug
+- Pass `model` as the gateway's vendor-prefixed slug, or the bare Claude Code
+  ID (`claude-sonnet-5-5`) on a subscription run. Metered usage of a slug
   neither source can price is stored unpriced (`cost_basis: unpriced`, left
   out of the card's cost total), logs a warning, and increments
   `contextmatrix_report_usage_unknown_model_total`.

@@ -2,6 +2,8 @@ import { Fragment } from 'react';
 import type { Card, UsageBucket } from '../../../types';
 import { formatCost, formatTokens } from '../../../lib/format';
 import {
+  ESTIMATE_TOOLTIP,
+  NO_PRICE_BUCKET_TOOLTIP,
   SUBSCRIPTION_TOOLTIP,
   bucketHasUsage,
   cardTotalText,
@@ -39,8 +41,6 @@ const STEP_WORD: Record<string, string> = {
   verify_propose: 'verify',
 };
 
-const ESTIMATE_TITLE = 'includes costs estimated from a known price';
-const NO_PRICE_TITLE = 'no price: no provider cost and no known price';
 
 const COST_SOURCE_WORD: Record<UsageBucket['cost_source'], string> = {
   actual: 'actual provider cost',
@@ -83,7 +83,7 @@ function bucketsEstimated(buckets: UsageBucket[]): boolean {
   return buckets.some((b) => b.cost_source === 'estimated');
 }
 
-/** Published-price estimates only: older subscription buckets are estimated too, but carry their own mark. */
+/** Known-price estimates only: older subscription buckets are estimated too, but carry their own mark. */
 function meteredEstimated(buckets: UsageBucket[]): boolean {
   return bucketsEstimated(buckets.filter((b) => !isSubscriptionBucket(b)));
 }
@@ -106,7 +106,7 @@ function share(cost: number, total: number): string {
 function SumAmount({ buckets, cost }: { buckets: UsageBucket[]; cost: number }) {
   if (allUnpriced(buckets)) {
     return (
-      <span className="bf-usage-amt" title={NO_PRICE_TITLE}>
+      <span className="bf-usage-amt" title={NO_PRICE_BUCKET_TOOLTIP}>
         <NoPrice />
       </span>
     );
@@ -148,7 +148,7 @@ function BucketRow({ bucket: b, indent = false }: { bucket: UsageBucket; indent?
           {formatCost(b.cost_usd)}≈
         </span>
       ) : isUnpricedBucket(b) ? (
-        <span className="text-right" title={`${counts} · ${NO_PRICE_TITLE}`}>
+        <span className="text-right" title={`${counts} · ${NO_PRICE_BUCKET_TOOLTIP}`}>
           <NoPrice />
         </span>
       ) : (
@@ -164,8 +164,8 @@ function BucketRow({ bucket: b, indent = false }: { bucket: UsageBucket; indent?
 /**
  * Info-rail section answering "how much did this card cost, and where did it
  * go": the total including subtasks, a cost bar and legend split by role,
- * this card's buckets grouped under role headers, then one block per costed
- * subtask. A header shows a subtotal only over two or more rows; a single
+ * this card's buckets grouped under role headers, then one block per subtask
+ * with usage. A header shows a subtotal only over two or more rows; a single
  * row already carries the amount in the same column. Color means role and
  * nothing else. Usage with no price reads "no price" and stays out of every
  * amount and share; the bar draws only shares that cost something. Renders
@@ -247,11 +247,11 @@ export function MetadataUsage({ card, onSubtaskClick }: MetadataUsageProps) {
           <span className="truncate font-semibold">{totalLabel}</span>
           <span aria-hidden="true" />
           {totalUnpriced ? (
-            <span className="text-right" title={NO_PRICE_TITLE}>
+            <span className="text-right" title={NO_PRICE_BUCKET_TOOLTIP}>
               <NoPrice />
             </span>
           ) : (
-            <span className="text-right tabular-nums font-semibold" title={hasEstimates ? ESTIMATE_TITLE : undefined}>
+            <span className="text-right tabular-nums font-semibold" title={hasEstimates ? ESTIMATE_TOOLTIP : undefined}>
               {formatCost(total)}
               {hasEstimates ? '*' : ''}
             </span>
@@ -263,7 +263,7 @@ export function MetadataUsage({ card, onSubtaskClick }: MetadataUsageProps) {
           <span className="font-semibold">{totalLabel}</span>
           <span
             className="ml-auto text-right tabular-nums font-semibold"
-            title={hasEstimates ? `${SUBSCRIPTION_TOOLTIP}\n* ${ESTIMATE_TITLE}` : SUBSCRIPTION_TOOLTIP}
+            title={hasEstimates ? `${SUBSCRIPTION_TOOLTIP}\n* ${ESTIMATE_TOOLTIP}` : SUBSCRIPTION_TOOLTIP}
           >
             {totalText}
           </span>
@@ -299,7 +299,7 @@ export function MetadataUsage({ card, onSubtaskClick }: MetadataUsageProps) {
                 />
                 <span className="text-[var(--grey2)]">{s.word}</span>
                 {s.unpriced ? (
-                  <span title={NO_PRICE_TITLE}>
+                  <span title={NO_PRICE_BUCKET_TOOLTIP}>
                     <NoPrice />
                   </span>
                 ) : (
