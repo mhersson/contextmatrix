@@ -15,8 +15,9 @@ import (
 // does not size.
 const defaultClaudeCodeWindow = 1_000_000
 
-// claudeCodeContextWindow is the window of a well-formed Claude Code ID, 0 for
-// any other name. Only exact IDs match: a window lookup resolves no names.
+// claudeCodeContextWindow is the window of a Claude Code alias or well-formed
+// ID, 0 for any other name. Only exact IDs match: a window lookup resolves no
+// names.
 func claudeCodeContextWindow(name string) int {
 	if id, ok := selection.ClaudeCodeModelID(name); ok && id == name {
 		return defaultClaudeCodeWindow

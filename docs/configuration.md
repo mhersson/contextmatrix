@@ -126,6 +126,12 @@ Exceptions to the rule:
 
 `CONTEXTMATRIX_CLAUDE_CODE_BACKENDS` takes a comma-separated list.
 
+`claude_code.default_model` takes a Claude Code alias (`opus`, `sonnet`,
+`haiku`, `fable`) or a canonical Claude Code model ID such as
+`claude-sonnet-5-5`. Older ContextMatrix binaries accept only a canonical ID
+and refuse to start with an alias there, so keep a canonical ID in a config an
+older binary also reads.
+
 Booleans accept `true`, `false`, `1`, `0`. A malformed boolean, integer, or
 chat duration is logged and ignored, keeping the file value; other malformed
 values fail validation at startup.

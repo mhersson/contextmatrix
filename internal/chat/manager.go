@@ -1988,7 +1988,7 @@ func (m *Manager) wakeConsumer(sessionID string) {
 
 // coldPrep gathers the inputs needed by Backend.StartChat for a cold open on
 // mode, which falls back to the kind's effective mode when no longer usable,
-// and returns the resolved mode. The stored model maps onto its catalog.
+// and returns the resolved mode. The stored model is mapped by startModel.
 func (m *Manager) coldPrep(ctx context.Context, sess Session, mode llmchannel.Mode) (StartChatOpts, llmchannel.Mode, error) {
 	endpoint, mode := m.endpointFor(sess.Kind, mode)
 
@@ -2100,7 +2100,8 @@ func (m *Manager) endpointFor(kind SessionKind, recorded llmchannel.Mode) (*prot
 }
 
 // startModel picks a start's model from the stored one. A claude_code start
-// maps it onto the Claude Code catalog, empty taking claude_code.default_model.
+// maps it to a Claude Code alias or ID, empty or unmappable taking
+// claude_code.default_model.
 // An endpoint start maps it only when the session last ran on claude_code, so
 // an endpoint that serves bare Claude IDs keeps them; empty takes the
 // backend's default.

@@ -13,8 +13,8 @@ repository) is the **algorithm**: it makes every pick. Nothing in this
 repository selects a model for a card run.
 
 Chat sessions are out of scope: a chat receives a single model choice
-validated against the served catalog (the Claude Code catalog when it starts
-on Claude Code, by form alone while there is none), never a selection payload.
+validated against the served catalog (by form alone, as a Claude Code alias or
+ID, when it starts on Claude Code), never a selection payload.
 
 ## Steering the selector
 
@@ -416,15 +416,17 @@ is no Claude Code catalog.
   subscription accepts it fails its runs until the agent reports it incapable
   and it is blacklisted.
 
-Catalog membership is the candidates that clear the quality floor. Without a
-catalog (no `backends.agent.aa_api_key`, or before the first refresh) the chat
-picker offers `claude_code.default_model` alone, a chat start or run model is
-checked by its form only, and a stale slug that maps to a well-formed ID runs
-as mapped. With a catalog, a chat start outside it is refused and a run's model
-outside it falls back to `claude_code.default_model`. The configured
-`claude_code.default_model` is always accepted, and the picker lists it when
-the catalog lacks it. Favorites and the blacklist map by form only, catalog or
-not.
+Catalog membership is the candidates that clear the quality floor. It feeds
+the selection and the chat picker, never a model check. Without a catalog (no
+`backends.agent.aa_api_key`, or before the first refresh) the chat picker
+offers `claude_code.default_model` alone; with one, the picker lists
+`claude_code.default_model` when the catalog lacks it. A chat start or run
+model is checked by its form only, catalog or not: an alias (`opus`, `sonnet`,
+`haiku`, `fable`) passes as is, and a slug that maps to a well-formed ID runs as
+mapped. The chat picker and the architect start size an alias at 1,000,000
+tokens. A model that maps to neither is
+refused at chat start and falls back to `claude_code.default_model` on a run.
+Favorites and the blacklist map by form only.
 
 A trigger whose agent runs in `claude_code` mode (see
 [remote execution](remote-execution.md#claude-code-subscription-mode))
@@ -433,9 +435,9 @@ changes four inputs:
 | Input                    | In `claude_code` mode                                                                                                                                 |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `selection.candidates`   | The Claude Code catalog instead of the served one.                                                                                                    |
-| `selection.favorites`    | Each rule's slugs mapped to Claude Code IDs (`anthropic/claude-sonnet-5.5` becomes `claude-sonnet-5-5`); a slug without one is dropped, and so is a rule left empty. |
-| `selection.blacklist`    | Each slug mapped to its Claude Code ID the same way; a slug without one is dropped.                                                                   |
-| `model`                  | `backends.agent.default_model` mapped to its Claude Code ID, else `claude_code.default_model` (also when a built catalog lacks the ID).               |
+| `selection.favorites`    | Each rule's slugs mapped to Claude Code IDs (`anthropic/claude-sonnet-5.5` becomes `claude-sonnet-5-5`, an alias stays as is); a slug that maps to neither is dropped, and so is a rule left empty. |
+| `selection.blacklist`    | Each slug mapped the same way; a slug that maps to neither is dropped.                                                                                |
+| `model`                  | `backends.agent.default_model` mapped to a Claude Code alias or ID by form alone, else `claude_code.default_model`.                                   |
 
 The tier ladders and the price headroom ship unchanged. A
 subscription bills nothing per token, but the price band still runs on the AA
@@ -458,7 +460,7 @@ is configured (see [Builder modes](#builder-modes)):
 | --------------- | ---------------------------------------------------------------------------------------- |
 | `candidates`    | the cached catalog, cloned per trigger (the [Claude Code catalog](#the-claude-code-catalog) in `claude_code` mode) |
 | `favorites`     | operator tier preferences, global merged with project                                    |
-| `blacklist`     | slugs reported incapable (from `ops.db`), mapped to Claude Code IDs in `claude_code` mode |
+| `blacklist`     | slugs reported incapable (from `ops.db`), mapped to Claude Code aliases or IDs in `claude_code` mode |
 | `tier_bars`     | the per-role quality ladders saved on the admin page; absent when none is saved, which the agent reads as its built-in ladder |
 
 Each `CandidateModel` carries:
@@ -895,7 +897,7 @@ overrides; this table maps the knobs to their effect on selection.
 | `llm_endpoint.type`                  | `openrouter`         | Selects the catalog leg and the wire dialect                            |
 | `llm_endpoint.reasoning_effort`      | unset                | The reasoning effort the gateway pins for its OpenAI models (`openai` leg only); the join prefers the AA row carrying it for OpenAI families and ignores it for other creators. Env `CONTEXTMATRIX_LLM_ENDPOINT_REASONING_EFFORT` |
 | `claude_code.oauth_token`            | unset                | With `backends.agent.aa_api_key` set, adds the [Claude Code catalog](#the-claude-code-catalog), which `claude_code` triggers carry instead of the served one |
-| `claude_code.default_model`          | `claude-sonnet-5-5`  | The `model` of a `claude_code` trigger when `backends.agent.default_model` maps to no Claude Code ID, or to one outside a built Claude Code catalog |
+| `claude_code.default_model`          | `claude-sonnet-5-5`  | An alias or a canonical Claude Code ID; the `model` of a `claude_code` trigger when `backends.agent.default_model` maps to no Claude Code alias or ID |
 | Price headroom (admin page, stored in `ops.db`) | 1.5        | Width of the price band; edited on the Model selection admin page with the ladders; travels as `selection.price_headroom` |
 | Tier ladders (admin page, stored in `ops.db`) | built-in ladder (0.50 / 0.76 / 0.82 / 0.90) for both roles | Per-role quality bars; edited on the Model selection admin page, never in a config file; travel as `selection.tier_bars` |
 

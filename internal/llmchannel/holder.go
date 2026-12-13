@@ -56,14 +56,6 @@ type Config struct {
 	Supported    []Kind                // claude_code.backends
 	DefaultModel string                // claude_code.default_model
 	Effort       string                // claude_code.effort; "" sends no --effort
-	Catalog      ClaudeCodeCatalog     // nil, or a catalog that is not built, checks IDs by form only
-}
-
-// ClaudeCodeCatalog reports membership in the built Claude Code catalog.
-// Implemented by *modelcatalog.Builder; built is false while there is no
-// catalog.
-type ClaudeCodeCatalog interface {
-	ClaudeCodeKnown(id string) (known, built bool)
 }
 
 // Holder is the runtime-switchable channel state.
@@ -259,23 +251,17 @@ func (h *Holder) EndpointFor(kind Kind, recorded Mode) (*protocol.LLMEndpoint, M
 	return &ep, m
 }
 
-// ResolveModel maps a model name onto the mode's catalog. claude_code takes
-// the mapped Claude Code ID, else the default; once a catalog is built, an ID
-// outside it also falls back to the default. endpoint replaces a bare
-// Claude Code ID with endpointDefault by form alone: its only caller reopens a
-// session recorded under claude_code.
+// ResolveModel maps a model name onto the mode. claude_code takes the
+// Claude Code alias or ID selection.ClaudeCodeModelID makes of it, checked by
+// form only, else the default. endpoint replaces a bare alias or Claude Code
+// ID with endpointDefault: its only caller reopens a session recorded under
+// claude_code.
 func (h *Holder) ResolveModel(mode Mode, model, endpointDefault string) string {
 	id, ok := selection.ClaudeCodeModelID(model)
 
 	if mode == ModeClaudeCode {
 		if !ok {
 			return h.cfg.DefaultModel
-		}
-
-		if h.cfg.Catalog != nil {
-			if known, built := h.cfg.Catalog.ClaudeCodeKnown(id); built && !known {
-				return h.cfg.DefaultModel
-			}
 		}
 
 		return id

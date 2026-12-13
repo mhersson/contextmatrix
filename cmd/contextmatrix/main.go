@@ -520,7 +520,6 @@ func main() {
 		Supported:    cfg.ClaudeCode.Backends,
 		DefaultModel: cfg.ClaudeCode.DefaultModel,
 		Effort:       cfg.ClaudeCode.Effort,
-		Catalog:      catalogBuilder,
 	}, opStore, bus)
 	if err != nil {
 		slog.Error("failed to init llm channel", "error", err)
@@ -595,7 +594,7 @@ func main() {
 
 	// Chat: manager + SSE hub + idle reaper + warm-idle grace timer. The chat
 	// store is the shared operational store (opStore) opened above.
-	// ContextWindow is nil-receiver safe: a deployment without a catalog sends a window only for Claude Code IDs.
+	// ContextWindow is nil-receiver safe: a deployment without a catalog sends a window only for Claude Code aliases and IDs.
 	attn := attention.New(bus)
 
 	chatMgr, chatHub, chatCleanup, chatWorkerAPIKey := wireChat(ctx, cfg, svc, opStore, catalogBuilder.ContextWindow, llmChannel, llmChannel, attn.Notify)

@@ -152,8 +152,8 @@ func TestBuilder_ClaudeCodeRate(t *testing.T) {
 	})
 }
 
-// A well-formed Claude Code ID the served catalog lacks takes the default
-// window; a served entry wins, and other names resolve nothing.
+// A Claude Code alias or well-formed ID the served catalog lacks takes the
+// default window; a served entry wins, and other names resolve nothing.
 func TestContextWindow_FallsBackForClaudeCodeIDs(t *testing.T) {
 	t.Parallel()
 
@@ -182,6 +182,12 @@ func TestContextWindow_FallsBackForClaudeCodeIDs(t *testing.T) {
 		{"served non-claude model", served, "z-ai/glm-5.2", 131072},
 		{"well-formed id the catalog never lists", served, "claude-fable-5-5", 1_000_000},
 		{"dotted anthropic slug is not an id", served, "anthropic/claude-opus-5.5", 0},
+		{"no catalog, alias opus", noCatalog, "opus", 1_000_000},
+		{"no catalog, alias sonnet", noCatalog, "sonnet", 1_000_000},
+		{"served, alias haiku", served, "haiku", 1_000_000},
+		{"served, alias fable", served, "fable", 1_000_000},
+		{"capitalised alias", served, "Opus", 0},
+		{"context suffix", noCatalog, "claude-opus-4-7[1m]", 0},
 	}
 
 	for _, tt := range tests {

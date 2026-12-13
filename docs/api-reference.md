@@ -287,7 +287,7 @@ the request's `request_id`.
 | `CHAT_KIND_UNAVAILABLE`       | 409     | No backend is configured for the chat session's kind (for example no architect backend for a blueprint)                                                                                    |
 | `BLUEPRINT_NOT_FOUND`         | 404     | Chat session is not a blueprint, or the architect answered 404 for the blueprint, artifact or route                                                                                        |
 | `INVALID_CHAT_INPUT`          | 400     | Chat session input rejected (for example a negative `cost_cap_usd`); the reason is in `details`                                                                                            |
-| `INVALID_MODEL`               | 400     | Chat `model` not in the active model source                                                                                                                                                |
+| `INVALID_MODEL`               | 400     | Chat `model` not in the active model source (on Claude Code: not an alias or ID)                                                                                                           |
 | `TOO_MANY_CHATS`              | 429     | `chat.max_concurrent` reached, or 32 subscribers already on one chat stream                                                                                                                |
 | `TOO_MANY_SUBSCRIBERS`        | 429     | 128 concurrent `GET /api/events` subscribers already connected                                                                                                                             |
 | `WORKER_CONFLICT`             | 409     | Card already queued or running: a run trigger, or a delete of an unfinished card while the worker is live                                                                                  |
@@ -885,9 +885,9 @@ not included - they are per `.board.yaml` and merged at trigger time.
 does: `claude_code` while the LLM channel is `claude_code` and the agent is in
 `claude_code.backends`, else `endpoint`. For `claude_code` the candidates are
 the Claude Code catalog (catalog IDs, empty `creator`), the favorites and the
-blacklist are mapped to Claude Code IDs (a slug without one is dropped, and so
-is a favorite rule left empty), the stats count Claude Code IDs as served, and
-`reasoning_effort` is empty.
+blacklist are mapped to Claude Code aliases or IDs (a slug that maps to
+neither is dropped, and so is a favorite rule left empty), the stats count
+Claude Code IDs as served, and `reasoning_effort` is empty.
 
 `price_source` says where the candidate's price came from (`gateway`, `aa`,
 `token_costs`, `none`); `scored_from` is the AA slug an automatic join scored
@@ -3014,14 +3014,15 @@ minimum). An empty `title` is filled from the first user message; `project`
 may be empty for cross-project chats; `model` defaults to
 `backends.chat.default_model` (`claude_code.default_model` while new chats
 start in `claude_code` mode) and is forwarded to the container on every cold
-open. A `claude_code` open maps it onto the Claude Code catalog; an endpoint
+open. A `claude_code` open maps it to a Claude Code alias or ID; an endpoint
 open maps it only when the session last ran on `claude_code`, so a bare Claude
-Code ID then becomes the backend default, with or without a catalog.
+Code alias or ID then becomes the backend default.
 
 Model validation follows the mode the session's kind starts in. In
-`claude_code` mode `model` must map to a well-formed Claude Code ID (stored as
-that ID); once a Claude Code catalog is built it must also be in the catalog,
-except `claude_code.default_model`, which is always accepted. Otherwise it
+`claude_code` mode `model` must be a Claude Code alias (`opus`, `sonnet`,
+`haiku`, `fable`, stored as is) or map to a well-formed Claude Code ID (stored
+as that ID), checked by form alone: a model outside the Claude Code catalog is
+accepted. Otherwise it
 follows the active source (see `GET /api/chats/models`): in `endpoint` mode
 `model` must be in the endpoint's served list, in `openrouter` mode in CM's
 vendor-screened catalog. An unknown model is 400 `INVALID_MODEL`, and an

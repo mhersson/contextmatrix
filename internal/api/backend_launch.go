@@ -233,12 +233,6 @@ func (h *backendHandlers) chooseModel(ctx context.Context, project, id string, p
 	// The mode is resolved once so endpoint, catalog, favorites and model agree.
 	mode := h.llmChannel.Effective(config.BackendNameAgent)
 	if mode == llmchannel.ModeClaudeCode {
-		// ResolveModel reads the built catalog without refreshing it, so warm
-		// it first or the first launch after a restart skips the fallback.
-		if h.catalog != nil {
-			_ = h.catalog.ClaudeCodeCandidates(ctx)
-		}
-
 		choice.model = h.llmChannel.ResolveModel(mode, choice.model, choice.model)
 	}
 

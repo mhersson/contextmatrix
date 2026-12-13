@@ -2353,19 +2353,11 @@ func TestCreateChat_Unattended(t *testing.T) {
 func chatChannel(t *testing.T, mode llmchannel.Mode, supported ...string) *llmchannel.Holder {
 	t.Helper()
 
-	return chatChannelWith(t, nil, mode, supported...)
-}
-
-// chatChannelWith is chatChannel over a Claude Code catalog.
-func chatChannelWith(t *testing.T, cat llmchannel.ClaudeCodeCatalog, mode llmchannel.Mode, supported ...string) *llmchannel.Holder {
-	t.Helper()
-
 	h, err := llmchannel.New(context.Background(), llmchannel.Config{
 		Endpoint:     gatewayEndpoint(),
 		OAuthToken:   "tok",
 		Supported:    supported,
 		DefaultModel: "claude-sonnet-5-5",
-		Catalog:      cat,
 	}, llmchanneltest.Store{}, events.NewBus())
 	require.NoError(t, err)
 	require.NoError(t, h.Set(context.Background(), mode, "human:test"))
@@ -2378,12 +2370,6 @@ func chatChannelWith(t *testing.T, cat llmchannel.ClaudeCodeCatalog, mode llmcha
 type stubClaudeCatalog struct {
 	built   bool
 	windows map[string]int
-}
-
-func (c stubClaudeCatalog) ClaudeCodeKnown(id string) (known, built bool) {
-	_, known = c.windows[id]
-
-	return known, c.built
 }
 
 func (c stubClaudeCatalog) ClaudeCodeCandidates(context.Context) []protocol.CandidateModel {
@@ -2459,7 +2445,7 @@ func TestChatsModels_ClaudeCodeSource(t *testing.T) {
 					return []chatModelEntry{{ID: "deepseek/deepseek-v4-flash"}}
 				},
 				priced:        func(m string) bool { return m == "claude-sonnet-5-5" },
-				llmChannel:    chatChannelWith(t, fableCatalog, llmchannel.ModeClaudeCode, tt.supported...),
+				llmChannel:    chatChannel(t, llmchannel.ModeClaudeCode, tt.supported...),
 				claudeCatalog: fableCatalog,
 			}
 
@@ -2501,7 +2487,7 @@ func TestChatsModels_ClaudeCodeListsDefaultOutsideCatalog(t *testing.T) {
 	t.Parallel()
 
 	h := &chatHandlers{
-		llmChannel:    chatChannelWith(t, noDefaultCatalog, llmchannel.ModeClaudeCode, config.BackendNameChat),
+		llmChannel:    chatChannel(t, llmchannel.ModeClaudeCode, config.BackendNameChat),
 		claudeCatalog: noDefaultCatalog,
 	}
 
@@ -2608,7 +2594,7 @@ func TestChatsModels_KindArchitect(t *testing.T) {
 				servedModels: func(context.Context) []chatModelEntry {
 					return []chatModelEntry{{ID: "deepseek/deepseek-v4-flash"}}
 				},
-				llmChannel:    chatChannelWith(t, fableCatalog, llmchannel.ModeClaudeCode, tt.supported...),
+				llmChannel:    chatChannel(t, llmchannel.ModeClaudeCode, tt.supported...),
 				claudeCatalog: fableCatalog,
 			}
 
@@ -2651,21 +2637,24 @@ func TestCreateChat_ValidatesClaudeCodeModelID(t *testing.T) {
 
 	tests := []struct {
 		name      string
-		catalog   stubClaudeCatalog
 		model     string
 		wantCode  int
 		wantModel string
 	}{
-		{name: "openrouter slug", catalog: fableCatalog, model: "deepseek/deepseek-v4-flash", wantCode: http.StatusBadRequest},
-		{name: "empty model", catalog: fableCatalog, model: "", wantCode: http.StatusCreated, wantModel: "claude-sonnet-5-5"},
-		{name: "catalog id", catalog: fableCatalog, model: "claude-opus-5-5", wantCode: http.StatusCreated, wantModel: "claude-opus-5-5"},
-		{name: "catalog fable slug", catalog: fableCatalog, model: "anthropic/claude-fable-5.2", wantCode: http.StatusCreated, wantModel: "claude-fable-5-2"},
-		{name: "well-formed outside catalog", catalog: fableCatalog, model: "anthropic/claude-haiku-5.5", wantCode: http.StatusBadRequest},
-		{name: "default outside a built catalog", catalog: noDefaultCatalog, model: "", wantCode: http.StatusCreated, wantModel: "claude-sonnet-5-5"},
-		{name: "explicit default outside a built catalog", catalog: noDefaultCatalog, model: "claude-sonnet-5-5", wantCode: http.StatusCreated, wantModel: "claude-sonnet-5-5"},
-		{name: "other id outside a built catalog", catalog: noDefaultCatalog, model: "claude-haiku-5-5", wantCode: http.StatusBadRequest},
-		{name: "no catalog: openrouter slug", model: "deepseek/deepseek-v4-flash", wantCode: http.StatusBadRequest},
-		{name: "no catalog: any well-formed id", model: "anthropic/claude-haiku-5.5", wantCode: http.StatusCreated, wantModel: "claude-haiku-5-5"},
+		{name: "openrouter slug", model: "deepseek/deepseek-v4-flash", wantCode: http.StatusBadRequest},
+		{name: "empty model", model: "", wantCode: http.StatusCreated, wantModel: "claude-sonnet-5-5"},
+		{name: "catalog id", model: "claude-opus-5-5", wantCode: http.StatusCreated, wantModel: "claude-opus-5-5"},
+		{name: "catalog fable slug", model: "anthropic/claude-fable-5.2", wantCode: http.StatusCreated, wantModel: "claude-fable-5-2"},
+		{name: "slug outside the catalog", model: "anthropic/claude-haiku-5.5", wantCode: http.StatusCreated, wantModel: "claude-haiku-5-5"},
+		{name: "id outside the catalog", model: "claude-haiku-5-5", wantCode: http.StatusCreated, wantModel: "claude-haiku-5-5"},
+		{name: "alias opus", model: "opus", wantCode: http.StatusCreated, wantModel: "opus"},
+		{name: "alias sonnet", model: "sonnet", wantCode: http.StatusCreated, wantModel: "sonnet"},
+		{name: "alias haiku", model: "haiku", wantCode: http.StatusCreated, wantModel: "haiku"},
+		{name: "alias fable", model: "fable", wantCode: http.StatusCreated, wantModel: "fable"},
+		{name: "bare prefix", model: "claude-", wantCode: http.StatusBadRequest},
+		{name: "capitalised alias", model: "Opus", wantCode: http.StatusBadRequest},
+		{name: "slugged alias", model: "anthropic/opus", wantCode: http.StatusBadRequest},
+		{name: "context suffix", model: "claude-opus-4-7[1m]", wantCode: http.StatusBadRequest},
 	}
 
 	for _, tt := range tests {
@@ -2675,8 +2664,8 @@ func TestCreateChat_ValidatesClaudeCodeModelID(t *testing.T) {
 			opts := openRouterFixtureOpts()
 			opts.chatBackendCfg.DefaultModel = "anthropic/claude-opus-5.5"
 			opts.validateModel = func(_ context.Context, slug string) bool { return slug == "deepseek/deepseek-v4-flash" }
-			opts.llmChannel = chatChannelWith(t, tt.catalog, llmchannel.ModeClaudeCode, config.BackendNameChat)
-			opts.claudeCatalog = tt.catalog
+			opts.llmChannel = chatChannel(t, llmchannel.ModeClaudeCode, config.BackendNameChat)
+			opts.claudeCatalog = fableCatalog
 			mux, _ := newChatFixture(t, opts)
 
 			body, err := json.Marshal(map[string]string{"title": "t", "project": "alpha", "model": tt.model})

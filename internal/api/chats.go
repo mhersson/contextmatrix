@@ -126,11 +126,11 @@ type chatHandlers struct {
 	// SSE of architect sessions; nil when no architect is configured.
 	live *blueprintLive
 	// llmChannel puts the picker on the Claude Code catalog while new chats
-	// start in claude_code mode, and checks a new session's model against it
-	// while its kind starts there. Required.
+	// start in claude_code mode, and maps a new session's model to a Claude
+	// Code alias or ID while its kind starts there. Required.
 	llmChannel LLMChannelResolver
-	// claudeCatalog lists the Claude Code picker and gates chat start once a
-	// catalog is built; nil or unbuilt means form-only checks.
+	// claudeCatalog lists and sizes the Claude Code picker; nil or unbuilt
+	// offers claude_code.default_model alone.
 	claudeCatalog ClaudeCodeCatalog
 }
 
@@ -269,7 +269,7 @@ func (h *chatHandlers) startMode(kind chat.SessionKind) llmchannel.Mode {
 
 // isArchitectDefault reports whether model is the architect backend's own
 // default, which the picker seeds and the backend already accepts, so it skips
-// catalog validation exactly as an omitted model does.
+// the model check exactly as an omitted model does.
 func (h *chatHandlers) isArchitectDefault(kind chat.SessionKind, model string) bool {
 	return kind == chat.KindArchitect && h.architectDefault != "" && model == h.architectDefault
 }
@@ -313,8 +313,8 @@ func (h *chatHandlers) createChat(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if model != "" && !h.isArchitectDefault(kind, model) {
-			if !h.claudeCodeModelAllowed(model) {
-				writeError(w, http.StatusBadRequest, ErrCodeInvalidModel, "model not in catalog", model)
+			if _, ok := selection.ClaudeCodeModelID(model); !ok {
+				writeError(w, http.StatusBadRequest, ErrCodeInvalidModel, "not a Claude Code model", model)
 
 				return
 			}
@@ -510,28 +510,6 @@ func (h *chatHandlers) listModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, response{
 		Source: "endpoint", Models: []chatModelEntry{}, Default: "", ArchitectDefault: h.architectDefault,
 	})
-}
-
-// claudeCodeModelAllowed is the chat-start check for a claude_code model: a
-// well-formed ID, and a member of the catalog once one is built.
-func (h *chatHandlers) claudeCodeModelAllowed(model string) bool {
-	id, ok := selection.ClaudeCodeModelID(model)
-	if !ok {
-		return false
-	}
-
-	if h.claudeCatalog == nil {
-		return true
-	}
-
-	// The configured default is always a valid choice.
-	if id == h.llmChannel.ResolveModel(llmchannel.ModeClaudeCode, "", "") {
-		return true
-	}
-
-	known, built := h.claudeCatalog.ClaudeCodeKnown(id)
-
-	return known || !built
 }
 
 // claudeCodeModels is the claude_code picker: the catalog plus def, or def
