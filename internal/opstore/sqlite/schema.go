@@ -17,11 +17,12 @@ const schemaVersion = 6
 
 // ensureSchema creates every operational table if absent. There is no
 // migration ledger: columns added to an existing table are grown by
-// addColumnIfMissing, and a newer database is refused. One ops.db holds the chat schema (sessions,
-// messages, cost archive), the model blacklist, the selector tier ladders and
-// price headroom, and the Jira writeback outbox. A database an older binary
-// wrote may also hold model_outcomes, which nothing reads; it is never
-// dropped, so a rollback to that binary still finds its rows.
+// addColumnIfMissing, and a newer database is refused. One ops.db holds the
+// chat schema (sessions, messages, cost archive), the model blacklist, the
+// selector tier ladders and price headroom, the model rows, and the Jira
+// writeback outbox. A database an older binary wrote may also hold
+// model_outcomes, which nothing reads; it is never dropped, so a rollback to
+// that binary still finds its rows.
 func ensureSchema(ctx context.Context, db *sql.DB) error {
 	var current int
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
@@ -241,6 +242,16 @@ func ensureSchema(ctx context.Context, db *sql.DB) error {
 		)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_sentinel_revision_open
 			ON sentinel_heals(project) WHERE kind = 'revision' AND stage = 'revise'`,
+		`CREATE TABLE IF NOT EXISTS model_rows (
+			project    TEXT NOT NULL DEFAULT '',  -- '' = global
+			channel    TEXT NOT NULL,
+			role       TEXT NOT NULL,
+			models     TEXT NOT NULL,             -- JSON array, operator order
+			effort     TEXT NOT NULL DEFAULT '',
+			updated_at INTEGER NOT NULL,
+			updated_by TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (project, channel, role)
+		)`,
 	}
 
 	for _, s := range stmts {

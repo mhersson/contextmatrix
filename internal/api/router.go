@@ -228,6 +228,14 @@ type RouterConfig struct {
 	// (slug-only, trigger path) so neither consumer widens the other's
 	// interface; in main.go both are the same opstore handle.
 	BlacklistAdmin blacklistAdminStore
+	// ModelRows backs the global rows (GET /api/admin/model-rows,
+	// PUT /api/admin/model-rows/{channel}) and a project's
+	// (GET and PUT /api/projects/{project}/model-rows); the routes are
+	// registered only when it is set. The puts check a new endpoint entry
+	// against ModelLister and ModelBlacklistEntries. ModelRowsConfig is what
+	// the routes report.
+	ModelRows       modelRowsStore
+	ModelRowsConfig ModelRowsConfig
 
 	// SelectorAdmin supplies the stored per-role tier ladders and the price
 	// headroom: read on every agent trigger (SelectionContext.TierBars and
@@ -257,12 +265,23 @@ type RouterConfig struct {
 	// ServedModelsSource labels ServedModels for GET /api/models: "openrouter"
 	// or "endpoint". Empty when ServedModels is nil.
 	ServedModelsSource string
+	// ModelLister backs GET /api/models?channel: the endpoint list and the
+	// Claude Code list. A nil value or a nil receiver means no catalog: the
+	// endpoint list is then unavailable.
+	ModelLister modelLister
+	// ModelBlacklistEntries supplies the blacklist flags and reasons on the
+	// endpoint list (best-effort) and the model-rows puts' check of a new
+	// endpoint entry (a read failure fails that put).
+	ModelBlacklistEntries blacklistEntriesReader
+	// ClaudeCodeDefaultModel is claude_code.default_model, listed after the
+	// aliases on the Claude Code list when it is not one of them.
+	ClaudeCodeDefaultModel string
 	// ValidateChatModel, when non-nil, reports whether a model slug is in the
 	// served set (fail-open on an empty catalog).
 	ValidateChatModel func(context.Context, string) bool
-	// ClaudeCodeCatalog, when non-nil, lists and checks Claude Code models for
-	// the chat picker and chat start. A nil value or a nil receiver means no
-	// catalog: the picker offers claude_code.default_model alone.
+	// ClaudeCodeCatalog, when non-nil, lists and sizes Claude Code models for
+	// the chat picker. A nil value or a nil receiver means no catalog: the
+	// picker offers claude_code.default_model alone.
 	ClaudeCodeCatalog ClaudeCodeCatalog
 	// ChatModelPriced, when non-nil, reports whether CM can price a model;
 	// GET /api/chats/models flags the entries it rejects as unpriced.
@@ -560,6 +579,22 @@ func NewRouter(cfg RouterConfig) http.Handler {
 		mux.HandleFunc("DELETE /api/admin/model-blacklist/{slug...}", bh.delist)
 	}
 
+	// Model rows: the global routes have the model-blacklist's trust posture;
+	// a project's rows read like the project and save like its config.
+	if cfg.ModelRows != nil {
+		mrh := &modelRowsHandlers{
+			store:       cfg.ModelRows,
+			svc:         cfg.Service,
+			validator:   modelRowValidator{lister: cfg.ModelLister, blacklist: cfg.ModelBlacklistEntries},
+			cfg:         cfg.ModelRowsConfig,
+			authEnabled: cfg.AuthService != nil,
+		}
+		mux.HandleFunc("GET /api/admin/model-rows", mrh.getGlobal)
+		mux.HandleFunc("PUT /api/admin/model-rows/{channel}", mrh.putGlobal)
+		mux.HandleFunc("GET /api/projects/{project}/model-rows", mrh.getProject)
+		mux.HandleFunc("PUT /api/projects/{project}/model-rows", mrh.putProject)
+	}
+
 	// Admin selector: same trust posture as model-blacklist. The ladder
 	// routes never touch the catalog, so a CM without an AA key still serves
 	// and stores its ladders; candidates and preview answer 503 until the
@@ -668,7 +703,10 @@ func NewRouter(cfg RouterConfig) http.Handler {
 
 	// Model catalog for the card pin pickers - available regardless of chat
 	// mode; returns source "none" when no catalog builder is configured.
-	mch := &modelCatalogHandlers{served: cfg.ServedModels, source: cfg.ServedModelsSource, blacklist: cfg.Blacklist}
+	mch := &modelCatalogHandlers{
+		served: cfg.ServedModels, source: cfg.ServedModelsSource, blacklist: cfg.Blacklist,
+		lister: cfg.ModelLister, entries: cfg.ModelBlacklistEntries, claudeCodeDefault: cfg.ClaudeCodeDefaultModel,
+	}
 	mux.HandleFunc("GET /api/models", mch.listModels)
 
 	// Sync routes

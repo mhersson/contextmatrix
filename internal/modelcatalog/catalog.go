@@ -2,6 +2,7 @@ package modelcatalog
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"slices"
@@ -106,6 +107,9 @@ type Builder struct {
 	// failure. Guarded by mu. Gates re-attempts on a stale cache so a failing
 	// provider is retried at most once per refreshFailureCooldown.
 	lastRefreshAttempt time.Time
+	// lastRefreshErr is the error of the most recent refresh, nil after a
+	// successful one. Guarded by mu.
+	lastRefreshErr error
 
 	// claudeCode enables the Claude Code catalog; the claudeCode* fields
 	// are rebuilt with cached from the same AA fetch. Guarded by mu.
@@ -198,6 +202,8 @@ func (b *Builder) refreshIfStaleLocked(ctx context.Context) {
 	b.lastRefreshAttempt = time.Now()
 
 	fresh, err := b.refresh(ctx)
+	b.lastRefreshErr = err
+
 	if err != nil {
 		slog.Warn("model catalog refresh failed; using last-good and backing off",
 			"error", err, "have", b.cached != nil, "cooldown", refreshFailureCooldown)
@@ -322,7 +328,8 @@ func (b *Builder) Rate(ctx context.Context, slug string) (ModelPrice, bool) {
 // resolves to, by the same lookup as Rate: the exact slug on the OpenRouter
 // leg, plus the gateway's other names on the endpoint leg. No vendor screen.
 // A Claude Code ID the served catalog lacks takes the window the Claude Code
-// catalog sized it with, else the default Claude Code window if well-formed.
+// catalog sized it with, else the default Claude Code window if it is an
+// alias or a well-formed ID.
 // Otherwise 0 on a nil receiver, an unknown name, or an entry without a
 // context length.
 func (b *Builder) ContextWindow(ctx context.Context, name string) int {
@@ -517,6 +524,70 @@ func (b *Builder) Validate(ctx context.Context, slug string) bool {
 	}
 
 	return false
+}
+
+// ErrNoCatalog is what Models reports on a nil Builder: no model catalog is
+// configured, so the list cannot be loaded.
+var ErrNoCatalog = errors.New("no model catalog configured")
+
+// errNoSnapshot covers a Builder with neither a served catalog nor a recorded
+// refresh error, which no refresh path leaves behind.
+var errNoSnapshot = errors.New("model list not loaded")
+
+// Model is one entry of a channel's model list. Priced is false when nothing
+// priced the entry, and Price is then zero.
+type Model struct {
+	ID            string
+	ContextWindow int
+	Price         ModelPrice
+	Priced        bool
+}
+
+// Models returns the gateway's tool-capable models, sorted by ID, refreshing
+// if stale. Unlike Served there is no vendor screen. Until a refresh has
+// loaded the gateway list it returns the last refresh error; after that it
+// serves the last list it loaded, even when a later refresh fails.
+func (b *Builder) Models(ctx context.Context) ([]Model, error) {
+	if b == nil {
+		return nil, ErrNoCatalog
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.refreshIfStaleLocked(ctx)
+
+	if b.lastCatalog == nil {
+		if b.lastRefreshErr != nil {
+			return nil, b.lastRefreshErr
+		}
+
+		return nil, errNoSnapshot
+	}
+
+	out := make([]Model, 0, len(b.lastCatalog))
+
+	for id, e := range b.lastCatalog {
+		if !e.Tools {
+			continue
+		}
+
+		m := Model{ID: id, ContextWindow: e.ContextWindow, Priced: e.Priced}
+		if e.Priced {
+			m.Price = ModelPrice{
+				Prompt:     e.PromptPrice,
+				Completion: e.CompletionPrice,
+				CacheRead:  e.CacheReadPrice,
+				CacheWrite: e.CacheWritePrice,
+			}
+		}
+
+		out = append(out, m)
+	}
+
+	slices.SortFunc(out, func(a, c Model) int { return strings.Compare(a.ID, c.ID) })
+
+	return out, nil
 }
 
 // Floor returns the quality floor configured for this Builder.

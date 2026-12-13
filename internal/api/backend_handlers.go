@@ -56,7 +56,6 @@ type LLMChannelResolver interface {
 // Implemented by *modelcatalog.Builder; a nil receiver is "no catalog".
 type ClaudeCodeCatalog interface {
 	ClaudeCodeCandidates(ctx context.Context) []protocol.CandidateModel
-	ClaudeCodeKnown(id string) (known, built bool)
 	ContextWindow(ctx context.Context, name string) int
 }
 

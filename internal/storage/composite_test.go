@@ -248,6 +248,31 @@ func TestComposite_DeleteProjectUnhidesTheLaterCopy(t *testing.T) {
 	assert.Equal(t, "two", repo)
 }
 
+func TestComposite_ProjectDirNamesIsTheUnionOverItsRepos(t *testing.T) {
+	c, one, two := twoRepoComposite(t)
+	ctx := context.Background()
+
+	setupTestProject(t, two, "alpha", "ALPHA") // a hidden copy behind repo one
+	require.NoError(t, c.ReloadRepo(ctx, "two"))
+
+	broken := filepath.Join(one, "gamma")
+	require.NoError(t, os.MkdirAll(broken, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(broken, ".board.yaml"), []byte("invalid: [yaml"), 0o644))
+
+	names, err := c.ProjectDirNames(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"alpha", "beta", "gamma"}, names)
+}
+
+func TestComposite_ProjectDirNamesFailsWhenARepoCannotBeRead(t *testing.T) {
+	c, _, two := twoRepoComposite(t)
+
+	require.NoError(t, os.RemoveAll(two))
+
+	_, err := c.ProjectDirNames(context.Background())
+	require.Error(t, err)
+}
+
 func TestComposite_ListProjectsReturnsEmptySliceNeverNil(t *testing.T) {
 	ctx := context.Background()
 

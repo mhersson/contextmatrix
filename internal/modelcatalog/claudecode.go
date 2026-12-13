@@ -15,14 +15,39 @@ import (
 // does not size.
 const defaultClaudeCodeWindow = 1_000_000
 
-// claudeCodeContextWindow is the window of a well-formed Claude Code ID, 0 for
-// any other name. Only exact IDs match: a window lookup resolves no names.
+// claudeCodeContextWindow is the window of a Claude Code alias or well-formed
+// ID, 0 for any other name. Only exact IDs match: a window lookup resolves no
+// names.
 func claudeCodeContextWindow(name string) int {
 	if id, ok := selection.ClaudeCodeModelID(name); ok && id == name {
 		return defaultClaudeCodeWindow
 	}
 
 	return 0
+}
+
+// ClaudeCodeModels is the Claude Code channel's model list: the aliases in
+// selection.ClaudeCodeAliases order, then defaultModel when it is set and not
+// an alias. A window comes from ContextWindow, the default Claude Code window
+// when that has none. No entry is priced. A nil receiver still yields the list.
+func (b *Builder) ClaudeCodeModels(ctx context.Context, defaultModel string) []Model {
+	ids := selection.ClaudeCodeAliases()
+	if defaultModel != "" && !slices.Contains(ids, defaultModel) {
+		ids = append(ids, defaultModel)
+	}
+
+	out := make([]Model, len(ids))
+
+	for i, id := range ids {
+		window := b.ContextWindow(ctx, id)
+		if window <= 0 {
+			window = claudeCodeContextWindow(id)
+		}
+
+		out[i] = Model{ID: id, ContextWindow: window}
+	}
+
+	return out
 }
 
 // claudeCodeIDs is the distinct Claude Code IDs among the AA rows: each row's
@@ -196,31 +221,4 @@ func (b *Builder) ClaudeCodeRate(ctx context.Context, id string) (ModelPrice, bo
 		CacheRead:  e.CacheReadPrice,
 		CacheWrite: e.CacheWritePrice,
 	}, true
-}
-
-// ClaudeCodeKnown reports whether id is a candidate of the built Claude Code
-// catalog (above the quality floor). It reads the cached catalog without
-// refreshing; built is false on a nil receiver, without WithClaudeCode, and
-// before the first successful refresh.
-func (b *Builder) ClaudeCodeKnown(id string) (known, built bool) {
-	if b == nil || !b.claudeCode {
-		return false, false
-	}
-
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	if b.claudeCodeCatalog == nil {
-		return false, false
-	}
-
-	// Membership is the candidate set, which the quality floor has pruned;
-	// claudeCodeCatalog also holds below-floor IDs for pricing.
-	for _, c := range b.claudeCodeCached {
-		if c.Slug == id {
-			return true, true
-		}
-	}
-
-	return false, true
 }

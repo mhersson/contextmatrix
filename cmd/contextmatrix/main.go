@@ -499,10 +499,13 @@ func main() {
 
 	svc.SetParkResetStore(opStore)
 	svc.SetEditSnapshotStore(opStore)
+	svc.SetModelRowCleaner(opStore)
 
 	if pbSvc != nil {
 		pbSvc.SetPinCleaner(opStore)
 	}
+
+	service.StartModelRowSweeper(ctx, bus, boards.composite, opStore)
 
 	// Model catalog builder: constructed whenever there is a rate source. The
 	// AA+agent path also yields selection candidates (routerCfg.Catalog below);
@@ -520,7 +523,6 @@ func main() {
 		Supported:    cfg.ClaudeCode.Backends,
 		DefaultModel: cfg.ClaudeCode.DefaultModel,
 		Effort:       cfg.ClaudeCode.Effort,
-		Catalog:      catalogBuilder,
 	}, opStore, bus)
 	if err != nil {
 		slog.Error("failed to init llm channel", "error", err)
@@ -595,7 +597,7 @@ func main() {
 
 	// Chat: manager + SSE hub + idle reaper + warm-idle grace timer. The chat
 	// store is the shared operational store (opStore) opened above.
-	// ContextWindow is nil-receiver safe: a deployment without a catalog sends a window only for Claude Code IDs.
+	// ContextWindow is nil-receiver safe: a deployment without a catalog sends a window only for Claude Code aliases and IDs.
 	attn := attention.New(bus)
 
 	chatMgr, chatHub, chatCleanup, chatWorkerAPIKey := wireChat(ctx, cfg, svc, opStore, catalogBuilder.ContextWindow, llmChannel, llmChannel, attn.Notify)
@@ -811,11 +813,16 @@ func main() {
 		ImageStore:             imageStore,
 		Blacklist:              opStore,
 		BlacklistAdmin:         opStore,
+		ModelRows:              opStore,
+		ModelRowsConfig:        modelRowsConfig(cfg),
 		SelectorAdmin:          opStore,
 		ServedModels:           servedModelsFn,      // nil when catalogBuilder == nil
 		ServedModelsSource:     servedModelsSource,  // "" when catalogBuilder == nil
 		ValidateChatModel:      validateChatModelFn, // nil when catalogBuilder == nil
 		ClaudeCodeCatalog:      catalogBuilder,      // a nil builder is "no catalog"
+		ModelLister:            catalogBuilder,      // a nil builder is "no catalog"
+		ModelBlacklistEntries:  opStore,
+		ClaudeCodeDefaultModel: cfg.ClaudeCode.DefaultModel,
 		ChatModelPriced:        modelPricedFor(architectPriceFor(svc)),
 		AuthService:            authSvc,
 		AuthMode:               cfg.Auth.Mode,
@@ -1033,6 +1040,7 @@ func catalogRateLookup(ctx context.Context, b *modelcatalog.Builder) func(string
 // endpoint, and no OpenRouter catalog).
 func newCatalogBuilder(cfg *config.Config, agentCfg *config.AgentBackendConfig, hasAgent bool, chatOpenRouter bool) *modelcatalog.Builder {
 	agentAA := hasAgent && agentCfg.AAAPIKey != ""
+	_, hasArchitect := cfg.ArchitectBackend()
 
 	switch {
 	case agentAA:
@@ -1068,7 +1076,7 @@ func newCatalogBuilder(cfg *config.Config, agentCfg *config.AgentBackendConfig, 
 			modelcatalog.WithEndpoint(cfg.LLMEndpoint.BaseURL, cfg.LLMEndpoint.APIKey, nil),
 			modelcatalog.WithTokenCosts(catalogTokenCosts(cfg.TokenCosts)))
 
-	case hasAgent || chatOpenRouter:
+	case hasAgent || chatOpenRouter || hasArchitect:
 		var (
 			allowlist []string
 			favorites map[string]board.TierFavorites
@@ -1311,6 +1319,22 @@ func configuredBackendKinds(cfg *config.Config) []string {
 	}
 
 	return kinds
+}
+
+// modelRowsConfig is the configuration the model-rows routes report.
+func modelRowsConfig(cfg *config.Config) api.ModelRowsConfig {
+	out := api.ModelRowsConfig{
+		EndpointType:           cfg.LLMEndpoint.Type,
+		ClaudeCodeBackends:     cfg.ClaudeCode.Backends,
+		ClaudeCodeDefaultModel: cfg.ClaudeCode.DefaultModel,
+		ClaudeCodeEffort:       cfg.ClaudeCode.Effort,
+	}
+
+	if agent, ok := cfg.AgentBackend(); ok {
+		out.EndpointDefaultModel = agent.DefaultModel
+	}
+
+	return out
 }
 
 // unpricedClaudeCodeDefault returns claude_code.default_model when it would be

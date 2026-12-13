@@ -153,12 +153,13 @@ theme: "everforest"
 # year); the token's owner drives every run on it, so only set it where that
 # is acceptable. `backends` lists the backend kinds that run Claude Code, from
 # agent, chat and architect; list only backends running a release with Claude
-# Code support. default_model is a Claude Code model ID such as
-# claude-sonnet-5-5, checked for its form at startup; a model Claude Code does
-# not serve fails its runs. effort is Claude Code's --effort level for every
-# claude_code start: low, medium, high, xhigh or max; empty (the default) sends
-# none, so Claude Code uses its own default. A backend's own reasoning_effort
-# applies only on the endpoint side.
+# Code support. default_model is a Claude Code alias (opus, sonnet, haiku,
+# fable) or a canonical Claude Code model ID such as claude-sonnet-5-5, checked
+# for its form at startup; a model Claude Code does not serve fails its runs.
+# Older ContextMatrix binaries refuse to start with an alias here. effort is
+# Claude Code's --effort level for every claude_code start: low, medium, high,
+# xhigh or max; empty (the default) sends none, so Claude Code uses its own
+# default. A backend's own reasoning_effort applies only on the endpoint side.
 #
 # Card runs on Claude Code report Claude Code's own figure; CM never prices
 # those reports. Elsewhere (chat sessions, blueprints, Sentinel runs), Claude

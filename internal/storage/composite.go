@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 
@@ -267,6 +269,25 @@ func (c *Composite) ListProjects(ctx context.Context) ([]board.ProjectConfig, er
 	}
 
 	return out, nil
+}
+
+// ProjectDirNames returns the sorted union of every repo's ProjectDirNames,
+// so hidden copies and projects that failed to load are named too.
+func (c *Composite) ProjectDirNames(ctx context.Context) ([]string, error) {
+	seen := make(map[string]struct{})
+
+	for _, r := range c.repos {
+		names, err := r.Store.ProjectDirNames(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("project directories in %s: %w", r.Name, err)
+		}
+
+		for _, n := range names {
+			seen[n] = struct{}{}
+		}
+	}
+
+	return slices.Sorted(maps.Keys(seen)), nil
 }
 
 func (c *Composite) GetProject(ctx context.Context, name string) (*board.ProjectConfig, error) {

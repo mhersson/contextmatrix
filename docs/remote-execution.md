@@ -175,7 +175,7 @@ Sent when a human clicks Run Auto or Run HITL on a `todo` card, calls the
 | `base_branch_from`     | Source of that branch: the playbook's `base_branch`, empty for the repo default.                                                                                                                                                                                                                                           |
 | `worker_image`         | The project's `remote_execution.worker_image`; omitted when unset, and the backend uses its own `base_image`. This is the language-toolchain seam for card runs. See [Worker image split](#worker-image-split).                                                                                                             |
 | `interactive`          | `true` for Run HITL. Forced `false` for autonomous cards server-side, whatever the client sent.                                                                                                                                                                                                                             |
-| `model`                | `backends.agent.default_model`; empty when unset, and the agent resolves its own default. In `claude_code` mode it is mapped to its Claude Code ID, else `claude_code.default_model` (also when a built catalog lacks the ID), so it is always set. Per-card pins are applied agent-side.                                                                                                                                                                                            |
+| `model`                | `backends.agent.default_model`; empty when unset, and the agent resolves its own default. In `claude_code` mode it is mapped to a Claude Code alias or ID by form alone, else `claude_code.default_model`, so it is always set. Per-card pins are applied agent-side.                                                                                                                                                                                                                |
 | `max_capability`       | Mirrors the card flag; present only when `true`. The agent honors it for every automatic pick (see [model selection](model-selection.md#the-decision-order)).                                                                                                                                                              |
 | `mob`                  | Present only when `mob_participants >= 2`. See [Mob sessions](#mob-sessions) for the assembly rules.                                                                                                                                                                                                                       |
 | `task_skills`          | `card.skills > project.default_skills > nil`. See [Task skills](#task-skills).                                                                                                                                                                                                                                             |
@@ -433,7 +433,7 @@ chat backend's own `image_list_filters`.
 | `project`, `repo_url`   | Optional; omitted for a cross-project chat.                                                                                                                                                                                                                                          |
 | `worker_image`          | The project's `remote_execution.chat_worker_image`, never `worker_image`. Empty means the chat backend's `base_image`.                                                                                                                                                               |
 | `mcp_api_key`           | Forwarded as `CM_MCP_API_KEY`; may be empty when CM's MCP listener has no auth.                                                                                                                                                                                                       |
-| `model`                 | Always set: the session row's model, else `backends.chat.default_model` (`claude_code.default_model` in `claude_code` mode). A `claude_code` start maps it onto the Claude Code catalog; an endpoint start of a session that last ran on `claude_code` swaps a bare Claude Code ID for the default. The chat backend has no server-side default. |
+| `model`                 | Always set: the session row's model, else `backends.chat.default_model` (`claude_code.default_model` in `claude_code` mode). A `claude_code` start maps it to a Claude Code alias or ID by form alone; an endpoint start of a session that last ran on `claude_code` swaps a bare Claude Code alias or ID for the default. The chat backend has no server-side default. |
 | `resume`                | The rehydration payload built from the persisted transcript on every cold open (nil when there is none). The backend writes it to `/run/cm-chat/resume.jsonl` and sets `CM_CHAT_RESUME=1` so the worker restores context before the first user turn.                                  |
 | `llm_endpoint`          | The session's LLM channel endpoint: on the endpoint, the same block as `/trigger`; in `claude_code` mode, `{"type": "claude_code", "oauth_token": "...", "effort": "..."}` (`effort` omitted when empty). A cold open takes the current mode. The chat backend rejects a start without it. |
 | `git_credentials_token` | A deterministic per-session bearer, `<session_id>.<base64url HMAC-SHA256(chat api_key, session_id)>`. CM never persists it; it re-derives and compares. The worker presents it to `GET /api/worker/git-credentials` for per-repo credentials on demand. The chat backend rejects a start without it. |
@@ -489,7 +489,7 @@ Differences from a chat start:
 | `model`                                         | The session row's model, else `backends.architect.default_model` (`claude_code.default_model` in `claude_code` mode), mapped as for chat. |
 | `llm_endpoint`, `mcp_api_key`                   | As for chat: the session's LLM channel endpoint and CM's `mcp_api_key`. A start re-sent to an architect that lost an active or warm-idle blueprint keeps the mode the blueprint started in while that mode is still usable; otherwise it takes the architect's current mode, and the session row records that mode and model. |
 | `git_credentials_token`                         | Minted over the architect entry's `api_key`, in the same `<session_id>.<mac>` form as for chat. `GET /api/worker/git-credentials` verifies it and refuses it once the session ends.                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `architect`                                     | `{"projects": ["alpha", "beta"], "mode": "default", "cost_cap_usd": 3, "context_window": 200000, "price": {"prompt_usd_per_mtok": 3, "completion_usd_per_mtok": 15, "cache_read_usd_per_mtok": 0.3, "cache_write_usd_per_mtok": 3.75}}`. `mode` is `default`, `auto`, `auto+emit` or `yolo`. `mode` and `cost_cap_usd` are the session row's, so every start carries the values last changed through `/api/chats/{id}/mode` and `/api/chats/{id}/cap`; the architect takes them only when it creates the blueprint and otherwise keeps its own. `plain_language`, `true` for a blueprint created in plain language and omitted otherwise, is the row's too and is taken the same way. `unattended`, `true` for a blueprint created Unattended and omitted otherwise, is also the row's and is taken the same way. `price` is the model's resolved per-token rate from CM's `token_costs` and catalog lookup, in USD per million tokens with the cache defaults applied; it is omitted when CM has no price for the model, and the architect then refuses to run a capped blueprint; a resolved price of 0 is sent as 0, not omitted. `context_window` is the model's context length in tokens from CM's model catalog, looked up by the same catalog lookup as `price`; a well-formed Claude Code ID the catalog does not list takes the default Claude Code window. It is omitted when neither gives a length, and the architect then sizes compaction by its own default. `research`, `{"provider": "brave", "api_key": "..."}`, is present only when `backends.architect.research` is `search`; the architect then gives its interviewing stages web search and fetch. |
+| `architect`                                     | `{"projects": ["alpha", "beta"], "mode": "default", "cost_cap_usd": 3, "context_window": 200000, "price": {"prompt_usd_per_mtok": 3, "completion_usd_per_mtok": 15, "cache_read_usd_per_mtok": 0.3, "cache_write_usd_per_mtok": 3.75}}`. `mode` is `default`, `auto`, `auto+emit` or `yolo`. `mode` and `cost_cap_usd` are the session row's, so every start carries the values last changed through `/api/chats/{id}/mode` and `/api/chats/{id}/cap`; the architect takes them only when it creates the blueprint and otherwise keeps its own. `plain_language`, `true` for a blueprint created in plain language and omitted otherwise, is the row's too and is taken the same way. `unattended`, `true` for a blueprint created Unattended and omitted otherwise, is also the row's and is taken the same way. `price` is the model's resolved per-token rate from CM's `token_costs` and catalog lookup, in USD per million tokens with the cache defaults applied; it is omitted when CM has no price for the model, and the architect then refuses to run a capped blueprint; a resolved price of 0 is sent as 0, not omitted. `context_window` is the model's context length in tokens from CM's model catalog, looked up by the same catalog lookup as `price`; a Claude Code alias, or a well-formed Claude Code ID the catalog does not list, takes the default Claude Code window. It is omitted when neither gives a length, and the architect then sizes compaction by its own default. `research`, `{"provider": "brave", "api_key": "..."}`, is present only when `backends.architect.research` is `search`; the architect then gives its interviewing stages web search and fetch. |
 
 `/chat/end` ends the session on the architect; reopening it sends a new
 `/chat/start` for the same session id. Architect sessions do not count toward
@@ -1002,8 +1002,10 @@ the token only where everyone who can start work is its owner.
    to every listed backend. A backend left out keeps the endpoint while the
    mode is `claude_code`, or fails closed when no endpoint is configured, and
    the UI names it as an exception.
-4. Optionally set `claude_code.default_model`: a Claude Code model ID such as
-   `claude-sonnet-5-5` (the default).
+4. Optionally set `claude_code.default_model`: a Claude Code alias (`opus`,
+   `sonnet`, `haiku`, `fable`) or a canonical Claude Code model ID such as
+   `claude-sonnet-5-5` (the default). Either passes by form alone; a model
+   Claude Code does not serve fails its runs.
 5. Optionally set `claude_code.effort` (`CONTEXTMATRIX_CLAUDE_CODE_EFFORT`):
    Claude Code's `--effort` level, one of `low`, `medium`, `high`, `xhigh` or
    `max`. CM sends it as `llm_endpoint.effort` on every `claude_code` start;
@@ -1011,9 +1013,10 @@ the token only where everyone who can start work is its owner.
    backend's own `reasoning_effort` applies only on the endpoint side.
 
 Startup fails on a `backends` entry outside the three kinds, a kind listed
-twice, `backends` without a token, a `default_model` that is not a Claude
-Code model ID (for example `anthropic/claude-opus-5.5` or `claude-opus-5.5`),
-or an `effort` outside the five levels.
+twice, `backends` without a token, a `default_model` that is neither an alias
+nor a canonical Claude Code model ID (for example `anthropic/claude-opus-5.5`,
+`claude-opus-5.5`, `Opus` or `claude-opus-4-7[1m]`), or an `effort` outside the
+five levels.
 The block is read once at startup.
 
 | Configured                         | Mode                                                                                                  |
@@ -1029,9 +1032,9 @@ in the log; the saved value is kept.
 ### What a start carries
 
 A `claude_code` start of a backend in `claude_code.backends` carries the
-token in `llm_endpoint`, with no `base_url` or `api_key`, and takes its
-model, and on `/trigger` its `selection`, from the Claude Code catalog (the
-model is mapped by form alone while there is none). The
+token in `llm_endpoint`, with no `base_url` or `api_key`, maps its model to a
+Claude Code alias or ID by form alone, and on `/trigger` takes its
+`selection` from the Claude Code catalog. The
 [`/trigger`](#post-agent_urltrigger) and
 [`/chat/start`](#post-chat_urlchatstart) field tables give each field;
 [model selection](model-selection.md#the-claude-code-catalog) describes the
@@ -1327,7 +1330,7 @@ name, a leftover `runner` entry, or an unknown per-entry key fails startup.
 | `llm_endpoint.reasoning_effort`        | global                 | unset       | CM-side only: the effort the gateway pins for its OpenAI models, used to pick the AA row on the `openai` leg. Not forwarded.             |
 | `claude_code.oauth_token`              | global                 | unset       | Claude Code subscription token from `claude setup-token`; sent only in `claude_code` mode. See [Claude Code subscription mode](#claude-code-subscription-mode). |
 | `claude_code.backends`                 | global                 | `[]`        | Backend kinds (`agent`, `chat`, `architect`) that run Claude Code in `claude_code` mode; needs the token.                                |
-| `claude_code.default_model`            | global                 | `claude-sonnet-5-5` | The model of a `claude_code` start whose own model maps to no Claude Code ID, or to one outside a built Claude Code catalog.     |
+| `claude_code.default_model`            | global                 | `claude-sonnet-5-5` | An alias (`opus`, `sonnet`, `haiku`, `fable`) or a canonical Claude Code ID; the model of a `claude_code` start whose own model maps to neither. |
 | `claude_code.effort`                   | global                 | unset       | Claude Code's `--effort` level (`low`, `medium`, `high`, `xhigh`, `max`), sent as `llm_endpoint.effort` on every `claude_code` start; unset sends none. |
 | `mob.*`                                | global                 | see example | Participant and round caps, budget factor, checkpoint flags, guest registry.                                                             |
 | `chat.idle_ttl`                        | global                 | `1h`        | How long a chat container survives after the browser disconnects. Blueprint sessions are exempt: the idle reaper never ends a blueprint. |

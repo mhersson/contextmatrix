@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/mhersson/contextmatrix/internal/chat"
+	"github.com/mhersson/contextmatrix/internal/modelrows"
 	"github.com/mhersson/contextmatrix/internal/sqliteutil"
 )
 
@@ -504,4 +505,36 @@ func TestEnsureSchema_AddsPlaybookPinsWithoutABump(t *testing.T) {
 	got, err := s2.PlaybookPins(context.Background(), "")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"PB-1"}, got)
+}
+
+// An older database without model_rows grows it on open and keeps its version,
+// so an older image still opens the database.
+func TestEnsureSchema_AddsModelRowsWithoutABump(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ops.db")
+
+	s, err := Open(path)
+	require.NoError(t, err)
+	require.NoError(t, s.Close())
+
+	db, err := sql.Open("sqlite", sqliteutil.DSN(path, sqliteutil.WithForeignKeys()))
+	require.NoError(t, err)
+	_, err = db.Exec("DROP TABLE model_rows")
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	s2, err := Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s2.Close() })
+
+	var v int
+
+	require.NoError(t, s2.db.QueryRow("PRAGMA user_version").Scan(&v))
+	assert.Equal(t, schemaVersion, v)
+
+	rows := modelrows.ChannelRows{modelrows.RoleCoder: {Models: []string{"opus"}, Effort: "high"}}
+	require.NoError(t, s2.PutChannelModelRows(context.Background(), "", modelrows.ChannelClaudeCode, rows, "human:alice"))
+
+	got, _, err := s2.ModelRows(context.Background(), "")
+	require.NoError(t, err)
+	assert.Equal(t, modelrows.Scope{modelrows.ChannelClaudeCode: rows}, got)
 }

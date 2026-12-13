@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -97,6 +98,9 @@ func TestBuilder_ClaudeCodeCandidates_BelowFloorExcluded(t *testing.T) {
 	}
 
 	assert.ElementsMatch(t, []string{"claude-opus-5-5", "claude-sonnet-5-5"}, slugs)
+
+	_, ok := b.ClaudeCodeRate(context.Background(), "claude-haiku-5-5")
+	assert.True(t, ok, "a below-floor ID still prices")
 }
 
 func TestBuilder_ClaudeCodeSharesAAFetch(t *testing.T) {
@@ -152,8 +156,8 @@ func TestBuilder_ClaudeCodeRate(t *testing.T) {
 	})
 }
 
-// A well-formed Claude Code ID the served catalog lacks takes the default
-// window; a served entry wins, and other names resolve nothing.
+// A Claude Code alias or well-formed ID the served catalog lacks takes the
+// default window; a served entry wins, and other names resolve nothing.
 func TestContextWindow_FallsBackForClaudeCodeIDs(t *testing.T) {
 	t.Parallel()
 
@@ -182,6 +186,12 @@ func TestContextWindow_FallsBackForClaudeCodeIDs(t *testing.T) {
 		{"served non-claude model", served, "z-ai/glm-5.2", 131072},
 		{"well-formed id the catalog never lists", served, "claude-fable-5-5", 1_000_000},
 		{"dotted anthropic slug is not an id", served, "anthropic/claude-opus-5.5", 0},
+		{"no catalog, alias opus", noCatalog, "opus", 1_000_000},
+		{"no catalog, alias sonnet", noCatalog, "sonnet", 1_000_000},
+		{"served, alias haiku", served, "haiku", 1_000_000},
+		{"served, alias fable", served, "fable", 1_000_000},
+		{"capitalised alias", served, "Opus", 0},
+		{"context suffix", noCatalog, "claude-opus-4-7[1m]", 0},
 	}
 
 	for _, tt := range tests {
@@ -384,53 +394,6 @@ func TestClaudeCodeRate_PricesDerivedID(t *testing.T) {
 	assert.InDelta(t, 1.0/1e6, p.Prompt, 1e-15)
 }
 
-func TestBuilder_ClaudeCodeKnown(t *testing.T) {
-	t.Parallel()
-
-	var nilBuilder *Builder
-
-	known, built := nilBuilder.ClaudeCodeKnown("claude-opus-5-5")
-	assert.False(t, known)
-	assert.False(t, built)
-
-	plain, _ := claudeCodeBuilder(t, "aa-key")
-	_, built = plain.ClaudeCodeKnown("claude-opus-5-5")
-	assert.False(t, built, "no WithClaudeCode")
-
-	b, hits := claudeCodeBuilder(t, "aa-key", WithClaudeCode())
-
-	_, built = b.ClaudeCodeKnown("claude-opus-5-5")
-	assert.False(t, built, "before the first refresh")
-	assert.Zero(t, hits.Load(), "a read never fetches")
-
-	require.NotEmpty(t, b.ClaudeCodeCandidates(context.Background()))
-
-	for id, want := range map[string]bool{"claude-opus-5-5": true, "claude-haiku-5-5": true, "claude-3-opus": false, "": false} {
-		known, built = b.ClaudeCodeKnown(id)
-		assert.True(t, built)
-		assert.Equal(t, want, known, id)
-	}
-}
-
-func TestBuilder_ClaudeCodeKnown_BelowFloorIsUnknown(t *testing.T) {
-	t.Parallel()
-
-	b, _ := claudeCodeBuilder(t, "aa-key", WithClaudeCode())
-	b.floor = 0.7
-
-	require.NotEmpty(t, b.ClaudeCodeCandidates(context.Background()))
-
-	for id, want := range map[string]bool{"claude-opus-5-5": true, "claude-sonnet-5-5": true, "claude-haiku-5-5": false} {
-		known, built := b.ClaudeCodeKnown(id)
-		assert.True(t, built)
-		assert.Equal(t, want, known, id)
-	}
-
-	// The below-floor ID still prices.
-	_, ok := b.ClaudeCodeRate(context.Background(), "claude-haiku-5-5")
-	assert.True(t, ok)
-}
-
 // On the OpenRouter leg the candidate takes the served window by snapshot key;
 // a lookup by the bare ID returns that same window.
 func TestContextWindow_MatchesClaudeCodeCandidate(t *testing.T) {
@@ -448,5 +411,51 @@ func TestContextWindow_MatchesClaudeCodeCandidate(t *testing.T) {
 
 	for slug, window := range got {
 		assert.Equal(t, window, b.ContextWindow(ctx, slug), slug)
+	}
+}
+
+// TestBuilder_ClaudeCodeModels: the four aliases in order, then the default
+// when it is not one of them; a model the gateway lists takes its window,
+// every other one the default Claude Code window; nothing is priced.
+func TestBuilder_ClaudeCodeModels(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+
+	var noCatalog *Builder
+
+	served := NewBuilder("", 0.65, nil, 0)
+	seedServed(t, served, map[string]orEntry{
+		"claude-haiku-5-5": {ContextWindow: 200000, Tools: true},
+		"claude-fable-5-5": {Tools: true},
+	})
+
+	aliases := []Model{
+		{ID: "opus", ContextWindow: 1_000_000},
+		{ID: "sonnet", ContextWindow: 1_000_000},
+		{ID: "haiku", ContextWindow: 1_000_000},
+		{ID: "fable", ContextWindow: 1_000_000},
+	}
+
+	tests := []struct {
+		name         string
+		b            *Builder
+		defaultModel string
+		want         []Model
+	}{
+		{"alias default is not repeated", served, "sonnet", aliases},
+		{"canonical default is appended", served, "claude-opus-5-5", append(slices.Clone(aliases), Model{ID: "claude-opus-5-5", ContextWindow: 1_000_000})},
+		{"no default", served, "", aliases},
+		{"gateway window wins", served, "claude-haiku-5-5", append(slices.Clone(aliases), Model{ID: "claude-haiku-5-5", ContextWindow: 200000})},
+		{"gateway entry without a window", served, "claude-fable-5-5", append(slices.Clone(aliases), Model{ID: "claude-fable-5-5", ContextWindow: 1_000_000})},
+		{"nil receiver", noCatalog, "claude-opus-5-5", append(slices.Clone(aliases), Model{ID: "claude-opus-5-5", ContextWindow: 1_000_000})},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tt.want, tt.b.ClaudeCodeModels(ctx, tt.defaultModel))
+		})
 	}
 }

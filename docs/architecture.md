@@ -105,7 +105,7 @@ into real enforcement.
 `FORBIDDEN` for a non-admin and gates: user management
 (`/api/admin/users*`, invite regeneration), the credential pool
 (`/api/admin/credentials*`), admin chat management (`/api/admin/chats*`),
-the model-blacklist and selector
+the model-blacklist, model-rows (`/api/admin/model-rows*`) and selector
 (`/api/admin/selector/*`: ladders, candidates, preview) admin endpoints,
 the LLM channel switch (`PUT /api/admin/llm-channel`),
 `GET /api/backends/{backend}/images`, and project
@@ -433,6 +433,7 @@ failure the service layer closes the gap:
 | `opstore`           | `sqlite.Store`                                       | `ops.db` (tables: see configuration.md). Schema is `CREATE TABLE IF NOT EXISTS` with no migration ledger.               |
 | `images`            | `Store`, `Layered`, `RepoIndex`, `Process`           | Content-hashed image store: `images.db` plus `<project>/images/` files in shared repos.                                                                                 |
 | `modelcatalog`      | `Builder`                                            | Fetches and rates model candidates (Artificial Analysis joined with OpenRouter or an OpenAI-compatible endpoint); 6h TTL, last-good fallback. See [model selection](model-selection.md). |
+| `modelrows`         | `Row`, `Scope`, `Normalize`, `Resolve`               | Model rows: the ordered models per channel (`endpoint`, `claude_code`) and role (`orchestrator`, `coder`, `reviewer`), global or per project. `Normalize` validates a row and returns it in stored form; `Resolve` picks the project's row per role, else the global one. `opstore` keeps the rows in `ops.db`; `service` removes a project's rows with the project and, at startup and after each sync, sweeps away the rows of projects that no longer exist. |
 | `auth`, `authstore` | `Service`, `Store`                                   | Multi-mode auth: argon2id, sessions, one-time tokens (48h TTL), credential-pool crypto, master key; `auth.db` tables `users`, `sessions`, `one_time_tokens`, `credentials`. |
 | `githubauth`        | `TokenGenerator`, `NewAppProvider`, `NewPATProvider`, `NewCachingProvider` | GitHub token providers: App installation tokens, static PATs, and a caching wrapper. Server code obtains GitHub credentials only through it. |
 | `github`            | `client.go`, `parse.go`, `syncer.go`                 | GitHub REST client for issue import and branch listing, issue-to-card mapping, per-project import loop driven by `github.import_issues`. Auth via `githubauth`; never reads tokens itself. |

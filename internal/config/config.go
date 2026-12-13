@@ -53,8 +53,10 @@ type ClaudeCodeConfig struct {
 	OAuthToken string `yaml:"oauth_token"` // from `claude setup-token`
 	// Backends are the backend kinds that run Claude Code, a subset of
 	// BackendNameAgent, BackendNameChat and BackendNameArchitect.
-	Backends     []string `yaml:"backends"`
-	DefaultModel string   `yaml:"default_model"` // a Claude Code model ID, e.g. claude-sonnet-5-5
+	Backends []string `yaml:"backends"`
+	// DefaultModel is a Claude Code alias (opus, sonnet, haiku, fable) or a
+	// canonical Claude Code model ID such as claude-sonnet-5-5.
+	DefaultModel string `yaml:"default_model"`
 	// Effort is Claude Code's --effort level for every claude_code start;
 	// empty sends none, so Claude Code uses its own default.
 	Effort string `yaml:"effort"`
@@ -86,10 +88,11 @@ func (c ClaudeCodeConfig) validate() error {
 		return fmt.Errorf("claude_code.oauth_token is required when claude_code.backends is set")
 	}
 
-	// The catalog is derived at runtime, so config checks only the form of the ID.
+	// Checked by form only: an alias or a canonical Claude Code ID, either of
+	// which ClaudeCodeModelID returns unchanged.
 	if c.DefaultModel != "" {
 		if id, ok := selection.ClaudeCodeModelID(c.DefaultModel); !ok || id != c.DefaultModel {
-			return fmt.Errorf("claude_code.default_model must be a Claude Code model ID, got %q", c.DefaultModel)
+			return fmt.Errorf("claude_code.default_model must be a Claude Code alias or model ID, got %q", c.DefaultModel)
 		}
 	}
 
