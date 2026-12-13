@@ -462,7 +462,7 @@ Every run kind's payload starts from the same base, filled by
 
 | Kind          | Sends                                                                                                                                                                                                                       |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `investigate` | `max_cost_usd` = `investigate_ceiling_usd`; the stopped run's ID and stop cause (none for `stalled` and `unknown`); the card file; its verify resolved card over project as the fix checks resolve it (`resolved`: a card verify with no content inherits the project's); its subtasks' card files; its unstarted siblings' card files |
+| `investigate` | `max_cost_usd` = `investigate_ceiling_usd`; the stopped run's ID and stop cause (none for `stalled` and `unknown`); the card file; its verify resolved card over project as the fix checks resolve it (`resolved`: a card verify with no content inherits the project's); its subtasks' card files; its unstarted siblings' card files; `stronger_coder`, always sent: `true` when the heal's cause is `verify_parked` or `review_parked`, the card has no `model_coder` pin (a pin of only whitespace counts as none) and the selection's coder row has more than one entry, else `false` (`strongerCoder`). It is a hint: CM sees neither the agent's position in that row nor whether a pin applies on the channel, so `true` means a stronger coder may be left, and which coder a rerun gets is the agent's decision |
 | `check`       | A trial of the verify the fix leaves, resolved as the card will store it (none when the fix keeps verify); the card's resolved verify command in force today; the fix's `## Sentinel` text                                    |
 | `analyse`     | `max_cost_usd` = `analyse_ceiling_usd` on the endpoint, `investigate_ceiling_usd` on Claude Code; the settled run's ID and stop cause (none for `stalled` and `unknown`); the card file; its verify resolved as for `investigate`; its subtasks' card files |
 | `guidance_pr` | No card ID, no base branch (the remote default), no model and `max_cost_usd` 0; the project's repository and worker image and the write token, filled by `guidanceBase` (`internal/api/backend_runkind.go`); the section, `expect_head`, `allowed`, title and body of the project's revision (see [Standing PR](#standing-pr)) |
@@ -656,7 +656,12 @@ first matching rule wins:
    `investigate_park` parks with the diagnosis. Otherwise a `card` diagnosis
    with a fix advances to `check` when the fix has a section or verify, else
    to `apply`; `model` advances to `apply` holding no fix (`healFix` ignores
-   any fix a diagnosis other than `card` carries); `environment` and
+   any fix a diagnosis other than `card` carries), so the card reruns
+   unchanged and the agent picks the rerun's coder. The investigation's
+   `stronger_coder` is only a hint for that diagnosis: `true` for a
+   `verify_parked` or `review_parked` stop on a card with no `model_coder` pin
+   and a coder row of more than one entry, `false` otherwise (see
+   [Run kinds](#run-kinds)); `environment` and
    `ecosystem` park with the diagnosis; anything else parks.
 8. **Stage `check`:** dispatch `check` while a worker slot is free and no
    other heal of the card has a `check` in flight; it runs no model, so the
@@ -1257,7 +1262,7 @@ the next pass.
 | `internal/sentinel/playbook.go`             | The playbook run holding a card: `activePlaybook`, the project's `todoCards`, and the pure `siblings` |
 | `internal/sentinel/refused.go`              | Refused writes: `refusal`, the class a park reason names, and `refused`, which logs the raw error |
 | `internal/sentinel/dispatch.go`             | Reading a run kind's inputs; `dispatchInvestigate`, `dispatchCheck` and `dispatchAnalyse`; `dispatch` (record, then send, then act on the agent's answer); `endRefused`, which ends a refused row by its kind; the no-run-kinds hold and the unknown-kind hold (`holdKind`, `kindHeld`) |
-| `internal/sentinel/payload.go`              | The pure run-kind payloads: `investigatePayload` and `analysePayload` under the 1 MiB cap, `checkPayload` and `guidancePayload`; `runKindStopCause` |
+| `internal/sentinel/payload.go`              | The pure run-kind payloads: `investigatePayload` and `analysePayload` under the 1 MiB cap, `checkPayload` and `guidancePayload`; `runKindStopCause`; `strongerCoder`, the investigation's `stronger_coder` |
 | `internal/sentinel/intake.go`               | `RunKindStatus`: record a run kind's terminal status, its windows and findings |
 | `internal/sentinel/limits.go`               | `ValidateRunKindStatus`: the run-kind status values and size limits |
 | `internal/sentinel/spend.go`                | `Pricer`, `priceUsage` (what a run kind's usage costs, and whether any of it had no price) and `usageWindows` |

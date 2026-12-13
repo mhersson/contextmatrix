@@ -129,6 +129,52 @@ func TestInvestigatePayloadExactCap(t *testing.T) {
 	assert.Equal(t, []string{"SUB-1"}, sub)
 }
 
+func TestStrongerCoder(t *testing.T) {
+	rows := func(r protocol.ModelRows) *protocol.SelectionContext {
+		return &protocol.SelectionContext{Rows: &r}
+	}
+	row := func(models ...string) protocol.ModelRow { return protocol.ModelRow{Models: models} }
+	two := rows(protocol.ModelRows{Coder: row("z-ai/glm-5.2", "moonshotai/kimi-k3")})
+
+	tests := []struct {
+		name, cause, pin string
+		sel              *protocol.SelectionContext
+		want             bool
+	}{
+		{"verify park, no pin, two coders", protocol.StopCauseVerifyParked, "", two, true},
+		{"review park, no pin, two coders", protocol.StopCauseReviewParked, "", two, true},
+		{"a whitespace pin is no pin", protocol.StopCauseVerifyParked, " \t", two, true},
+		{"a longer row", protocol.StopCauseReviewParked, "", rows(protocol.ModelRows{Coder: row("a", "b", "c")}), true},
+
+		{"max turns", protocol.StopCauseMaxTurns, "", two, false},
+		{"context limit", protocol.StopCauseContextLimit, "", two, false},
+		{"empty subtask", protocol.StopCauseEmptySubtask, "", two, false},
+		{"toolchain missing", protocol.StopCauseToolchainMissing, "", two, false},
+		{"gates parked", protocol.StopCauseGatesParked, "", two, false},
+		{"stalled", CauseStalled, "", two, false},
+		{"unknown", CauseUnknown, "", two, false},
+		{"review cap", CauseReviewCap, "", two, false},
+
+		{"a coder pin", protocol.StopCauseVerifyParked, "z-ai/glm-5.2", two, false},
+		{"a pin padded with whitespace", protocol.StopCauseReviewParked, " opus ", two, false},
+
+		{"one coder", protocol.StopCauseVerifyParked, "", rows(protocol.ModelRows{Coder: row("z-ai/glm-5.2")}), false},
+		{"no coder row", protocol.StopCauseVerifyParked, "", rows(protocol.ModelRows{}), false},
+		{"an empty coder row", protocol.StopCauseVerifyParked, "", rows(protocol.ModelRows{Coder: row()}), false},
+		{
+			"long rows for the other roles only", protocol.StopCauseReviewParked, "",
+			rows(protocol.ModelRows{Orchestrator: row("a", "b"), Coder: row("c"), Reviewer: row("d", "e")}), false,
+		},
+		{"nil rows", protocol.StopCauseVerifyParked, "", &protocol.SelectionContext{}, false},
+		{"nil selection", protocol.StopCauseReviewParked, "", nil, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, strongerCoder(tc.cause, tc.pin, tc.sel))
+		})
+	}
+}
+
 func TestCheckPayload(t *testing.T) {
 	base := protocol.RunKindPayload{CardID: "ALPHA-001", Project: "alpha", RepoURL: "https://github.com/acme/alpha.git", GitToken: "tok"}
 	before := &board.VerifyConfig{Command: "make test", TimeoutSeconds: 300, Env: []string{"GOFLAGS"}}

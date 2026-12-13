@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 
 	protocol "github.com/mhersson/contextmatrix-protocol"
 
@@ -134,6 +135,20 @@ func runKindStopCause(cause string) string {
 	}
 
 	return cause
+}
+
+// strongerCoder is the stronger_coder hint: verify and review parks are the causes known
+// to move the coder down its row, and CM sees neither the position nor whether a pin applies.
+func strongerCoder(cause, coderPin string, sel *protocol.SelectionContext) bool {
+	if cause != protocol.StopCauseVerifyParked && cause != protocol.StopCauseReviewParked {
+		return false
+	}
+
+	if strings.TrimSpace(coderPin) != "" || sel == nil || sel.Rows == nil {
+		return false
+	}
+
+	return len(sel.Rows.Coder.Models) > 1
 }
 
 // cardFiles renders each card as its stored file.
