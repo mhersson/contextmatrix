@@ -4840,31 +4840,44 @@ func TestManager_CreateSession_ChatKindIgnoresCostCap(t *testing.T) {
 	assert.InDelta(t, 0.0, got.CostCapUSD, 1e-9)
 }
 
+// An endpoint start carries the model's price; a claude_code start carries
+// none, whatever the price lookup knows, because Claude Code caps the run on
+// its own figure. Both carry the cap.
 func TestManager_OpenSession_ArchitectStartCarriesPrice(t *testing.T) {
 	want := protocol.ModelPrice{PromptUSDPerMTok: 3, CompletionUSDPerMTok: 15, CacheReadUSDPerMTok: 0.3, CacheWriteUSDPerMTok: 3.75}
-	mgr, _, archStub := newManagerWithArchitectStub(t, func(c *chat.Config) {
-		c.ArchitectPrice = func(model string) (protocol.ModelPrice, bool) {
-			if model == "arch/default" {
-				return want, true
-			}
 
-			return protocol.ModelPrice{}, false
-		}
-	})
-	ctx := context.Background()
+	tests := []struct {
+		name      string
+		mode      llmchannel.Mode
+		wantModel string
+		wantPrice *protocol.ModelPrice
+	}{
+		{"endpoint", llmchannel.ModeEndpoint, "arch/default", &want},
+		{"claude_code", llmchannel.ModeClaudeCode, "claude-sonnet-5-5", nil},
+	}
 
-	bp, err := mgr.CreateSession(ctx, chat.CreateInput{Kind: chat.KindArchitect, Projects: []string{"alpha"}, CreatedBy: "human:web"})
-	require.NoError(t, err)
-	_, err = mgr.OpenSession(ctx, bp.ID)
-	require.NoError(t, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			mgr, _, archStub := newManagerWithArchitectStub(t, func(c *chat.Config) {
+				c.LLMChannel = newChannel(t, tt.mode, config.BackendNameChat, config.BackendNameArchitect)
+				c.ArchitectPrice = func(string) (protocol.ModelPrice, bool) { return want, true }
+			})
 
-	archStub.mu.Lock()
-	got := archStub.lastOpts
-	archStub.mu.Unlock()
+			bp, err := mgr.CreateSession(ctx, chat.CreateInput{
+				Kind: chat.KindArchitect, Projects: []string{"alpha"}, CostCapUSD: 4, CreatedBy: "human:web",
+			})
+			require.NoError(t, err)
+			_, err = mgr.OpenSession(ctx, bp.ID)
+			require.NoError(t, err)
 
-	require.NotNil(t, got.Architect)
-	require.NotNil(t, got.Architect.Price)
-	assert.Equal(t, want, *got.Architect.Price)
+			got := archStub.startOpts()
+			assert.Equal(t, tt.wantModel, got.Model)
+			require.NotNil(t, got.Architect)
+			assert.Equal(t, tt.wantPrice, got.Architect.Price)
+			assert.InDelta(t, 4.0, got.Architect.CostCapUSD, 1e-9)
+		})
+	}
 }
 
 func TestManager_ArchitectStartCarriesResearchOnlyWhenOn(t *testing.T) {
@@ -8160,7 +8173,6 @@ func TestReopenCold_AdoptsCurrentMode(t *testing.T) {
 
 func TestColdPrep_ArchitectModelInClaudeCode(t *testing.T) {
 	ctx := context.Background()
-	want := protocol.ModelPrice{PromptUSDPerMTok: 3, CompletionUSDPerMTok: 15, CacheReadUSDPerMTok: 0.3, CacheWriteUSDPerMTok: 3.75}
 	ch := newChannel(t, llmchannel.ModeClaudeCode, config.BackendNameChat, config.BackendNameArchitect)
 
 	var noCatalog *modelcatalog.Builder
@@ -8168,13 +8180,6 @@ func TestColdPrep_ArchitectModelInClaudeCode(t *testing.T) {
 	mgr, _, arch := newManagerWithArchitectStub(t, func(c *chat.Config) {
 		c.LLMChannel = ch
 		c.ArchitectContextWindow = noCatalog.ContextWindow
-		c.ArchitectPrice = func(model string) (protocol.ModelPrice, bool) {
-			if model == "claude-sonnet-5-5" {
-				return want, true
-			}
-
-			return protocol.ModelPrice{}, false
-		}
 	})
 
 	bp, err := mgr.CreateSession(ctx, chat.CreateInput{
@@ -8188,33 +8193,7 @@ func TestColdPrep_ArchitectModelInClaudeCode(t *testing.T) {
 	assert.Equal(t, "claude-sonnet-5-5", opts.Model)
 	assert.Equal(t, claudeCodeEndpoint(), opts.LLMEndpoint)
 	require.NotNil(t, opts.Architect)
-	require.NotNil(t, opts.Architect.Price)
-	assert.Equal(t, want, *opts.Architect.Price)
 	assert.Equal(t, 1_000_000, opts.Architect.ContextWindow)
-
-	// Without a price the start carries the cap alone: an uncapped blueprint
-	// runs with no cap, and the architect refuses the capped one's runs.
-	for _, capUSD := range []float64{0, 4} {
-		t.Run(fmt.Sprintf("unpriced cap %v", capUSD), func(t *testing.T) {
-			unpriced, _, unpricedArch := newManagerWithArchitectStub(t, func(c *chat.Config) {
-				c.LLMChannel = ch
-				c.ArchitectPrice = func(string) (protocol.ModelPrice, bool) { return protocol.ModelPrice{}, false }
-			})
-
-			bp, err := unpriced.CreateSession(ctx, chat.CreateInput{
-				Kind: chat.KindArchitect, Projects: []string{"alpha"}, Model: "anthropic/claude-sonnet-5.5",
-				CostCapUSD: capUSD, CreatedBy: "human:web",
-			})
-			require.NoError(t, err)
-			_, err = unpriced.OpenSession(ctx, bp.ID)
-			require.NoError(t, err)
-
-			opts := unpricedArch.startOpts()
-			require.NotNil(t, opts.Architect)
-			assert.Nil(t, opts.Architect.Price)
-			assert.InDelta(t, capUSD, opts.Architect.CostCapUSD, 1e-9)
-		})
-	}
 }
 
 type recordedUsage struct {

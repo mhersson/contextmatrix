@@ -734,9 +734,8 @@ path reads the injected body directly.
 
 Every skill step and the orchestrator call `report_usage` with the model that
 served them, so cost accumulates on the parent card. CM holds no price table:
-it prices a report without a reported cost from the model catalog, which takes
-the gateway's published price and, where the gateway publishes none, the
-Artificial Analysis list price (see [endpoint
+it prices a report without a reported cost from the gateway's published price
+in the model catalog, and from nothing else (see [endpoint
 pricing](model-selection.md#endpoint-pricing)).
 
 Rules for `report_usage`:

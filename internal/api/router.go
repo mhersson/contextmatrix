@@ -284,7 +284,8 @@ type RouterConfig struct {
 	// picker offers claude_code.default_model alone.
 	ClaudeCodeCatalog ClaudeCodeCatalog
 	// ChatModelPriced, when non-nil, reports whether CM can price a model;
-	// GET /api/chats/models flags the entries it rejects as unpriced.
+	// GET /api/chats/models flags the endpoint channel's entries it rejects
+	// as unpriced, never a Claude Code entry.
 	ChatModelPriced func(model string) bool
 
 	// AuthService enables multi-user mode: the session guard middleware and

@@ -220,10 +220,10 @@ func TestRunKindStatusRecordsSubscriptionWindows(t *testing.T) {
 	p := investigated()
 	p.Usage = []protocol.RunUsage{
 		{Model: "claude-sonnet-5-5", LogTokenUsage: protocol.LogTokenUsage{
-			InputTokens: 10, CostBasis: protocol.CostBasisSubscription, Subscription: []protocol.SubscriptionUsage{fiveHour},
+			InputTokens: 10, CostUSD: 0.03, CostBasis: protocol.CostBasisSubscription, Subscription: []protocol.SubscriptionUsage{fiveHour},
 		}},
 		{Model: "claude-haiku-5", LogTokenUsage: protocol.LogTokenUsage{
-			InputTokens: 10, CostBasis: protocol.CostBasisSubscription, Subscription: []protocol.SubscriptionUsage{sevenDay},
+			InputTokens: 10, CostUSD: 0.005, CostBasis: protocol.CostBasisSubscription, Subscription: []protocol.SubscriptionUsage{sevenDay},
 		}},
 	}
 
@@ -232,7 +232,7 @@ func TestRunKindStatusRecordsSubscriptionWindows(t *testing.T) {
 	windows, err := in.ops.SubscriptionWindows(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []protocol.SubscriptionUsage{fiveHour, sevenDay}, windows)
-	assert.InDelta(t, 0.04, in.heal(t).SpendUSD, 1e-9, "subscription rows are charged their estimate")
+	assert.InDelta(t, 0.035, in.heal(t).SpendUSD, 1e-9, "subscription rows are charged Claude Code's figure")
 }
 
 func TestRunKindStatusFailedWithoutUsageChargesCeiling(t *testing.T) {

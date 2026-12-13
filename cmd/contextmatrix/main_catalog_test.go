@@ -174,7 +174,10 @@ func TestFloorAccessor(t *testing.T) {
 	}
 }
 
-func TestCatalogRateLookup_ClaudeCode(t *testing.T) {
+// TestCatalogRateLookup_ClaudeCodeUnpriced: CM prices only from the gateway,
+// so a Claude Code ID the served catalog lacks has no rate, though the Claude
+// Code catalog ranks it on an Artificial Analysis list price.
+func TestCatalogRateLookup_ClaudeCodeUnpriced(t *testing.T) {
 	aaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"data":[
 			{"slug":"claude-sonnet-5-5","model_creator":{"name":"Anthropic"},
@@ -191,36 +194,10 @@ func TestCatalogRateLookup_ClaudeCode(t *testing.T) {
 
 	b := modelcatalog.NewBuilder("aa-key", 0.5, nil, time.Hour, modelcatalog.WithClaudeCode(),
 		modelcatalog.WithCatalogURLs(aaSrv.URL, orSrv.URL))
+	require.Len(t, b.ClaudeCodeCandidates(t.Context()), 1)
 
-	rate, ok := catalogRateLookup(t.Context(), b)("claude-sonnet-5-5")
-	require.True(t, ok)
-	assert.InDelta(t, 3.0/1e6, rate.Prompt, 1e-15)
-	assert.InDelta(t, 15.0/1e6, rate.Completion, 1e-15)
-
-	_, ok = catalogRateLookup(t.Context(), b)("claude-unknown-5-5")
+	_, ok := catalogRateLookup(t.Context(), b)("claude-sonnet-5-5")
 	assert.False(t, ok)
-}
-
-func TestUnpricedClaudeCodeDefault(t *testing.T) {
-	configured := config.ClaudeCodeConfig{OAuthToken: "tok", DefaultModel: "claude-sonnet-5-5"}
-
-	tests := []struct {
-		name    string
-		cc      config.ClaudeCodeConfig
-		agentAA bool
-		want    string
-	}{
-		{"not configured", config.ClaudeCodeConfig{}, false, ""},
-		{"AA catalog built", configured, true, ""},
-		{"no AA catalog", configured, false, "claude-sonnet-5-5"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := &config.Config{ClaudeCode: tt.cc}
-			assert.Equal(t, tt.want, unpricedClaudeCodeDefault(cfg, tt.agentAA))
-		})
-	}
 }
 
 // TestCatalogRateLookup_PublishedPrice: a served endpoint model without a

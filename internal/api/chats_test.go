@@ -2055,6 +2055,29 @@ func TestListModels_FlagsUnpricedWithoutMutatingCache(t *testing.T) {
 	for _, m := range getModels(t, h).Models {
 		assert.False(t, m.Unpriced, "a nil predicate flags nothing")
 	}
+
+	// Claude Code caps a run itself, so its entries are never unpriced, for
+	// chats and blueprints alike, whatever the predicate says.
+	cc := &chatHandlers{
+		llmChannel:    chatChannel(t, llmchannel.ModeClaudeCode, config.BackendNameChat, config.BackendNameArchitect),
+		claudeCatalog: fableCatalog,
+		priced:        func(string) bool { return false },
+	}
+
+	for _, kind := range []string{"chat", "architect"} {
+		rec := httptest.NewRecorder()
+		cc.listModels(rec, httptest.NewRequest(http.MethodGet, "/api/chats/models?kind="+kind, nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+
+		var body modelsBody
+		require.NoError(t, json.NewDecoder(rec.Body).Decode(&body))
+		require.Equal(t, "claude_code", body.Source, kind)
+		require.NotEmpty(t, body.Models, kind)
+
+		for _, m := range body.Models {
+			assert.False(t, m.Unpriced, "%s: %s", kind, m.ID)
+		}
+	}
 }
 
 func TestListModels_UnpricedAbsentFromWireWhenPriced(t *testing.T) {
@@ -2444,7 +2467,6 @@ func TestChatsModels_ClaudeCodeSource(t *testing.T) {
 				servedModels: func(context.Context) []chatModelEntry {
 					return []chatModelEntry{{ID: "deepseek/deepseek-v4-flash"}}
 				},
-				priced:        func(m string) bool { return m == "claude-sonnet-5-5" },
 				llmChannel:    chatChannel(t, llmchannel.ModeClaudeCode, tt.supported...),
 				claudeCatalog: fableCatalog,
 			}
@@ -2473,8 +2495,8 @@ func TestChatsModels_ClaudeCodeSource(t *testing.T) {
 			}
 
 			assert.Equal(t, []chatModelEntry{
-				{ID: "claude-fable-5-2", Label: "claude-fable-5-2", MaxTokens: 400_000, Unpriced: true},
-				{ID: "claude-opus-5-5", Label: "claude-opus-5-5", MaxTokens: 1_000_000, Unpriced: true},
+				{ID: "claude-fable-5-2", Label: "claude-fable-5-2", MaxTokens: 400_000},
+				{ID: "claude-opus-5-5", Label: "claude-opus-5-5", MaxTokens: 1_000_000},
 				{ID: "claude-sonnet-5-5", Label: "claude-sonnet-5-5", MaxTokens: 200_000},
 			}, body.Models)
 		})

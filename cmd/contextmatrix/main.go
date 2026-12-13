@@ -518,14 +518,7 @@ func main() {
 
 	slog.Info("llm channel ready", "mode", string(llmChannel.Mode()), "switchable", llmChannel.Switchable())
 
-	// agentAA serves both the pricing warning and the routerCfg.Catalog guard.
 	agentAA := hasAgent && agentCfg.AAAPIKey != ""
-
-	if id := unpricedClaudeCodeDefault(cfg, agentAA); id != "" {
-		slog.Warn("claude code models have no list price source; usage is recorded at $0 unless the endpoint catalog prices them",
-			"default_model", id,
-			"fix", "set backends.agent.aa_api_key")
-	}
 
 	if catalogBuilder != nil {
 		mode := "openrouter-catalog-only"
@@ -998,15 +991,11 @@ func dirHasGit(dir string) bool {
 	return err == nil
 }
 
-// catalogRateLookup prices a model from the served catalog, then from the
-// Claude Code catalog.
+// catalogRateLookup prices a model from the gateway's published price in the
+// served catalog; nothing else prices usage.
 func catalogRateLookup(ctx context.Context, b *modelcatalog.Builder) func(string) (service.ModelRate, bool) {
 	return func(model string) (service.ModelRate, bool) {
 		p, ok := b.Rate(ctx, model)
-		if !ok {
-			p, ok = b.ClaudeCodeRate(ctx, model)
-		}
-
 		if !ok {
 			return service.ModelRate{}, false
 		}
@@ -1297,15 +1286,4 @@ func modelRowsConfig(cfg *config.Config) api.ModelRowsConfig {
 	}
 
 	return out
-}
-
-// unpricedClaudeCodeDefault returns claude_code.default_model when it would be
-// priced at $0: claude_code is configured and the Artificial Analysis catalog
-// (the list price source) is not built; "" otherwise.
-func unpricedClaudeCodeDefault(cfg *config.Config, agentAA bool) string {
-	if !cfg.ClaudeCode.Configured() || agentAA {
-		return ""
-	}
-
-	return cfg.ClaudeCode.DefaultModel
 }

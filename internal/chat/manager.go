@@ -221,11 +221,14 @@ type Config struct {
 	// bearer for architect sessions, over the architect entry's api_key.
 	// nil leaves the token empty.
 	ArchitectWorkerCredentialsToken func(sessionID string) string
-	// ArchitectPrice resolves the per-token price of a blueprint's model so
-	// the start payload can carry it and the architect's cost cap binds. nil
-	// or a false return leaves the price off the payload; the architect then
-	// refuses capped runs. Production wires this over the card service's
-	// ResolvedRate in cmd/contextmatrix/wire_chat.go.
+	// ArchitectPrice resolves the per-token price of an endpoint blueprint's
+	// model so the start payload can carry it and the architect's cost cap
+	// binds. nil or a false return leaves the price off the payload; the
+	// architect then runs unpriced and the cap stops no run while it works,
+	// only the next one once reported spend uses it up. A claude_code
+	// start never asks: Claude Code caps the run on its own figure.
+	// Production wires this over the card service's ResolvedRate in
+	// cmd/contextmatrix/wire_chat.go.
 	ArchitectPrice func(model string) (protocol.ModelPrice, bool)
 
 	// ArchitectContextWindow returns a blueprint model's context length in
@@ -765,9 +768,9 @@ func (m *Manager) handleUsageEntry(ctx context.Context, sessionID, project, fall
 		model = fallbackModel
 	}
 
-	// A metered frame's gateway cost wins; CM's catalog price (the gateway's
-	// published price, else the Artificial Analysis list price) prices only
-	// metered frames without one, so the unknown-model signal counts those.
+	// A metered frame's gateway cost wins; the gateway's published price in
+	// CM's catalog prices only metered frames without one, so the
+	// unknown-model signal counts those.
 	// A subscription frame's cost is Claude Code's API-equivalent figure, carried
 	// on a turn's closing frames; pricing its per-call frames too would count the
 	// turn twice.
@@ -2037,7 +2040,7 @@ func (m *Manager) coldPrep(ctx context.Context, sess Session, mode llmchannel.Mo
 			},
 		}
 
-		if m.architectPrice != nil {
+		if m.architectPrice != nil && mode != llmchannel.ModeClaudeCode {
 			if price, ok := m.architectPrice(model); ok {
 				start.Architect.Price = &price
 			} else {

@@ -67,3 +67,57 @@ func TestPriceUsage(t *testing.T) {
 		})
 	}
 }
+
+// recordingPricer prices like ratePricer and records each model it is asked
+// for.
+type recordingPricer struct {
+	ratePricer
+	asked []string
+}
+
+func (r *recordingPricer) PriceTokens(model string, prompt, cacheRead, cacheCreation, completion int64) (float64, bool) {
+	r.asked = append(r.asked, model)
+
+	return r.ratePricer.PriceTokens(model, prompt, cacheRead, cacheCreation, completion)
+}
+
+// A Claude Code row charges Claude Code's own figure and is never priced from
+// a rate, even for a model the pricer knows; only endpoint rows reach it.
+func TestPriceUsage_SubscriptionRowsChargeTheFigure(t *testing.T) {
+	tokens := protocol.LogTokenUsage{InputTokens: 1000, CacheReadTokens: 2000, CacheCreateTokens: 100, OutputTokens: 150}
+
+	subscription := func(usd float64) protocol.RunUsage {
+		u := protocol.RunUsage{Model: "claude-sonnet-5-5", LogTokenUsage: tokens}
+		u.CostUSD = usd
+		u.CostBasis = protocol.CostBasisSubscription
+
+		return u
+	}
+	endpoint := protocol.RunUsage{Model: "vendor/model-a", LogTokenUsage: tokens}
+
+	tests := []struct {
+		name      string
+		rows      []protocol.RunUsage
+		want      float64
+		wantAsked []string
+	}{
+		{"the figure, not the rate", []protocol.RunUsage{subscription(0.3)}, 0.3, nil},
+		{"no figure charges nothing", []protocol.RunUsage{subscription(0)}, 0, nil},
+		{"a negative figure counts 0", []protocol.RunUsage{subscription(-1)}, 0, nil},
+		{"only the endpoint row is priced", []protocol.RunUsage{subscription(0), endpoint}, 0.02, []string{"vendor/model-a"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &recordingPricer{ratePricer: ratePricer{
+				"claude-sonnet-5-5": {1e-3, 1e-3, 1e-3, 1e-3},
+				"vendor/model-a":    {1e-5, 1e-6, 2e-5, 4e-5},
+			}}
+
+			usd, unpriced := priceUsage(tt.rows, p)
+			assert.InDelta(t, tt.want, usd, 1e-12)
+			assert.False(t, unpriced)
+			assert.Equal(t, tt.wantAsked, p.asked)
+		})
+	}
+}

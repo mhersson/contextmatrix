@@ -2,6 +2,7 @@ package modelcatalog
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -386,9 +387,9 @@ func TestCandidatePricePrecedence(t *testing.T) {
 		prompt, completion float64
 		source             priceSource
 	}{
-		{"gateway beats aa", orEntry{PromptPrice: 1e-6, CompletionPrice: 5e-6, PriceSource: priceSourceGateway}, aaPriced, 1e-6, 5e-6, priceSourceGateway},
+		{"gateway beats aa", orEntry{PromptPrice: 1e-6, CompletionPrice: 5e-6}, aaPriced, 1e-6, 5e-6, priceSourceGateway},
 		{"aa on an unpriced entry", orEntry{}, aaPriced, 2e-6, 8e-6, priceSourceAA},
-		{"gateway on the priors path", orEntry{PromptPrice: 1e-6, CompletionPrice: 5e-6, PriceSource: priceSourceGateway}, nil, 1e-6, 5e-6, priceSourceGateway},
+		{"gateway on the priors path", orEntry{PromptPrice: 1e-6, CompletionPrice: 5e-6}, nil, 1e-6, 5e-6, priceSourceGateway},
 		{"nothing", orEntry{}, aaUnpriced, 0, 0, priceSourceNone},
 		{"nothing on the priors path", orEntry{}, nil, 0, 0, priceSourceNone},
 	}
@@ -413,11 +414,11 @@ func TestBuildEndpointCandidatesPricesCandidates(t *testing.T) {
 	}
 	endpoint := map[string]orEntry{
 		"vendor-x-1": {ContextWindow: 200000, Tools: true},
-		"model-c":    {PromptPrice: 5e-6, CompletionPrice: 25e-6, ContextWindow: 200000, Tools: true, PriceSource: priceSourceGateway},
+		"model-c":    {PromptPrice: 5e-6, CompletionPrice: 25e-6, ContextWindow: 200000, Tools: true},
 	}
 	priors := map[string]PriorOverride{"model-c": {Coder: 0.9, Reviewer: 0.88}}
 
-	scored, exclusions, _ := buildEndpointCandidates(aa, endpoint, priors, 0.65, []string{"vendor"}, "")
+	scored, exclusions := buildEndpointCandidates(aa, endpoint, priors, 0.65, []string{"vendor"}, "")
 	require.Empty(t, exclusions)
 	require.Len(t, scored, 2)
 
@@ -434,11 +435,10 @@ func TestBuildEndpointCandidatesPricesCandidates(t *testing.T) {
 	assert.InDelta(t, 5e-6, bySlug["model-c"].Candidate.PromptPricePerTok, 1e-15)
 }
 
-// TestBuilderRateAdoptsAAListPriceWhenGatewayUnpriced: on the openai leg a
-// served model the gateway left unpriced is priced for card costs from the
-// AA row it was scored from, all four rates; the candidate and Rate() then
-// agree.
-func TestBuilderRateAdoptsAAListPriceWhenGatewayUnpriced(t *testing.T) {
+// TestBuilderRateIgnoresAAListPrice: on the openai leg a served model the
+// gateway left unpriced ranks on the AA row it was scored from, but CM prices
+// usage only from the gateway, so Rate() has no rate for it.
+func TestBuilderRateIgnoresAAListPrice(t *testing.T) {
 	endpointSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"data":[{"id":"vendor/model-a","context_length":200000,
 			"alias_names":["model-a"],"capabilities":{"features":["tools"]}}]}`))
@@ -458,18 +458,15 @@ func TestBuilderRateAdoptsAAListPriceWhenGatewayUnpriced(t *testing.T) {
 
 	cands := b.Candidates(context.Background())
 	require.Len(t, cands, 1)
-	assert.InDelta(t, 2e-6, cands[0].PromptPricePerTok, 1e-15, "the candidate carries the AA list price")
-	assert.InDelta(t, 8e-6, cands[0].CompletionPricePerTok, 1e-15)
+	assert.InDelta(t, 2e-6, cands[0].PromptPricePerTok, 1e-15, "the candidate ranks on the AA list price")
 
-	price, ok := b.Rate(context.Background(), "vendor/model-a")
-	require.True(t, ok)
-	assert.InDelta(t, 2e-6, price.Prompt, 1e-15, "card costs adopt the AA list price")
-	assert.InDelta(t, 8e-6, price.Completion, 1e-15)
-	assert.InDelta(t, 0.2e-6, price.CacheRead, 1e-15)
-	assert.InDelta(t, 2.5e-6, price.CacheWrite, 1e-15)
+	_, ok := b.Rate(context.Background(), "vendor/model-a")
+	assert.False(t, ok)
 
-	assert.Equal(t, map[string]CandidateProvenance{"vendor/model-a": {PriceSource: "aa", ScoredFrom: "model-a", PriorSource: PriorSourceAA}},
-		b.Provenance(context.Background()))
+	models, err := b.Models(context.Background())
+	require.NoError(t, err)
+	require.Len(t, models, 1)
+	assert.False(t, models[0].Priced)
 }
 
 // TestBuilderProvenanceOpenRouterLeg: every OpenRouter candidate is priced by
@@ -527,18 +524,18 @@ func TestBuildEndpointCandidatesAutomaticJoin(t *testing.T) {
 		"openai/gpt-5.2":             {ContextWindow: 400000, Tools: true},
 		"deepseek-v4-flash":          {ContextWindow: 128000, Tools: true},
 		"vendor-dated-alias":         {ContextWindow: 128000, Tools: true, Aliases: []string{"gpt-5.2-2026-01-15"}},
-		"claude-sonnet-4-5-20250929": {PromptPrice: 3e-6, CompletionPrice: 15e-6, ContextWindow: 200000, Tools: true, PriceSource: priceSourceGateway},
+		"claude-sonnet-4-5-20250929": {PromptPrice: 3e-6, CompletionPrice: 15e-6, ContextWindow: 200000, Tools: true},
 		"ghost-1":                    {ContextWindow: 1000, Tools: true},
 		"outsider-1":                 {ContextWindow: 1000, Tools: true},
 		"weak-1":                     {ContextWindow: 1000, Tools: true},
 		"nothing-like-it":            {ContextWindow: 1000, Tools: true, Aliases: []string{"still-nothing"}},
-		"private-1":                  {PromptPrice: 5e-6, CompletionPrice: 25e-6, ContextWindow: 1000, Tools: true, PriceSource: priceSourceGateway},
+		"private-1":                  {PromptPrice: 5e-6, CompletionPrice: 25e-6, ContextWindow: 1000, Tools: true},
 		"embed-1":                    {ContextWindow: 1000, Tools: false},
 		"embed-prior-1":              {ContextWindow: 1000, Tools: false},
 	}
 	priors := map[string]PriorOverride{"private-1": {Coder: 0.9, Reviewer: 0.88}, "embed-prior-1": {Coder: 0.5, Reviewer: 0.5}}
 
-	scored, exclusions, _ := buildEndpointCandidates(aa, endpoint, priors, 0.65, nil, "")
+	scored, exclusions := buildEndpointCandidates(aa, endpoint, priors, 0.65, nil, "")
 
 	bySlug := map[string]aaScored{}
 	for _, s := range scored {
@@ -629,7 +626,7 @@ func TestBuildEndpointCandidatesPriorsBeatAutomatic(t *testing.T) {
 	priors := map[string]PriorOverride{"gpt-5.2": {Coder: 0.42, Reviewer: 0.37}}
 
 	// Allowlist without openai: the override must still pass.
-	scored, exclusions, _ := buildEndpointCandidates(aa, endpoint, priors, 0.3, []string{"anthropic"}, "")
+	scored, exclusions := buildEndpointCandidates(aa, endpoint, priors, 0.3, []string{"anthropic"}, "")
 	require.Empty(t, exclusions)
 	require.Len(t, scored, 1)
 	assert.Equal(t, joinModelPriors, scored[0].Join)
@@ -650,7 +647,7 @@ func TestBuildEndpointCandidatesAllowlistOverride(t *testing.T) {
 		"gpt-5.2":    {ContextWindow: 1000, Tools: true},
 	}
 
-	scored, exclusions, _ := buildEndpointCandidates(aa, endpoint, nil, 0.65, []string{"longcat"}, "")
+	scored, exclusions := buildEndpointCandidates(aa, endpoint, nil, 0.65, []string{"longcat"}, "")
 	require.Len(t, scored, 1)
 	assert.Equal(t, "outsider-1", scored[0].Candidate.Slug)
 	require.Len(t, exclusions, 1)
@@ -674,7 +671,7 @@ func TestBuildEndpointCandidatesReasoningEffort(t *testing.T) {
 		"openai/gpt-5.2-low": {ContextWindow: 1000, Tools: true},
 	}
 
-	scored, exclusions, _ := buildEndpointCandidates(aa, endpoint, nil, 0.3, nil, "medium")
+	scored, exclusions := buildEndpointCandidates(aa, endpoint, nil, 0.3, nil, "medium")
 	require.Empty(t, exclusions)
 	require.Len(t, scored, 3)
 
@@ -693,7 +690,7 @@ func TestBuildEndpointCandidatesReasoningEffort(t *testing.T) {
 	assert.Equal(t, "gpt-5-2", bySlug["openai/gpt-5.2-low"].Source, "no row for the wanted effort: the base row")
 	assert.Equal(t, "low", bySlug["openai/gpt-5.2-low"].Effort)
 
-	unset, _, _ := buildEndpointCandidates(aa, endpoint, nil, 0.3, nil, "")
+	unset, _ := buildEndpointCandidates(aa, endpoint, nil, 0.3, nil, "")
 
 	unsetBySlug := map[string]aaScored{}
 	for _, s := range unset {
@@ -718,7 +715,7 @@ func TestBuildEndpointCandidatesAliasEffort(t *testing.T) {
 		"vendor-alias-only": {ContextWindow: 1000, Tools: true, Aliases: []string{"gpt-5.2-high"}},
 	}
 
-	scored, exclusions, _ := buildEndpointCandidates(aa, endpoint, nil, 0.3, nil, "medium")
+	scored, exclusions := buildEndpointCandidates(aa, endpoint, nil, 0.3, nil, "medium")
 	require.Empty(t, exclusions)
 	require.Len(t, scored, 1)
 	assert.Equal(t, "gpt-5-2-high", scored[0].Source, "the alias that found the family names the effort")
@@ -744,7 +741,7 @@ func TestBuildEndpointCandidatesReasoningEffortOpenAIOnly(t *testing.T) {
 		"vendor-alias-only":              {ContextWindow: 1000, Tools: true, Aliases: []string{"claude-opus-5-medium"}},
 	}
 
-	scored, exclusions, _ := buildEndpointCandidates(aa, endpoint, nil, 0.3, nil, "medium")
+	scored, exclusions := buildEndpointCandidates(aa, endpoint, nil, 0.3, nil, "medium")
 	require.Empty(t, exclusions)
 	require.Len(t, scored, 4)
 
@@ -823,16 +820,18 @@ func TestBuilderProvenanceModelPriorsNamesNoRow(t *testing.T) {
 	assert.Equal(t, map[string]CandidateProvenance{"vendor/private-1": {PriceSource: "none", PriorSource: PriorSourceModelPriors}}, b.Provenance(context.Background()))
 }
 
-// TestBuilderAAFailureKeepsAAPricedCatalog: card prices must not depend on
-// AA availability at every TTL expiry. When the gateway refresh succeeds but
-// the AA fetch fails, Rate() keeps serving the last-good AA-priced catalog
-// instead of the fresh unpriced one.
-func TestBuilderAAFailureKeepsAAPricedCatalog(t *testing.T) {
+// TestBuilderAAFailureFollowsGateway: prices come from the gateway alone, so
+// a refresh whose AA fetch fails still adopts the gateway's fresh list behind
+// Rate(), while the candidates keep their last good set.
+func TestBuilderAAFailureFollowsGateway(t *testing.T) {
 	var aaFail atomic.Bool
 
+	var prompt atomic.Value
+	prompt.Store("0.000002")
+
 	endpointSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"data":[{"id":"vendor/model-a","context_length":200000,
-			"capabilities":{"features":["tools"]}}]}`))
+		_, _ = fmt.Fprintf(w, `{"data":[{"id":"vendor/model-a","context_length":200000,
+			"pricing":{"prompt":%q,"completion":"0.000008"},"capabilities":{"features":["tools"]}}]}`, prompt.Load())
 	}))
 	defer endpointSrv.Close()
 
@@ -860,6 +859,7 @@ func TestBuilderAAFailureKeepsAAPricedCatalog(t *testing.T) {
 	require.InDelta(t, 2e-6, price.Prompt, 1e-15)
 
 	aaFail.Store(true)
+	prompt.Store("0.000003")
 	b.mu.Lock()
 	b.cachedAt = time.Now().Add(-2 * time.Hour)
 	b.lastRefreshAttempt = time.Time{}
@@ -867,13 +867,8 @@ func TestBuilderAAFailureKeepsAAPricedCatalog(t *testing.T) {
 
 	price, ok = b.Rate(ctx, "vendor/model-a")
 	require.True(t, ok)
-	assert.InDelta(t, 2e-6, price.Prompt, 1e-15, "an AA outage must not zero the AA-priced card rate")
-	assert.InDelta(t, 8e-6, price.Completion, 1e-15)
-	assert.Len(t, b.Candidates(ctx), 1, "candidates stay last-good too")
-
-	price, ok = b.Rate(ctx, "model-a-2026-01-01")
-	require.True(t, ok, "the name index stays with the last-good catalog")
-	assert.InDelta(t, 2e-6, price.Prompt, 1e-15)
+	assert.InDelta(t, 3e-6, price.Prompt, 1e-15, "the gateway's new price is in use while AA is down")
+	assert.Len(t, b.Candidates(ctx), 1, "candidates stay last-good")
 }
 
 // TestBuilderFirstRefreshAAFailureStillServes: with no last-good catalog, an
@@ -905,88 +900,6 @@ func TestBuilderFirstRefreshAAFailureStillServes(t *testing.T) {
 	assert.False(t, ok, "a model without a published price has no rate")
 }
 
-// TestBuilderRatePricesExcludedServedModelsFromAA: floor and allowlist gate
-// selection, not billing. A served model the join found a priced AA row for
-// is priced for card costs even when it is below the floor or its creator
-// is outside the allowlist, so a pinned or chat-picked model still costs.
-func TestBuilderRatePricesExcludedServedModelsFromAA(t *testing.T) {
-	endpointSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"data":[
-			{"id":"vendor/model-a","context_length":200000,"capabilities":{"features":["tools"]}},
-			{"id":"vendor/model-low","context_length":200000,"capabilities":{"features":["tools"]}},
-			{"id":"other/model-x","context_length":200000,"capabilities":{"features":["tools"]}}]}`))
-	}))
-	defer endpointSrv.Close()
-
-	aaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"data":[
-			{"slug":"model-a","model_creator":{"name":"vendor"},
-			 "evaluations":{"artificial_analysis_coding_index":null,"artificial_analysis_intelligence_index":80},
-			 "pricing":{"price_1m_input_tokens":2,"price_1m_output_tokens":8}},
-			{"slug":"model-low","model_creator":{"name":"vendor"},
-			 "evaluations":{"artificial_analysis_coding_index":null,"artificial_analysis_intelligence_index":10},
-			 "pricing":{"price_1m_input_tokens":0.5,"price_1m_output_tokens":1.5}},
-			{"slug":"model-x","model_creator":{"name":"other"},
-			 "evaluations":{"artificial_analysis_coding_index":null,"artificial_analysis_intelligence_index":80},
-			 "pricing":{"price_1m_input_tokens":4,"price_1m_output_tokens":16}}]}`))
-	}))
-	defer aaSrv.Close()
-
-	b := NewBuilder("aa-key", 0.65, []string{"vendor"}, time.Hour,
-		WithEndpoint(endpointSrv.URL, "secret", nil))
-	b.aaEndpoint = aaSrv.URL
-
-	ctx := context.Background()
-
-	cands := b.Candidates(ctx)
-	require.Len(t, cands, 1)
-	assert.Equal(t, "vendor/model-a", cands[0].Slug)
-
-	low, ok := b.Rate(ctx, "vendor/model-low")
-	require.True(t, ok)
-	assert.InDelta(t, 0.5e-6, low.Prompt, 1e-15, "below the floor is still billed at the AA list price")
-	assert.InDelta(t, 1.5e-6, low.Completion, 1e-15)
-
-	x, ok := b.Rate(ctx, "other/model-x")
-	require.True(t, ok)
-	assert.InDelta(t, 4e-6, x.Prompt, 1e-15, "outside the allowlist is still billed at the AA list price")
-	assert.InDelta(t, 16e-6, x.Completion, 1e-15)
-}
-
-// TestBuildEndpointCandidatesCapturesAAListPrices: the join hands back the AA
-// list price for every served slug whose price resolved to AA, including the
-// ones the allowlist or the floor then excluded from selection; a
-// gateway-priced entry, a model_priors override and an unpriced row yield
-// none.
-func TestBuildEndpointCandidatesCapturesAAListPrices(t *testing.T) {
-	aa := []aaModel{
-		{Slug: "model-a", Creator: "vendor", IntelIndex: new(80.0), PromptPrice: 2e-6, CompletionPrice: 8e-6, CacheReadPrice: 0.2e-6, CacheWritePrice: 2.5e-6},
-		{Slug: "model-low", Creator: "vendor", IntelIndex: new(10.0), PromptPrice: 0.5e-6, CompletionPrice: 1.5e-6},
-		{Slug: "model-x", Creator: "other", IntelIndex: new(80.0), PromptPrice: 4e-6, CompletionPrice: 16e-6},
-		{Slug: "model-g", Creator: "vendor", IntelIndex: new(80.0), PromptPrice: 9e-6, CompletionPrice: 9e-6},
-		{Slug: "model-free", Creator: "vendor", IntelIndex: new(80.0)},
-	}
-	endpoint := map[string]orEntry{
-		"model-a":    {ContextWindow: 1000, Tools: true},
-		"model-low":  {ContextWindow: 1000, Tools: true},
-		"model-x":    {ContextWindow: 1000, Tools: true},
-		"model-g":    {PromptPrice: 1e-6, CompletionPrice: 2e-6, ContextWindow: 1000, Tools: true, PriceSource: priceSourceGateway},
-		"model-free": {ContextWindow: 1000, Tools: true},
-		"model-p":    {ContextWindow: 1000, Tools: true},
-	}
-	priors := map[string]PriorOverride{"model-p": {Coder: 0.9, Reviewer: 0.9}}
-
-	scored, exclusions, listPrices := buildEndpointCandidates(aa, endpoint, priors, 0.65, []string{"vendor"}, "")
-	require.Len(t, scored, 4, "model-a, model-g, model-free and model-p select")
-	require.Len(t, exclusions, 2, "model-low is below floor, model-x is not allowed")
-
-	assert.Equal(t, map[string]ModelPrice{
-		"model-a":   {Prompt: 2e-6, Completion: 8e-6, CacheRead: 0.2e-6, CacheWrite: 2.5e-6},
-		"model-low": {Prompt: 0.5e-6, Completion: 1.5e-6},
-		"model-x":   {Prompt: 4e-6, Completion: 16e-6},
-	}, listPrices)
-}
-
 // TestBuilderRateResolvesGatewayEchoedName: a usage report carries the
 // model name the gateway echoed in the completion, not the served id, so
 // Rate() resolves a name by served id, then by vendor-stripped id or
@@ -998,7 +911,7 @@ func TestBuildEndpointCandidatesCapturesAAListPrices(t *testing.T) {
 func TestBuilderRateResolvesGatewayEchoedName(t *testing.T) {
 	endpointSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"data":[
-			{"id":"vendor/model-a","context_length":200000,"alias_names":["model-a","model-a-20260101"],"capabilities":{"features":["tools"]}},
+			{"id":"vendor/model-a","context_length":200000,"alias_names":["model-a","model-a-20260101"],"pricing":{"prompt":"0.000002","completion":"0.000008"},"capabilities":{"features":["tools"]}},
 			{"id":"vendor/model-b","context_length":200000,"pricing":{"prompt":"0.000001","completion":"0.000002"},"capabilities":{"features":["tools"]}},
 			{"id":"other/model-b","context_length":200000,"pricing":{"prompt":"0.000003","completion":"0.000004"},"capabilities":{"features":["tools"]}},
 			{"id":"model-d","context_length":200000,"pricing":{"prompt":"0.000005","completion":"0.000006"},"capabilities":{"features":["tools"]}},

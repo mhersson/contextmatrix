@@ -27,14 +27,8 @@ type orEntry struct {
 	Tools           bool
 	Aliases         []string
 	// Priced is true when the gateway published both a prompt and a completion
-	// price, 0 included, or the AA fill priced the entry; Rate has no rate for
-	// an entry without it.
+	// price, 0 included; Rate has no rate for an entry without it.
 	Priced bool
-	// PriceSource is where PromptPrice and CompletionPrice came from, set on
-	// the endpoint leg: gateway by tagGatewayPrices, aa by
-	// applyAAListPrices. Zero when nothing priced the entry (and on the
-	// OpenRouter leg, which never needs it).
-	PriceSource priceSource
 }
 
 func fetchORCatalog(ctx context.Context, endpoint string) (map[string]orEntry, error) {

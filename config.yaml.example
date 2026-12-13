@@ -161,12 +161,10 @@ theme: "everforest"
 # xhigh or max; empty (the default) sends none, so Claude Code uses its own
 # default. A backend's own reasoning_effort applies only on the endpoint side.
 #
-# Card runs on Claude Code report Claude Code's own figure, and chat and
-# blueprint usage frames carry it; CM never prices either. Elsewhere (a
-# blueprint's start price, Sentinel runs), a Claude Code model ID is priced
-# from the served catalog when it knows the name, else from the Artificial
-# Analysis list price when the agent backend is enabled with aa_api_key
-# (backends.agent.aa_api_key); otherwise it has no price.
+# CM never prices Claude Code usage. Card runs report Claude Code's own
+# figure, chat and blueprint usage frames carry it, and Sentinel run kinds are
+# charged the figure the agent sends. A blueprint started on Claude Code
+# carries no price: Claude Code applies the blueprint's cap to each run.
 #
 # Env: CONTEXTMATRIX_CLAUDE_CODE_OAUTH_TOKEN
 #      CONTEXTMATRIX_CLAUDE_CODE_BACKENDS (comma-separated)

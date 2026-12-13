@@ -3306,10 +3306,12 @@ the architect backend is configured (`claude_code.default_model` under the
 The New blueprint dialog seeds its model pick from it.
 
 Blacklisted models carry `"blacklisted": true` (absent otherwise, best-effort
-join, informational only - see `GET /api/models`). Models CM cannot price
-carry `"unpriced": true` (absent otherwise). A blueprint with a cost cap on an
-unpriced model opens, but the architect refuses each of its capped stage runs
-without a price.
+join, informational only - see `GET /api/models`). Under the `openrouter`
+and `endpoint` sources, models CM has no gateway price for carry
+`"unpriced": true` (absent otherwise): a blueprint on one opens and runs, but
+its cost cap cannot stop a run while it works; the next run does not start
+once the spend the endpoint reports uses the cap up. Under `claude_code` no model carries
+`unpriced`: Claude Code applies a blueprint's cap per run.
 
 ### GET /api/chats
 

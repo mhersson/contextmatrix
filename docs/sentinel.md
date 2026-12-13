@@ -364,16 +364,17 @@ before it touches the card, so the card and its run row never see the status.
 Each recorded run-kind status charges the heal's ledger one row on the LLM
 channel mode its dispatch ran on, once per run ID (`spend.go`):
 
-- Each usage row is charged its gateway cost (`cost_usd`) when the gateway
-  reported one, else the estimate from CM's model catalog
-  (`CardService.PriceTokens`), the same rule card runs and chats use. A row
-  priced neither way charges nothing. A published price of 0 is a price, so a
-  free model charges $0.
-- An endpoint row (any `cost_basis` but `subscription`) with tokens and
-  neither a cost nor a price marks the status's ledger row `unpriced`: the
-  charge, the heal's `spend_usd` and the daily cap leave that usage out. A
-  Claude Code row (`cost_basis: subscription`) is never unpriced: it charges
-  the `claude_code` ledger, which the daily cap does not read.
+- A Claude Code row (`cost_basis: subscription`) is charged Claude Code's own
+  figure, which the agent sends in `cost_usd`, and is never priced from a
+  rate; a row without a figure charges nothing. It is never unpriced: it
+  charges the `claude_code` ledger, which the daily cap does not read.
+- An endpoint row (any other `cost_basis`) is charged its gateway cost
+  (`cost_usd`) when the gateway reported one, else the estimate from the
+  gateway's published price in CM's model catalog (`CardService.PriceTokens`),
+  the same rule card runs and chats use. A published price of 0 is a price, so
+  a free model charges $0. A row with tokens and neither a cost nor a price
+  charges nothing and marks the status's ledger row `unpriced`: the charge,
+  the heal's `spend_usd` and the daily cap leave that usage out.
 - An `investigate` or `analyse` status with no usage is charged the
   dispatch's ceiling, so the daily cap never under-counts a run that died
   before it reported; that row is not unpriced. `check` and `guidance_pr` run
