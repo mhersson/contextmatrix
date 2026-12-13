@@ -1062,13 +1062,15 @@ describes how a run's models are picked.
 - **Saving.** Each channel keeps its own draft across tab switches, and a tab
   with unsaved edits carries a yellow dot. The status pill says whether the
   channel has unsaved changes, saved rows (which card runs do not use yet) or
-  none. **Discard** drops the selected channel's draft;
-  its Save button (**Save OpenRouter rows**, for example) sends one
+  none. **Discard** drops the selected channel's draft; its Save button
+  (**Save OpenRouter rows**, for example) sends one
   `PUT /api/admin/model-rows/{channel}` for that channel and leaves the other
-  channel's draft alone. A rejected save keeps the draft and shows the
-  server's details beside the button until the channel is saved, discarded
-  or edited back to its saved rows. After Discard, and after Save unless focus
-  was moved elsewhere while it ran, focus moves to the channel's tab.
+  channel's draft alone. Edits made while the save runs stay unsaved when it
+  answers, unless they end at the rows it sent. A rejected save keeps the
+  draft and shows the server's details beside the button until the channel is
+  saved, discarded or edited back to its saved rows. After Discard, and after
+  Save unless focus was moved elsewhere while it ran, focus moves to the
+  channel's tab.
 - **Role panels.** Orchestrator, coder and reviewer, each with a sentence on
   how its order is read, what the role is used for, and its models with their
   positions. On the endpoint tab each model shows its context window and

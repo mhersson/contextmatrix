@@ -478,6 +478,90 @@ describe('AdminModelSelectionPage - drafts', () => {
   });
 });
 
+describe('AdminModelSelectionPage - an edit made while a save is in flight', () => {
+  const ORIGINAL = ['deepseek/deepseek-v4-flash', 'openrouter/pareto-code', 'x/not-listed'];
+  const REORDERED = ['openrouter/pareto-code', 'deepseek/deepseek-v4-flash', 'x/not-listed'];
+  const rowsOf = (ch: LLMChannel) => drafts.current!.rowsFor(ch);
+
+  /** Starts a save of the selected channel and returns the PUT's answer function. */
+  function startSave(label: string) {
+    let answer!: (r: ModelRowsResponse) => void;
+    mocks.putModelRows.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    fireEvent.click(screen.getByRole('button', { name: `Save ${label} rows` }));
+    expect(mocks.putModelRows).toHaveBeenCalledOnce();
+    return (r: ModelRowsResponse) => act(async () => answer(r));
+  }
+
+  function expectUnsaved(tabName: string, label: string) {
+    expect(status()).toHaveAttribute('data-state', 'unsaved');
+    expect(tab(tabName).querySelector('.ps-tab-dot')).not.toBeNull();
+    expect(screen.getByRole('button', { name: `Save ${label} rows` })).toBeEnabled();
+  }
+
+  it('an order changed back during the save stays as the draft, unsaved against the answer, and Discard shows the answer', async () => {
+    await renderLoaded();
+    edit('endpoint', 'coder', REORDERED);
+    const answer = startSave('OpenRouter');
+
+    edit('endpoint', 'coder', ORIGINAL);
+    const saved = rowsResponse();
+    saved.rows.endpoint.coder = { models: REORDERED };
+    await answer(saved);
+
+    expect(rowsOf('endpoint').coder?.models).toEqual(ORIGINAL);
+    expectUnsaved('OpenRouter', 'OpenRouter');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(rowsOf('endpoint').coder?.models).toEqual(REORDERED);
+    expect(status()).toHaveAttribute('data-state', 'saved');
+  });
+
+  it('an edit to another role during the save stays as the draft, unsaved against the answer', async () => {
+    await renderLoaded();
+    edit('endpoint', 'coder', REORDERED);
+    const answer = startSave('OpenRouter');
+
+    edit('endpoint', 'reviewer', ['openai/gpt-5.5', 'anthropic/claude-sonnet-5.5']);
+    const saved = rowsResponse();
+    saved.rows.endpoint.coder = { models: REORDERED };
+    await answer(saved);
+
+    expect(rowsOf('endpoint').coder?.models).toEqual(REORDERED);
+    expect(rowsOf('endpoint').reviewer?.models).toEqual(['openai/gpt-5.5', 'anthropic/claude-sonnet-5.5']);
+    expectUnsaved('OpenRouter', 'OpenRouter');
+  });
+
+  it('a Claude Code effort set during the save stays as the draft, unsaved against the answer', async () => {
+    channel.view = channelView('claude_code');
+    await renderLoaded();
+    edit('claude_code', 'coder', ['claude-opus-5-5', 'sonnet']);
+    const answer = startSave('Claude Code');
+
+    act(() => drafts.current!.setEffort('claude_code', 'coder', 'high'));
+    const saved = rowsResponse();
+    saved.rows.claude_code.coder = { models: ['claude-opus-5-5', 'sonnet'] };
+    await answer(saved);
+
+    expect(rowsOf('claude_code').coder).toEqual({ models: ['claude-opus-5-5', 'sonnet'], effort: 'high' });
+    expectUnsaved('Claude Code', 'Claude Code');
+  });
+
+  it('a Claude Code effort changed back during the save stays as the draft, unsaved against the answer', async () => {
+    channel.view = channelView('claude_code');
+    await renderLoaded();
+    act(() => drafts.current!.setEffort('claude_code', 'orchestrator', 'low'));
+    const answer = startSave('Claude Code');
+
+    act(() => drafts.current!.setEffort('claude_code', 'orchestrator', 'high'));
+    const saved = rowsResponse();
+    saved.rows.claude_code.orchestrator = { models: ['opus'], effort: 'low' };
+    await answer(saved);
+
+    expect(rowsOf('claude_code').orchestrator).toEqual({ models: ['opus'], effort: 'high' });
+    expectUnsaved('Claude Code', 'Claude Code');
+  });
+});
+
 describe('AdminModelSelectionPage - focus after Save and Discard', () => {
   const saveButton = () => screen.getByRole('button', { name: 'Save OpenRouter rows' });
 

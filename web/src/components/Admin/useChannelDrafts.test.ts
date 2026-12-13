@@ -276,6 +276,42 @@ describe('useChannelDrafts', () => {
     expect(result.current.drafts.isDirty('endpoint')).toBe(true);
   });
 
+  it('an answer that normalises an ID leaves no draft: the rows on screen are compared with what was sent', async () => {
+    const answer = response();
+    answer.rows.claude_code = { ...answer.rows.claude_code, coder: { models: ['sonnet', 'claude-opus-5-5'] } };
+    putModelRows.mockResolvedValue(answer);
+    const { result } = renderHook(() => useHarness(response()));
+    act(() => result.current.drafts.setModels('claude_code', 'coder', ['sonnet', 'claude-opus-5.5']));
+
+    await act(() => result.current.drafts.save('claude_code'));
+
+    expect(result.current.drafts.rowsFor('claude_code').coder?.models).toEqual(['sonnet', 'claude-opus-5-5']);
+    expect(result.current.drafts.isDirty('claude_code')).toBe(false);
+  });
+
+  it('edits during the save that end at what was sent leave no draft once the answer lands, even when it normalises an ID', async () => {
+    const put = deferred<ModelRowsResponse>();
+    putModelRows.mockReturnValue(put.promise);
+    const answer = response();
+    answer.rows.claude_code = { ...answer.rows.claude_code, coder: { models: ['sonnet', 'claude-opus-5-5'] } };
+    const { result } = renderHook(() => useHarness(response()));
+    act(() => result.current.drafts.setModels('claude_code', 'coder', ['sonnet', 'claude-opus-5.5']));
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.drafts.save('claude_code');
+    });
+
+    act(() => result.current.drafts.setModels('claude_code', 'coder', ['sonnet']));
+    act(() => result.current.drafts.setModels('claude_code', 'coder', ['sonnet', 'claude-opus-5.5']));
+    await act(async () => {
+      put.resolve(answer);
+      await pending;
+    });
+
+    expect(result.current.drafts.rowsFor('claude_code').coder?.models).toEqual(['sonnet', 'claude-opus-5-5']);
+    expect(result.current.drafts.isDirty('claude_code')).toBe(false);
+  });
+
   it('runs one save at a time', async () => {
     const put = deferred<ModelRowsResponse>();
     putModelRows.mockReturnValue(put.promise);
