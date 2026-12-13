@@ -228,6 +228,12 @@ type RouterConfig struct {
 	// (slug-only, trigger path) so neither consumer widens the other's
 	// interface; in main.go both are the same opstore handle.
 	BlacklistAdmin blacklistAdminStore
+	// ModelRows backs GET /api/admin/model-rows and
+	// PUT /api/admin/model-rows/{channel}; the routes are registered only
+	// when it is set. The put checks a new endpoint entry against ModelLister
+	// and ModelBlacklistEntries. ModelRowsConfig is what the routes report.
+	ModelRows       modelRowsStore
+	ModelRowsConfig ModelRowsConfig
 
 	// SelectorAdmin supplies the stored per-role tier ladders and the price
 	// headroom: read on every agent trigger (SelectionContext.TierBars and
@@ -262,7 +268,8 @@ type RouterConfig struct {
 	// endpoint list is then unavailable.
 	ModelLister modelLister
 	// ModelBlacklistEntries supplies the blacklist flags and reasons on the
-	// endpoint list (best-effort).
+	// endpoint list (best-effort) and the model-rows put's check of a new
+	// endpoint entry (a read failure fails that put).
 	ModelBlacklistEntries blacklistEntriesReader
 	// ClaudeCodeDefaultModel is claude_code.default_model, listed after the
 	// aliases on the Claude Code list when it is not one of them.
@@ -568,6 +575,18 @@ func NewRouter(cfg RouterConfig) http.Handler {
 		mux.HandleFunc("GET /api/admin/model-blacklist", bh.list)
 		mux.HandleFunc("POST /api/admin/model-blacklist", bh.add)
 		mux.HandleFunc("DELETE /api/admin/model-blacklist/{slug...}", bh.delist)
+	}
+
+	// Admin model rows: same trust posture as model-blacklist.
+	if cfg.ModelRows != nil {
+		mrh := &modelRowsHandlers{
+			store:       cfg.ModelRows,
+			validator:   modelRowValidator{lister: cfg.ModelLister, blacklist: cfg.ModelBlacklistEntries},
+			cfg:         cfg.ModelRowsConfig,
+			authEnabled: cfg.AuthService != nil,
+		}
+		mux.HandleFunc("GET /api/admin/model-rows", mrh.getGlobal)
+		mux.HandleFunc("PUT /api/admin/model-rows/{channel}", mrh.putGlobal)
 	}
 
 	// Admin selector: same trust posture as model-blacklist. The ladder

@@ -62,9 +62,9 @@ before any auth review - the security properties fork on it.
   only as SHA-256. The session-derived `human:<username>` **always wins** over
   any `X-Agent-ID` header, upgrading the card-ownership check into real
   enforcement. `requireAdmin` gates user, credential, project, admin-chat,
-  model-blacklist, and selector (ladders, candidates, preview) management,
-  the LLM channel switch, plus `GET /api/backends/{backend}/images`; card work
-  needs just a session.
+  model-blacklist, model-row, and selector (ladders, candidates, preview)
+  management, the LLM channel switch, plus `GET /api/backends/{backend}/images`;
+  card work needs just a session.
 
 **Both modes:** MCP is Bearer-token auth (`mcp_api_key`); backend webhooks are
 HMAC-signed; `/healthz` + `/readyz` are open; the admin listener (pprof +

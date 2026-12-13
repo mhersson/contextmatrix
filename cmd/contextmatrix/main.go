@@ -813,6 +813,8 @@ func main() {
 		ImageStore:             imageStore,
 		Blacklist:              opStore,
 		BlacklistAdmin:         opStore,
+		ModelRows:              opStore,
+		ModelRowsConfig:        modelRowsConfig(cfg),
 		SelectorAdmin:          opStore,
 		ServedModels:           servedModelsFn,      // nil when catalogBuilder == nil
 		ServedModelsSource:     servedModelsSource,  // "" when catalogBuilder == nil
@@ -1317,6 +1319,22 @@ func configuredBackendKinds(cfg *config.Config) []string {
 	}
 
 	return kinds
+}
+
+// modelRowsConfig is the configuration the model-rows routes report.
+func modelRowsConfig(cfg *config.Config) api.ModelRowsConfig {
+	out := api.ModelRowsConfig{
+		EndpointType:           cfg.LLMEndpoint.Type,
+		ClaudeCodeBackends:     cfg.ClaudeCode.Backends,
+		ClaudeCodeDefaultModel: cfg.ClaudeCode.DefaultModel,
+		ClaudeCodeEffort:       cfg.ClaudeCode.Effort,
+	}
+
+	if agent, ok := cfg.AgentBackend(); ok {
+		out.EndpointDefaultModel = agent.DefaultModel
+	}
+
+	return out
 }
 
 // unpricedClaudeCodeDefault returns claude_code.default_model when it would be

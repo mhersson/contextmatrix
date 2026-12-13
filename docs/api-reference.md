@@ -121,6 +121,8 @@ DELETE /api/admin/chats/{id}                              # delete any session (
 GET    /api/admin/model-blacklist                           # blacklisted models with reasons (both auth modes; admin-gated only in multi)
 POST   /api/admin/model-blacklist                           # blacklist one model by hand (both auth modes; admin-gated only in multi)
 DELETE /api/admin/model-blacklist/{slug...}                 # delist one model (both auth modes; admin-gated only in multi)
+GET    /api/admin/model-rows                                # global model rows per channel, the channel defaults, the agent's channels (both auth modes; admin-gated only in multi)
+PUT    /api/admin/model-rows/{channel}                      # replace one channel's global model rows (both auth modes; admin-gated only in multi)
 
 GET    /api/admin/selector/ladders                          # per-role tier ladders, stored or built-in (both auth modes; admin-gated only in multi)
 PUT    /api/admin/selector/ladders                          # replace both ladders (both auth modes; admin-gated only in multi)
@@ -243,12 +245,12 @@ the request's `request_id`.
 | 400    | Malformed input: bad JSON, missing or bad path/query param, unknown filter value, missing CSRF header (`BAD_REQUEST`); unknown task-skill name (`VALIDATION_ERROR`)                                                                                                                              |
 | 401    | No or expired session in multi mode (`UNAUTHORIZED`); bad bearer on `/mcp` or `GET /api/worker/git-credentials` in either mode                                                                                                                                                                   |
 | 403    | `AGENT_MISMATCH`, `HUMAN_ONLY_FIELD`, `CARD_NOT_VETTED`, `PROTECTED_BRANCH`, `INVALID_SIGNATURE`, `FORBIDDEN` (non-admin on an admin route), or the CSRF guard (`BAD_REQUEST`)                                                                                                                   |
-| 404    | Unknown project, card, parent, playbook, entry, chat, image, user, one-time token, credential, backend name, or model slug                                                                                                                                                                       |
+| 404    | Unknown project, card, parent, playbook, entry, chat, image, user, one-time token, credential, backend name, model slug, or model-row channel                                                                                                                                                    |
 | 409    | Conflicts: invalid transition, claim state, dependencies, duplicates, running worker, terminal card, last active admin, bound credential, cold chat session                                                                                                                                      |
 | 410    | One-time token already redeemed or expired (`TOKEN_INVALID`)                                                                                                                                                                                                                                     |
 | 413    | Request body, chat message, or image over its cap (`CONTENT_TOO_LARGE`)                                                                                                                                                                                                                          |
 | 415    | Unsupported or animated image (`IMAGE_UNSUPPORTED`, `IMAGE_ANIMATED`)                                                                                                                                                                                                                            |
-| 422    | Mutation body semantically invalid: unknown type/state/priority/phase, bad model pin, field too long, invalid verify or project config, short password, invalid username (`VALIDATION_ERROR`)                                                                                                    |
+| 422    | Mutation body semantically invalid: unknown type/state/priority/phase, bad model pin or model row, field too long, invalid verify or project config, short password, invalid username (`VALIDATION_ERROR`)                                                                                       |
 | 429    | `TOO_MANY_CHATS`, `TOO_MANY_SUBSCRIBERS`, `RATE_LIMITED` (with `Retry-After`)                                                                                                                                                                                                                    |
 | 500    | `INTERNAL_ERROR`, `SYNC_ERROR`                                                                                                                                                                                                                                                                   |
 | 502    | Backend webhook or probe failed (`BACKEND_UNAVAILABLE`); git-token mint failed on a credentials endpoint (`INTERNAL_ERROR`)                                                                                                                                                                      |
@@ -322,6 +324,7 @@ the request's `request_id`.
 | `IMAGE_MISSING_FILE`          | 400     | Multipart form missing the `file` field                                                                                                                                                    |
 | `IMAGE_INVALID_PAYLOAD`       | 400     | Malformed multipart body                                                                                                                                                                   |
 | `MODEL_NOT_BLACKLISTED`       | 404     | `DELETE /api/admin/model-blacklist/{slug}` for a slug not on the list                                                                                                                      |
+| `CHANNEL_NOT_FOUND`           | 404     | `PUT /api/admin/model-rows/{channel}` for a channel other than `endpoint` or `claude_code`                                                                                                 |
 | `CATALOG_UNAVAILABLE`         | 503     | `GET /api/admin/selector/candidates` or `POST /api/admin/selector/preview` before the candidate catalog has refreshed once, or when none is configured                                     |
 | `JIRA_NOT_CONFIGURED`         | 404     | A Jira epic or import route when Jira is not configured or playbooks are disabled                                                                                                          |
 | `JIRA_ISSUE_NOT_FOUND`        | 404     | The Jira issue does not exist or the credentials cannot see it                                                                                                                             |
@@ -356,9 +359,11 @@ Setup and operations are in [authentication.md](authentication.md).
 **Exception:** the chat-administration routes (`GET /api/admin/chats`,
 `POST /api/admin/chats/{id}/end`, `DELETE /api/admin/chats/{id}`), the
 model-blacklist routes (`GET`/`POST /api/admin/model-blacklist`,
-`DELETE /api/admin/model-blacklist/{slug...}`) and the selector routes
-(`GET`/`PUT /api/admin/selector/ladders`, `GET /api/admin/selector/candidates`,
-`POST /api/admin/selector/preview`) are registered in **both** auth modes -
+`DELETE /api/admin/model-blacklist/{slug...}`), the model-rows routes
+(`GET /api/admin/model-rows`, `PUT /api/admin/model-rows/{channel}`) and the
+selector routes (`GET`/`PUT /api/admin/selector/ladders`,
+`GET /api/admin/selector/candidates`, `POST /api/admin/selector/preview`) are
+registered in **both** auth modes -
 chat administration and model-selection tracking and steering do not
 depend on the auth system.
 The chat routes are documented above; the rest at the end of this section.
@@ -821,6 +826,86 @@ URL-encoding. Returns **200 OK** with the deleted slug:
 ```
 
 **Errors:** `404 MODEL_NOT_BLACKLISTED`.
+
+### GET /api/admin/model-rows
+
+Same registration and gating as the model-blacklist routes. Returns the
+global model rows: per channel and role, the ordered models the operator
+chose. `rows` always carries both
+channel keys, `{}` for a channel with no rows, and a role key only for a role
+that has a row. `effort` appears only on a `claude_code` row that sets one.
+
+`defaults` is what runs for a role with no row: `endpoint.model` is
+`backends.agent.default_model` (empty without an agent backend or when unset),
+and `claude_code` carries `claude_code.default_model` and
+`claude_code.effort`. Empty values are sent as `""`.
+
+`channels` lists the channels the agent backend can run on, from the config,
+in this order: `endpoint` when `llm_endpoint.type` is set, `claude_code` when
+`claude_code.backends` lists `agent`. It does not depend on
+`GET /api/llm-channel`.
+
+`updated_at` (RFC 3339) and `updated_by` describe the latest global row
+written; both are omitted while there are no global rows.
+
+```json
+{
+  "rows": {
+    "endpoint": { "coder": { "models": ["z-ai/glm-5.2", "moonshotai/kimi-k3"] } },
+    "claude_code": { "orchestrator": { "models": ["opus"], "effort": "high" } }
+  },
+  "defaults": {
+    "endpoint": { "model": "deepseek/deepseek-v4-flash" },
+    "claude_code": { "model": "claude-sonnet-5-5", "effort": "" }
+  },
+  "channels": ["endpoint", "claude_code"],
+  "updated_at": "2026-12-12T12:00:00Z",
+  "updated_by": "human:alice"
+}
+```
+
+**Errors:** `500 INTERNAL_ERROR` (the rows could not be read).
+
+### PUT /api/admin/model-rows/{channel}
+
+Replaces the global rows of one channel, `endpoint` or `claude_code`, in one
+transaction. A channel that is not in `channels` is still accepted. The body
+names a row per role: `orchestrator`, `coder`, `reviewer`. A role that is
+missing, or whose `models` list is empty, has no row afterwards. Returns
+**200 OK** with the `GET` body. `updated_by` is the session's
+`human:<username>` in multi mode, else the `X-Agent-ID` header, else
+`human:web`.
+
+```json
+{
+  "orchestrator": { "models": ["opus"], "effort": "high" },
+  "coder": { "models": ["sonnet", "claude-opus-5.5"] }
+}
+```
+
+A row is stored as checked, entries trimmed. Nothing is stored when any row
+is rejected:
+
+- At least one model, none listed twice. `effort` is allowed on `claude_code`
+  only, as one of `low`, `medium`, `high`, `xhigh`, `max`; empty uses
+  `claude_code.effort`.
+- A `claude_code` entry is an alias (`opus`, `sonnet`, `haiku`, `fable`) or a
+  Claude Code model ID, stored in the form Claude Code runs:
+  `claude-opus-5.5` and `anthropic/claude-opus-5.5` are stored as
+  `claude-opus-5-5`. The `claude_code` orchestrator row holds one model.
+- On `endpoint`, an entry that is not already in the stored global row for
+  the same role must be a tool-capable model on the gateway's list
+  (`GET /api/models?channel=endpoint`) and must not be blacklisted. While
+  that list cannot be loaded, such an entry is refused. Entries already in
+  the stored row always pass, so a reorder or a removal saves while the list
+  is down, and a model blacklisted after it was added stays where it is.
+  The blacklist does not apply to `claude_code`.
+
+**Errors:** `404 CHANNEL_NOT_FOUND` (a channel other than `endpoint` or
+`claude_code`), `400 BAD_REQUEST` (malformed JSON), `422 VALIDATION_ERROR`
+(an unknown role key or a rejected row; `details` names the role and, when
+one entry is at fault, the entry as sent), `500 INTERNAL_ERROR` (the rows or
+the blacklist could not be read, or the write failed).
 
 ### GET /api/admin/selector/ladders
 
