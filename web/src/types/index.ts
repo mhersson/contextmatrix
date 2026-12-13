@@ -1201,7 +1201,12 @@ export interface ChatModel {
   max_tokens: number;
   /** Present with true when the slug is on the ops.db model blacklist. */
   blacklisted?: boolean;
-  /** Present with true when CM cannot price the model, so a cost cap cannot hold. */
+  /**
+   * Endpoint channel only: present with true when CM has no price for the
+   * model, so a blueprint cap cannot stop a run while it works; the next run
+   * does not start once the spend the endpoint reports uses the cap up. Never
+   * set on Claude Code, where Claude Code applies the cap per run.
+   */
   unpriced?: boolean;
 }
 
@@ -1601,7 +1606,7 @@ export interface BlueprintCost {
   /** 0 means no blueprint cap. */
   cap_usd: number;
   run_cap_usd: number;
-  /** False when any run was unpriced. */
+  /** False when any run was unpriced; a Claude Code session reads as priced whatever it says. */
   priced: boolean;
 }
 

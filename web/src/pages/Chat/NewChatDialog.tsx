@@ -89,9 +89,8 @@ function NewChatDialogBody({ onClose, choices, handoff, initialKind }: NewChatDi
   }, [onClose, creating]);
 
   const picked = choices.blueprint;
-  const modelUnpriced = picked.models.some((m) => m.id === picked.model && m.unpriced === true);
   const reason =
-    disabledReason(blueprint, form, modelUnpriced) ??
+    disabledReason(blueprint, form) ??
     (handoff ? (leftOut === null ? projectListReason(Boolean(projectsError)) : needReason(need)) : null);
   const canCreate = !creating && reason === null;
 

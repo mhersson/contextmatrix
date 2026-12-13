@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { api, describeApiError } from '../../api/client';
 import { notifyChatSessionsChanged, useChatSessions } from '../../hooks/useChatSessions';
-import { UNPRICED_CAP_REASON } from '../../pages/Chat/blueprintForm';
+import { CAP_NOT_APPLIED, CAP_PER_RUN } from '../../pages/Chat/blueprintForm';
 import { useChatModels } from '../../utils/chatModels';
 import type { BlueprintCost } from '../../types';
 import { SUBSCRIPTION_TOOLTIP } from '../../lib/subscription';
@@ -27,12 +27,16 @@ export function CapPopover({ chatId, cost, onClose }: CapPopoverProps) {
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const hintId = useId();
+  const noteId = useId();
   const { sessions } = useChatSessions();
   const { models, architectDefault } = useChatModels('architect');
-  // The view's cost.priced is sticky once any run was unpriced, so the model list decides, as in the New blueprint dialog.
-  const model = sessions.find((s) => s.id === chatId)?.model || architectDefault;
-  const unpriced = models.some((m) => m.id === model && m.unpriced === true);
-  const basis = costBasis(useCostSession(chatId));
+  const session = useCostSession(chatId);
+  const basis = costBasis(session);
+  // Null until the session list has the row: the default alone could flag a priced session's model.
+  const own = sessions.find((s) => s.id === chatId);
+  const model = own ? own.model || architectDefault : null;
+  const unpriced = model !== null && models.some((m) => m.id === model && m.unpriced === true);
+  const note = noCap ? null : session.llm_channel === 'claude_code' ? CAP_PER_RUN : unpriced ? CAP_NOT_APPLIED : null;
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -44,7 +48,6 @@ export function CapPopover({ chatId, cost, onClose }: CapPopoverProps) {
   if (!noCap && trimmed !== '') {
     if (parsed === null || toCents(parsed) <= 0) reason = 'Enter an amount in dollars, like 4.00.';
     else if (toCents(parsed) <= toCents(cost.spent_usd)) reason = `The cap must be above the ${money(cost.spent_usd)} spent.`;
-    else if (unpriced) reason = UNPRICED_CAP_REASON;
   }
   const valid = noCap ? hasCap : trimmed !== '' && reason === null;
 
@@ -99,7 +102,7 @@ export function CapPopover({ chatId, cost, onClose }: CapPopoverProps) {
           value={amount}
           disabled={noCap}
           aria-invalid={reason !== null}
-          aria-describedby={hintId}
+          aria-describedby={[reason !== null && hintId, note !== null && noteId].filter(Boolean).join(' ') || undefined}
           onChange={(e) => setAmount(e.target.value)}
         />
       </label>
@@ -107,6 +110,7 @@ export function CapPopover({ chatId, cost, onClose }: CapPopoverProps) {
         <input type="checkbox" checked={noCap} onChange={(e) => setNoCap(e.target.checked)} />
         No cap
       </label>
+      {note && <small id={noteId}>{note}</small>}
       <small id={hintId} className="bp-cap-reason">
         {reason}
       </small>

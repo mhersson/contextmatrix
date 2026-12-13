@@ -169,6 +169,15 @@ describe('costLabel', () => {
     expect(costLabel(c)).toMatchObject({ text, tone });
   });
 
+  it('reads a Claude Code spend as priced whatever the stored flag says, and an endpoint one by the flag', () => {
+    const claudeCode = { llm_channel: 'claude_code' };
+    const endpoint = { llm_channel: 'endpoint' };
+    for (const c of [cost, { ...cost, cap_usd: 0 }]) {
+      expect(costLabel({ ...c, priced: false }, claudeCode).text).toBe(costLabel(c, claudeCode).text);
+      expect(costLabel({ ...c, priced: false }, endpoint).text).not.toBe(costLabel(c, endpoint).text);
+    }
+  });
+
   it('draws a meter only against a cap', () => {
     expect(costLabel({ ...cost, cap_usd: 0 }).percent).toBeNull();
     expect(costLabel(cost).percent).toBeCloseTo(17.5);

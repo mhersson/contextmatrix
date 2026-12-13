@@ -27,6 +27,7 @@ interface BlueprintFieldsProps {
 
 export function BlueprintFields({ projects, value, onChange, models, leftOut = [] }: BlueprintFieldsProps) {
   const picked = value.projects.length;
+  const unpriced = models.models.some((m) => m.id === models.model && m.unpriced === true);
   return (
     <>
       <Field label="Projects" hint={picked > 0 ? `${picked} selected` : 'Pick at least one'}>
@@ -49,7 +50,12 @@ export function BlueprintFields({ projects, value, onChange, models, leftOut = [
       <FlagSwitch {...UNATTENDED} on={value.unattended} onChange={(on) => onChange(withUnattended(value, on))} />
       <ChatModelPicker {...models} />
       <Field label="Cost cap">
-        <CapPresets cap={value.capUSD} onChange={(capUSD) => onChange({ ...value, capUSD })} />
+        <CapPresets
+          cap={value.capUSD}
+          source={models.source}
+          unpriced={unpriced}
+          onChange={(capUSD) => onChange({ ...value, capUSD })}
+        />
       </Field>
     </>
   );
@@ -114,7 +120,17 @@ function FlagSwitch({
   );
 }
 
-function CapPresets({ cap, onChange }: { cap: number; onChange: (cap: number) => void }) {
+function CapPresets({
+  cap,
+  source,
+  unpriced,
+  onChange,
+}: {
+  cap: number;
+  source: ChatModelChoice['source'];
+  unpriced: boolean;
+  onChange: (cap: number) => void;
+}) {
   const group = useId();
   return (
     <>
@@ -132,7 +148,7 @@ function CapPresets({ cap, onChange }: { cap: number; onChange: (cap: number) =>
           </label>
         ))}
       </div>
-      <p className="nd-note">{capSentence(cap)}</p>
+      <p className="nd-note">{capSentence(cap, source, unpriced)}</p>
     </>
   );
 }

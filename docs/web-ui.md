@@ -475,10 +475,16 @@ once someone has.
   except at a real gate, and to put the checks a person makes after the run in
   the playbook's follow-ups. It opens on for yolo and off for the other modes,
   follows the mode until the person flips it, is not remembered between dialogs,
-  and cannot be changed once the blueprint exists. The footer says why
-  Create is disabled, including a cost cap on a model CM cannot price;
-  Ctrl+Enter anywhere, or Enter in the title, creates. The button names the
-  outcome (Create chat, Create blueprint, or Create and run for yolo). A
+  and cannot be changed once the blueprint exists. A note under the cost cap
+  presets says what the cap does. While new blueprints start on Claude Code,
+  Claude Code applies it per run: each run gets at most what is left of the
+  cap, and the spend moves when a run ends. On an endpoint model CM has no
+  price for, the note reads "cost cap not applied: no price": the cap stops no
+  run while it works, and the architect starts no further run once the spend
+  the endpoint reports uses the cap up. A cap never disables Create. The
+  footer says why Create is disabled; Ctrl+Enter anywhere, or Enter in the
+  title, creates. The button names the outcome (Create chat, Create
+  blueprint, or Create and run for yolo). A
   blueprint whose architect does not start keeps the dialog open with the error,
   and with unchanged settings, Create then retries the same session. Opened from
   a chat's hand-off, the dialog is a New blueprint dialog without the tiles: a
@@ -624,17 +630,23 @@ once someone has.
     step's cost, the popover's spend and the board sheet's run cost:
     ", API-equivalent" on Claude Code, and ", includes API-equivalent cost,
     not billed" on the endpoint once the blueprint ran on the subscription
-    before. Click it (it is a button, also with no cap set) for a popover with
-    the labelled spend, the cap, +$2 / +$5 / +$10 raises (added to the cap, or
-    to the spend with no cap), an amount field and a "No cap" choice. An
-    amount at or below the spend is refused, as is any amount on a model CM
-    cannot price (only "No cap" is offered, and only when a cap is set). Raising
-    the cap continues a blueprint that stopped on its cap. The change goes to
-    the architect as a `cap` command that the transcript does not show; the
-    architect's confirmation line is the visible record, and the cell follows
-    the cap the architect republishes; the pane header's cap follows after a
-    successful save. Left of the spend sits the blueprint's mode over a small
-    "Mode" caption, in orange for yolo. Until the sign-off is approved or the
+    before. On the endpoint, once a run had no price the spend and the board
+    sheet's run cost add ", some runs unpriced"; a session on Claude Code
+    never does, since Claude Code applies the cap to every run. Click the
+    spend (it is a button, also with no cap set) for a popover with the
+    labelled spend, the cap, +$2 / +$5 / +$10 raises (added to the cap, or to
+    the spend with no cap), an amount field and a "No cap" choice. An amount
+    at or below the spend is refused, and "No cap" saves only when a cap is
+    set. Under the choices a quiet note says what a cap does on this session:
+    on Claude Code that Claude Code applies it per run, and on an endpoint
+    model CM has no price for "cost cap not applied: no price"; the cap saves
+    on both. Raising the cap continues a blueprint that stopped on its cap.
+    The change goes to the architect as a `cap` command that the transcript
+    does not show; the architect's confirmation line is the visible record,
+    and the cell follows the cap the architect republishes; the pane header's
+    cap follows after a successful save. Left of the spend sits the
+    blueprint's mode over a small "Mode" caption, in orange for yolo. Until
+    the sign-off is approved or the
     pipeline ends it is a button too, for a popover listing the new-blueprint
     dialog's four modes with their descriptions, the current one marked; Switch
     sends the pick, and picking Yolo turns it into an orange Switch and run, as

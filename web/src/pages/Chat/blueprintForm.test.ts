@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
+  CAP_NOT_APPLIED,
   EMPTY_BLUEPRINT_FORM,
   capSentence,
   createLabel,
@@ -15,19 +16,11 @@ import {
 } from './blueprintForm';
 
 describe('blueprintForm', () => {
-  it('blocks a blueprint without projects and nothing else', () => {
+  it('blocks a blueprint without projects and nothing else, a cap included', () => {
     expect(disabledReason(true, EMPTY_BLUEPRINT_FORM)).not.toBeNull();
     expect(disabledReason(true, { ...EMPTY_BLUEPRINT_FORM, projects: ['alpha'] })).toBeNull();
+    expect(disabledReason(true, { ...EMPTY_BLUEPRINT_FORM, projects: ['alpha'], capUSD: 5 })).toBeNull();
     expect(disabledReason(false, EMPTY_BLUEPRINT_FORM)).toBeNull();
-  });
-
-  it('blocks a cap on an unpriced model, never without a cap or a project', () => {
-    const picked = { ...EMPTY_BLUEPRINT_FORM, projects: ['alpha'] };
-    expect(disabledReason(true, { ...picked, capUSD: 5 }, true)).not.toBeNull();
-    expect(disabledReason(true, { ...picked, capUSD: 5 }, false)).toBeNull();
-    expect(disabledReason(true, picked, true)).toBeNull();
-    expect(disabledReason(false, { ...picked, capUSD: 5 }, true)).toBeNull();
-    expect(disabledReason(true, { ...EMPTY_BLUEPRINT_FORM, capUSD: 5 }, true)).toBe(disabledReason(true, EMPTY_BLUEPRINT_FORM));
   });
 
   it('refuses a blank need and one over 64 KiB, counted in bytes', () => {
@@ -40,9 +33,25 @@ describe('blueprintForm', () => {
     expect(needReason('€'.repeat(21846))).not.toBeNull();
   });
 
-  it('names the cap amount only when there is a cap', () => {
-    expect(capSentence(5)).toContain('$5');
-    expect(capSentence(0)).not.toContain('$');
+  it('names the cap amount only when there is a cap that applies', () => {
+    expect(capSentence(5, 'endpoint', false)).toContain('$5');
+    expect(capSentence(5, 'claude_code', false)).toContain('$5');
+    expect(capSentence(0, 'endpoint', false)).not.toContain('$');
+    expect(capSentence(5, 'endpoint', true)).not.toContain('$');
+  });
+
+  it('reads a cap by the channel, then by whether the model has a price', () => {
+    const claudeCode = capSentence(5, 'claude_code', false);
+    const priced = capSentence(5, 'endpoint', false);
+    const unpriced = capSentence(5, 'endpoint', true);
+    const none = capSentence(0, 'endpoint', false);
+    expect(new Set([claudeCode, priced, unpriced, none]).size).toBe(4);
+    expect(unpriced).toBe(CAP_NOT_APPLIED);
+    expect(capSentence(5, 'claude_code', true)).toBe(claudeCode);
+    expect(capSentence(5, 'openrouter', false)).toBe(priced);
+    expect(capSentence(5, 'openrouter', true)).toBe(unpriced);
+    expect(capSentence(0, 'claude_code', false)).toBe(none);
+    expect(capSentence(0, 'endpoint', true)).toBe(none);
   });
 
   it('labels yolo differently from the other modes and the creating state', () => {
