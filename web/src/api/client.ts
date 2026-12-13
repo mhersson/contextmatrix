@@ -41,10 +41,6 @@ import type {
   CredentialInfo,
   CreateCredentialInput,
   ModelBlacklist,
-  SelectorLadders,
-  SelectorLaddersResponse,
-  SelectorCandidatesResponse,
-  SelectorPreview,
   PlaybookSummary,
   PlaybookDetail,
   CreatePlaybookInput,
@@ -460,17 +456,6 @@ class APIClient {
     });
   }
 
-  async adminSelectorLadders(): Promise<SelectorLaddersResponse> {
-    return this.request<SelectorLaddersResponse>('/admin/selector/ladders');
-  }
-
-  async adminSelectorPutLadders(ladders: SelectorLadders, headroom: number): Promise<SelectorLaddersResponse> {
-    return this.request<SelectorLaddersResponse>('/admin/selector/ladders', {
-      method: 'PUT',
-      body: JSON.stringify({ ladders, headroom }),
-    });
-  }
-
   async getLLMChannel(): Promise<LLMChannelView> {
     return this.request<LLMChannelView>('/llm-channel');
   }
@@ -496,20 +481,6 @@ class APIClient {
 
   async putLLMChannel(mode: LLMChannel): Promise<LLMChannelView> {
     return this.request<LLMChannelView>('/admin/llm-channel', { method: 'PUT', body: JSON.stringify({ mode }) });
-  }
-
-  async adminSelectorCandidates(): Promise<SelectorCandidatesResponse> {
-    return this.request<SelectorCandidatesResponse>('/admin/selector/candidates');
-  }
-
-  // signal lets the ladders page drop a preview that a newer drag step has
-  // already superseded.
-  async adminSelectorPreview(ladders: SelectorLadders, headroom: number, signal?: AbortSignal): Promise<SelectorPreview> {
-    return this.request<SelectorPreview>('/admin/selector/preview', {
-      method: 'POST',
-      body: JSON.stringify({ ladders, headroom }),
-      signal,
-    });
   }
 
   // Task skills (project default + per-card selectors)

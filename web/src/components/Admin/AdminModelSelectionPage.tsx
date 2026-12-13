@@ -1,189 +1,104 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 import { api } from '../../api/client';
 import { useAdminResource } from '../../hooks/useAdminResource';
+import { useChannelModels } from '../../hooks/useChannelModels';
 import { useLLMChannel } from '../../hooks/useLLMChannel';
-import { errorMessage } from '../../lib/errors';
-import type { LLMChannel, ModelBlacklist, SelectorCandidatesResponse, SelectorLadders, SelectorLaddersResponse, SelectorTier, TierBars } from '../../types';
+import { useModelRows } from '../../hooks/useModelRows';
+import { channelLabel } from '../../lib/llmChannel';
+import { channelDefaultModel, hasNoRows } from '../../lib/modelRows';
+import { MODEL_ROLES } from '../../types';
+import type { ChannelModel, LLMChannel, LLMChannelView, ModelBlacklist } from '../../types';
 import { ConfirmModal } from '../ConfirmModal/ConfirmModal';
-import { LadderPanel } from './LadderPanel';
 import { ModelBlacklistTable } from './ModelBlacklistTable';
-import { ModelContextMenu } from './ModelContextMenu';
-import { PickPreview } from './PickPreview';
-import { SourceStrip } from './SourceStrip';
-import { ROLES, isMonotone, laddersEqual, rolesEqual } from './ladder';
-import { useSelectorPreview } from './useSelectorPreview';
+import { ModelRolePanel } from './ModelRolePanel';
+import { useChannelDrafts } from './useChannelDrafts';
 
-// Placeholders behind the loading state; never rendered as data. The
-// built-in ladder here matches selection.DefaultTierBars only so a
-// half-loaded page has a valid shape.
-const BUILTIN_BARS: TierBars = { simple: 0.5, moderate: 0.76, complex: 0.82, critical: 0.9 };
-const EMPTY_LADDERS: SelectorLaddersResponse = {
-  ladders: { coder: { ...BUILTIN_BARS }, reviewer: { ...BUILTIN_BARS } },
-  defaults: { ...BUILTIN_BARS },
-  headroom: 1.5,
-  headroom_default: 1.5,
-  is_default: true,
-};
-const EMPTY_CATALOG: SelectorCandidatesResponse = {
-  catalog: 'endpoint',
-  candidates: [],
-  favorites: [],
-  blacklist: [],
-  quality_floor: 0.5,
-  catalog_refreshed_at: '',
-  reasoning_effort: '',
-  intelligence_index_version: '',
-  aa_scored_models: 0,
-  served_scored_models: 0,
-  best_aa_score: 0,
-};
 const EMPTY_BLACKLIST: ModelBlacklist = { models: [] };
 
-const fetchLadders = () => api.adminSelectorLadders();
-const fetchCandidates = () => api.adminSelectorCandidates();
 const fetchBlacklist = () => api.adminModelBlacklist();
 
-/** What the operator is editing: an override over the saved response. */
-interface SelectorDraft {
-  ladders: SelectorLadders;
-  headroom: number;
+type StatusState = 'unavailable' | 'unsaved' | 'empty-default' | 'empty-agent-default' | 'saved';
+
+const STATUS_TEXT: Record<StatusState, string> = {
+  unavailable: 'rows unavailable',
+  unsaved: 'unsaved changes · the next run still uses the saved rows',
+  'empty-default': 'no rows · every role runs the channel default',
+  'empty-agent-default': "no rows · every role runs the agent's default model",
+  saved: 'saved · in effect for the next run',
+};
+
+const tabId = (channel: LLMChannel) => `ms-tab-${channel}`;
+const panelId = (channel: LLMChannel) => `ms-panel-${channel}`;
+
+/** The channels the LLM channel view says are configured. */
+function viewChannels(view: LLMChannelView | null): LLMChannel[] {
+  const out: LLMChannel[] = [];
+  if (view?.endpoint) out.push('endpoint');
+  if (view?.claude_code) out.push('claude_code');
+  return out;
 }
 
-/** The model a right-click landed on and where. */
-interface ModelMenu {
-  slug: string;
-  x: number;
-  y: number;
-}
-
-/** Admin-only tier ladders page: edits the per-role selector ladders CM
- * stores and sends with every run, previews picks through the shared
- * selector, and hosts the incapable-model blacklist. Open in none mode (see
- * AdminGuard), admin-gated in multi mode. The draft is an override over the
- * saved response, so a refetch can never clobber an edit and discarding is
- * dropping the override. */
+/** Admin-only model selection page: per LLM channel, the global model rows
+ * each role runs, saved one channel at a time, and the endpoint blacklist.
+ * Open in none mode (see AdminGuard), admin-gated in multi mode. */
 export function AdminModelSelectionPage() {
-  const saved = useAdminResource(fetchLadders, EMPTY_LADDERS, 'Failed to load the tier ladders.');
-  const catalog = useAdminResource(fetchCandidates, EMPTY_CATALOG, 'Failed to load the candidate catalog.');
+  const rows = useModelRows();
+  const drafts = useChannelDrafts(rows.response, rows.replace);
+  const { view } = useLLMChannel();
   const blacklist = useAdminResource(fetchBlacklist, EMPTY_BLACKLIST, 'Failed to load model blacklist.');
-
-  const [draft, setDraft] = useState<SelectorDraft | null>(null);
-  // Starts on whatever the saved ladders are, and Discard and Reset turn it
-  // back on: off shows one set of handles, which must never hide a reviewer
-  // ladder that differs from it.
-  const [separate, setSeparate] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [picked, setPicked] = useState<LLMChannel | null>(null);
   const [delistSlug, setDelistSlug] = useState<string | null>(null);
-  const [menu, setMenu] = useState<ModelMenu | null>(null);
-  const [selectedTier, setSelectedTier] = useState<SelectorTier>('complex');
+  const tabRefs = useRef(new Map<LLMChannel, HTMLButtonElement>());
 
-  // The server picks the catalog from the LLM channel, so a switch refetches
-  // it; the first answer is not a switch.
-  const refreshCatalog = catalog.refresh;
-  const channelMode = useLLMChannel().view?.mode ?? null;
-  const lastModeRef = useRef<LLMChannel | null>(null);
-  useEffect(() => {
-    if (channelMode === null) return;
-    const previous = lastModeRef.current;
-    lastModeRef.current = channelMode;
-    if (previous !== null && previous !== channelMode) void refreshCatalog('Failed to refresh the candidate catalog.');
-  }, [channelMode, refreshCatalog]);
-  const onCatalogMismatch = useCallback(() => refreshCatalog('Failed to refresh the candidate catalog.'), [refreshCatalog]);
-  const claudeCode = catalog.items.catalog === 'claude_code';
+  const response = rows.response;
+  // The rows response lists the channels the agent can run on, which is what
+  // this page edits. The view, which may know of a channel the agent cannot
+  // use, fills in only when the answer names none or the rows failed to load.
+  const channels = response ? (response.channels.length > 0 ? response.channels : viewChannels(view)) : rows.listError ? viewChannels(view) : [];
+  const active = view?.mode ?? null;
+  const selected = picked !== null && channels.includes(picked) ? picked : active !== null && channels.includes(active) ? active : (channels[0] ?? null);
 
-  const ladders = draft?.ladders ?? saved.items.ladders;
-  const headroom = draft?.headroom ?? saved.items.headroom;
-  // NaN (an emptied field) compares unequal, so an emptied field is dirty
-  // and can be discarded, while Save stays disabled through headroomValid.
-  const dirty = draft !== null && (!laddersEqual(draft.ladders, saved.items.ladders) || !(Math.abs(draft.headroom - saved.items.headroom) < 1e-9));
-  const monotone = ROLES.every((r) => isMonotone(ladders[r]));
-  const headroomValid = Number.isFinite(headroom) && headroom >= 1;
-  const catalogReady = !catalog.loading && catalog.listError === null;
-  // Without a loaded ladder the bars on screen are the placeholder, not what
-  // the next run uses: nothing may claim them as saved, and nothing may edit
-  // or save them back.
-  const laddersReady = !saved.loading && saved.listError === null;
-  const editable = catalogReady && laddersReady;
+  const { list: endpointList, refresh: refreshEndpointModels } = useChannelModels(channels.includes('endpoint') ? 'endpoint' : null);
+  const endpointModels = useMemo(
+    () => (endpointList?.available ? new Map<string, ChannelModel>(endpointList.models.map((m) => [m.id, m])) : null),
+    [endpointList],
+  );
 
-  const setLadders = (next: SelectorLadders) => setDraft((d) => ({ ladders: next, headroom: d?.headroom ?? saved.items.headroom }));
-  const setHeadroom = (next: number) => setDraft((d) => ({ ladders: d?.ladders ?? saved.items.ladders, headroom: next }));
+  const label = (channel: LLMChannel) => (view ? channelLabel(view, channel) : channel === 'claude_code' ? 'Claude Code' : 'Endpoint');
 
-  // The catalog's blacklist is what strikes the dots and what re-keys the
-  // preview after an add or a delist.
-  const preview = useSelectorPreview(ladders, headroom, editable && headroomValid, catalog.items.blacklist, catalog.items.catalog, onCatalogMismatch);
-
-  const blacklisted = useMemo(() => new Set(catalog.items.blacklist), [catalog.items.blacklist]);
-
-  const changeSeparate = (next: boolean) => {
-    if (!next && !rolesEqual(ladders)) setLadders({ coder: { ...ladders.coder }, reviewer: { ...ladders.coder } });
-    setSeparate(next);
+  const statusOf = (channel: LLMChannel): StatusState => {
+    if (!response) return 'unavailable';
+    if (drafts.isDirty(channel)) return 'unsaved';
+    if (hasNoRows(response.rows[channel] ?? {})) return channelDefaultModel(response.defaults, channel) ? 'empty-default' : 'empty-agent-default';
+    return 'saved';
   };
 
-  const save = async () => {
-    if (!draft) return;
-    setSaving(true);
-    setSaveError(null);
-    try {
-      await api.adminSelectorPutLadders(draft.ladders, draft.headroom);
-      await saved.refetch();
-      setDraft(null);
-    } catch (err) {
-      setSaveError(errorMessage(err, 'Failed to save the selection settings.'));
-    } finally {
-      setSaving(false);
-    }
+  const selectTab = (channel: LLMChannel) => {
+    setPicked(channel);
+    tabRefs.current.get(channel)?.focus();
   };
 
-  const discard = () => {
-    setDraft(null);
-    setSaveError(null);
-    setSeparate(true);
-  };
-
-  const reset = () => {
-    setDraft({ ladders: { coder: { ...saved.items.defaults }, reviewer: { ...saved.items.defaults } }, headroom: saved.items.headroom_default });
-    setSeparate(true);
-  };
-
-  // Every blacklist change refetches the table and refreshes the catalog:
-  // the catalog carries the blacklist the chart and the preview read. A
-  // refresh that fails keeps the loaded catalog (and the draft) on screen.
-  const mutateBlacklist = async (fn: () => Promise<unknown>, failMessage: string) => {
-    await blacklist.act(fn, failMessage);
-    await catalog.refresh('Failed to refresh the candidate catalog.');
+  const onTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const last = channels.length - 1;
+    let next: number;
+    if (e.key === 'ArrowRight') next = index === last ? 0 : index + 1;
+    else if (e.key === 'ArrowLeft') next = index === 0 ? last : index - 1;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = last;
+    else return;
+    e.preventDefault();
+    selectTab(channels[next]);
   };
 
   const confirmDelist = async () => {
     const slug = delistSlug;
     setDelistSlug(null);
     if (!slug) return;
-    await mutateBlacklist(() => api.adminDelistModel(slug), 'Failed to delist model.');
+    await blacklist.act(() => api.adminDelistModel(slug), 'Failed to delist model.');
+    // The endpoint list carries the blacklist flags.
+    refreshEndpointModels();
   };
-
-  const addToBlacklist = (slug: string) => void mutateBlacklist(() => api.adminBlacklistModel(slug), 'Failed to blacklist model.');
-
-  // The Claude Code catalog strikes a point through any entry that maps to its
-  // ID; one stored under a gateway slug can only be delisted from the table.
-  const tableSlugs = useMemo(() => new Set(blacklist.items.models.map((m) => m.slug)), [blacklist.items.models]);
-  const openModelMenu = (slug: string, x: number, y: number) => {
-    if (claudeCode && blacklisted.has(slug) && !tableSlugs.has(slug)) return;
-    setMenu({ slug, x, y });
-  };
-
-  // The loading panel stands in for the chart whenever either half is missing;
-  // the ladders error wins because it blocks editing outright.
-  const panelError = saved.listError ?? catalog.listError;
-  const panelLoading = saved.loading ? 'Loading the tier ladders…' : 'Loading the candidate catalog…';
-
-  const statusText = saved.loading
-    ? 'loading the ladders…'
-    : saved.listError
-      ? 'ladders unavailable'
-      : dirty
-        ? 'unsaved changes · next run still uses the saved values'
-        : 'saved · in effect for the next run';
 
   return (
     <div className="apd-root tl-page">
@@ -192,119 +107,135 @@ export function AdminModelSelectionPage() {
           <p className="apd-strip-eyebrow">
             Admin <span aria-hidden="true">·</span> Model selection
           </p>
-          <h1 className="apd-strip-title">Tier ladders</h1>
+          <h1 className="apd-strip-title">Model selection</h1>
         </div>
         <p className="apd-strip-summary tl-summary">
-          {catalogReady && (
-            <span data-testid="tl-catalog" data-catalog={catalog.items.catalog}>
-              {claudeCode
-                ? 'The Claude Code catalog: card runs start on Claude Code and pick from it. '
-                : 'The catalog your gateway serves, which card runs pick from. '}
-            </span>
-          )}
-          Every candidate by price and quality, one line per tier bar. Drag a handle; the picks, the panel and the price band follow.
-          Nothing is sent until you save.
+          The models each role runs, per LLM channel. A project can override a row in its settings, and a card pin wins over both.
         </p>
-        <div className="apd-strip-actions">
-          <span className={`tl-status${dirty ? ' dirty' : ''}`} data-testid="tl-status" aria-live="polite">
-            <span className="tl-status-dot" aria-hidden="true" />
-            {statusText}
-          </span>
-          <button type="button" className="bf-btn-ghost" onClick={reset} disabled={!laddersReady}>
-            Reset to defaults
-          </button>
-          <button type="button" className="bf-btn-ghost" onClick={discard} disabled={!dirty || !laddersReady}>
-            Discard changes
-          </button>
-          <button
-            type="button"
-            className="bf-btn-primary"
-            onClick={() => void save()}
-            disabled={!dirty || !monotone || !headroomValid || saving || !laddersReady}
-          >
-            {saving ? 'Saving…' : 'Save'}
-          </button>
-        </div>
       </header>
 
       <div className="tl-body">
-        <SourceStrip catalog={catalog.items} ready={catalogReady} loading={catalog.loading} />
-        {saveError && (
-          <div className="tl-error" role="alert">
-            {saveError}
-          </div>
-        )}
-        {blacklist.actionError && (
-          <div className="tl-error" role="alert">
-            {blacklist.actionError}
-          </div>
-        )}
-        {catalog.actionError && (
-          <div className="tl-error" role="alert">
-            {catalog.actionError}
-          </div>
-        )}
-
-        <div className="tl-grid">
-          {editable ? (
-            <LadderPanel
-              candidates={catalog.items.candidates}
-              ladders={ladders}
-              separate={separate}
-              onSeparateChange={changeSeparate}
-              onChange={setLadders}
-              headroom={headroom}
-              onHeadroomChange={setHeadroom}
-              floor={catalog.items.quality_floor}
-              bestAAScore={catalog.items.best_aa_score}
-              indexVersion={catalog.items.intelligence_index_version}
-              selectedTier={selectedTier}
-              tierPreview={preview.preview?.tiers[selectedTier] ?? null}
-              appliedHeadroom={preview.appliedHeadroom}
-              blacklist={blacklisted}
-              onModelMenu={openModelMenu}
-              providerFilter={!claudeCode}
-            />
-          ) : (
-            <section className="apd-panel" style={{ '--apd-acc': 'var(--aqua)' } as CSSProperties}>
-              <div className="apd-panel-head">
-                <h2 className="apd-panel-title">Tier ladder</h2>
-              </div>
-              <div className={`apd-panel-empty${panelError ? ' tl-error' : ''}`} role={panelError ? 'alert' : undefined}>
-                {panelError ?? panelLoading}
-              </div>
-            </section>
+        <div className="ms-col">
+          {channels.length > 0 && (
+            <div className="ps-tabs ms-tabs" role="tablist" aria-label="LLM channel">
+              {channels.map((channel, i) => {
+                const isSelected = channel === selected;
+                return (
+                  <button
+                    key={channel}
+                    ref={(el) => {
+                      if (el) tabRefs.current.set(channel, el);
+                      else tabRefs.current.delete(channel);
+                    }}
+                    id={tabId(channel)}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    aria-controls={isSelected ? panelId(channel) : undefined}
+                    tabIndex={isSelected ? 0 : -1}
+                    className={`bf-rail-tab${isSelected ? ' bf-rail-tab--active' : ''}`}
+                    onClick={() => setPicked(channel)}
+                    onKeyDown={(e) => onTabKeyDown(e, i)}
+                  >
+                    <span>{label(channel)}</span>
+                    {channel === active && (
+                      <span className="ms-active-mark">
+                        <span className="ms-dot ms-dot--on" aria-hidden="true" />
+                        active
+                      </span>
+                    )}
+                    {drafts.isDirty(channel) && (
+                      <>
+                        <span className="ps-tab-dot" aria-hidden="true" />
+                        <span className="sr-only"> (unsaved changes)</span>
+                      </>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           )}
-          <PickPreview
-            preview={preview.preview}
-            pending={preview.pending}
-            disabled={!editable}
-            error={preview.error}
-            ladders={ladders}
-            separate={separate}
-            candidates={catalog.items.candidates}
-            blacklist={blacklisted}
-            selectedTier={selectedTier}
-            onSelectTier={setSelectedTier}
-            headroom={headroomValid ? headroom : (preview.appliedHeadroom ?? NaN)}
-            onModelMenu={openModelMenu}
-          />
+
+          {selected === null ? (
+            rows.listError ? (
+              <p className="tl-error" role="alert">
+                {rows.listError}
+              </p>
+            ) : response && view ? (
+              <p className="ms-channel-note" data-testid="ms-placeholder" data-state="no-channel">
+                No LLM channel is configured for the agent backend.
+              </p>
+            ) : (
+              <p className="ms-channel-note" data-testid="ms-placeholder" data-state="loading">
+                Loading…
+              </p>
+            )
+          ) : (
+            <div className="ms-channel" role="tabpanel" id={panelId(selected)} aria-labelledby={tabId(selected)}>
+              <div className="ms-channel-head">
+                {selected === active ? (
+                  <p className="ms-channel-note">
+                    <span className="ms-dot ms-dot--on" aria-hidden="true" />
+                    Card runs use this channel now.
+                  </p>
+                ) : (
+                  view?.switchable && (
+                    <p className="ms-channel-note">
+                      <span className="ms-dot" aria-hidden="true" />
+                      Not the active channel. These rows apply once the LLM channel is switched to {label(selected)}.
+                    </p>
+                  )
+                )}
+                <SaveCluster
+                  status={statusOf(selected)}
+                  dirty={drafts.isDirty(selected)}
+                  saving={drafts.saving}
+                  channel={selected}
+                  label={label(selected)}
+                  error={drafts.saveErrors[selected] ?? null}
+                  onDiscard={() => drafts.discard(selected)}
+                  onSave={() => void drafts.save(selected)}
+                />
+              </div>
+
+              {selected === 'endpoint' && endpointList?.available === false && (
+                <p className="ms-notice" role="status">
+                  The gateway&apos;s model list could not be loaded. The entries below are not checked, context and price are not shown, and models
+                  can be added once the list loads.
+                </p>
+              )}
+
+              {response
+                ? MODEL_ROLES.map((role) => (
+                    <ModelRolePanel
+                      key={`${selected}-${role}`}
+                      channel={selected}
+                      role={role}
+                      models={drafts.rowsFor(selected)[role]?.models ?? []}
+                      defaults={response.defaults}
+                      endpointModels={endpointModels}
+                    />
+                  ))
+                : rows.listError && (
+                    <p className="tl-error" role="alert">
+                      {rows.listError}
+                    </p>
+                  )}
+
+              {selected === 'endpoint' && (
+                <>
+                  {blacklist.actionError && (
+                    <p className="tl-error" role="alert">
+                      {blacklist.actionError}
+                    </p>
+                  )}
+                  <ModelBlacklistTable models={blacklist.items.models} loading={blacklist.loading} error={blacklist.listError} onDelist={setDelistSlug} />
+                </>
+              )}
+            </div>
+          )}
         </div>
-
-        <ModelBlacklistTable models={blacklist.items.models} loading={blacklist.loading} error={blacklist.listError} onDelist={setDelistSlug} />
       </div>
-
-      {menu && (
-        <ModelContextMenu
-          slug={menu.slug}
-          x={menu.x}
-          y={menu.y}
-          blacklisted={blacklisted.has(menu.slug)}
-          onBlacklist={addToBlacklist}
-          onDelist={setDelistSlug}
-          onClose={() => setMenu(null)}
-        />
-      )}
 
       <ConfirmModal
         open={delistSlug !== null}
@@ -314,6 +245,43 @@ export function AdminModelSelectionPage() {
         onConfirm={() => void confirmDelist()}
         onCancel={() => setDelistSlug(null)}
       />
+    </div>
+  );
+}
+
+interface SaveClusterProps {
+  status: StatusState;
+  dirty: boolean;
+  /** The channel whose save is in flight, if any. */
+  saving: LLMChannel | null;
+  channel: LLMChannel;
+  label: string;
+  error: string | null;
+  onDiscard: () => void;
+  onSave: () => void;
+}
+
+function SaveCluster({ status, dirty, saving, channel, label, error, onDiscard, onSave }: SaveClusterProps) {
+  return (
+    <div className="ms-save">
+      {error && (
+        <span className="tl-error" role="alert">
+          {error}
+        </span>
+      )}
+      <span className={`tl-status${dirty ? ' dirty' : ''}`} data-testid="ms-status" data-state={status} aria-live="polite">
+        <span className="tl-status-dot" aria-hidden="true" />
+        {STATUS_TEXT[status]}
+      </span>
+      {dirty && (
+        <button type="button" className="bf-btn-ghost bf-btn-sm" onClick={onDiscard} disabled={saving !== null}>
+          Discard
+        </button>
+      )}
+      {/* One save at a time: each answer carries both channels' rows. */}
+      <button type="button" className="bf-btn-primary bf-btn-sm" onClick={onSave} disabled={!dirty || saving !== null}>
+        {saving === channel ? 'Saving…' : `Save ${label} rows`}
+      </button>
     </div>
   );
 }
