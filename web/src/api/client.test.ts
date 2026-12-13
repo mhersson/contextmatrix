@@ -512,3 +512,70 @@ describe('api.setChatMode', () => {
     expect(JSON.parse((init as RequestInit).body as string)).toEqual({ mode: 'auto+emit' });
   });
 });
+
+describe('model rows endpoints', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const rowsBody = {
+    rows: { endpoint: {}, claude_code: { orchestrator: { models: ['opus'], effort: 'high' } } },
+    defaults: { endpoint: { model: '' }, claude_code: { model: 'claude-sonnet-5-5', effort: '' } },
+    channels: ['endpoint', 'claude_code'],
+  };
+
+  it.each([
+    ['getModelRows', () => api.getModelRows(), '/api/admin/model-rows'],
+    ['getProjectModelRows', () => api.getProjectModelRows('my project'), '/api/projects/my%20project/model-rows'],
+    ['getChannelModels endpoint', () => api.getChannelModels('endpoint'), '/api/models?channel=endpoint'],
+    ['getChannelModels claude_code', () => api.getChannelModels('claude_code'), '/api/models?channel=claude_code'],
+  ])('%s GETs its route', async (_name, call, want) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(makeResponse({}));
+    await call();
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit | undefined];
+    expect(url).toBe(want);
+    expect(init?.method ?? 'GET').toBe('GET');
+  });
+
+  it('putModelRows PUTs the role map to the channel route with the CSRF header and returns the GET body', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(makeResponse(rowsBody));
+    const rows = { orchestrator: { models: ['opus'], effort: 'high' as const }, coder: { models: ['sonnet', 'claude-opus-5-5'] } };
+
+    const result = await api.putModelRows('claude_code', rows);
+
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/admin/model-rows/claude_code');
+    expect(init.method).toBe('PUT');
+    expect((init.headers as Record<string, string>)['X-Requested-With']).toBe('contextmatrix');
+    expect(JSON.parse(init.body as string)).toEqual(rows);
+    expect(result).toEqual(rowsBody);
+  });
+
+  it('putModelRows surfaces a 422 with its details as a typed APIError', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({ error: 'invalid model row', code: 'VALIDATION_ERROR', details: 'coder row: "x": not a tool-capable model' }),
+        { status: 422, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await expect(api.putModelRows('endpoint', { coder: { models: ['x'] } })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: 'coder row: "x": not a tool-capable model',
+    });
+  });
+
+  it('putProjectModelRows PUTs the channel-keyed body to the project route', async () => {
+    const reply = { ...rowsBody, project: rowsBody.rows, global: rowsBody.rows };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(makeResponse(reply));
+    const body = { endpoint: { coder: { models: ['moonshotai/kimi-k3'] } }, claude_code: {} };
+
+    const result = await api.putProjectModelRows('my project', body);
+
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/projects/my%20project/model-rows');
+    expect(init.method).toBe('PUT');
+    expect(JSON.parse(init.body as string)).toEqual(body);
+    expect(result).toEqual(reply);
+  });
+});

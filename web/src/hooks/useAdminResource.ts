@@ -1,8 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { errorMessage } from '../lib/errors';
 
 interface AdminResource<T> {
   items: T;
+  /**
+   * Replaces the items, for a mutation whose answer is the resource itself. A
+   * refetch or refresh already in flight then leaves the items as set here.
+   */
+  setItems: (items: T) => void;
   loading: boolean;
   listError: string | null;
   actionError: string | null;
@@ -34,13 +39,23 @@ export function useAdminResource<T>(
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // Bumped by replaceItems: a fetch that started before it answers with older data.
+  const replacedRef = useRef(0);
+
+  const replaceItems = useCallback((next: T) => {
+    replacedRef.current++;
+    setItems(next);
+  }, []);
 
   const refetch = useCallback(async () => {
+    const replaced = replacedRef.current;
     try {
       const result = await fetcher();
+      if (replaced !== replacedRef.current) return;
       setItems(result);
       setListError(null);
     } catch (err) {
+      if (replaced !== replacedRef.current) return;
       setListError(errorMessage(err, loadFailMessage));
     } finally {
       setLoading(false);
@@ -70,14 +85,16 @@ export function useAdminResource<T>(
 
   const refresh = useCallback(
     async (failMessage: string) => {
+      const replaced = replacedRef.current;
       try {
-        setItems(await fetcher());
+        const result = await fetcher();
+        if (replaced === replacedRef.current) setItems(result);
       } catch (err) {
-        setActionError(errorMessage(err, failMessage));
+        if (replaced === replacedRef.current) setActionError(errorMessage(err, failMessage));
       }
     },
     [fetcher],
   );
 
-  return { items, loading, listError, actionError, setActionError, refetch, act, refresh };
+  return { items, setItems: replaceItems, loading, listError, actionError, setActionError, refetch, act, refresh };
 }

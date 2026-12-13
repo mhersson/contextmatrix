@@ -1241,6 +1241,89 @@ export interface ModelCatalogResponse {
   models: ModelCatalogEntry[];
 }
 
+// Model rows - per channel and role, the ordered models the operator chose.
+// Shapes mirror /api/admin/model-rows and /api/projects/{project}/model-rows.
+export type ModelRole = 'orchestrator' | 'coder' | 'reviewer';
+
+export const MODEL_ROLES: readonly ModelRole[] = ['orchestrator', 'coder', 'reviewer'];
+
+/** Claude Code's --effort levels (config.ClaudeCodeEfforts on the server). */
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+export interface ModelRow {
+  models: string[];
+  /** claude_code only; absent when the row has no effort of its own. */
+  effort?: Effort;
+}
+
+/** A role key is present only when that role has a row. */
+export type ChannelRows = Partial<Record<ModelRole, ModelRow>>;
+
+/** One scope's rows; the server always sends both channel keys. */
+export type ModelRowScope = Record<LLMChannel, ChannelRows>;
+
+/** Body of PUT /api/projects/{project}/model-rows: a missing channel leaves no project rows on it. */
+export type ProjectModelRowsInput = Partial<Record<LLMChannel, ChannelRows>>;
+
+/** Each channel's default model settings from the config; unset values are "". */
+export interface ModelRowsDefaults {
+  endpoint: { model: string };
+  claude_code: { model: string; effort: Effort | '' };
+}
+
+/** Shape of GET /api/admin/model-rows and PUT /api/admin/model-rows/{channel}. */
+export interface ModelRowsResponse {
+  rows: ModelRowScope;
+  defaults: ModelRowsDefaults;
+  /** The channels the agent backend can run on, endpoint first. */
+  channels: LLMChannel[];
+  /** Latest global row written; both absent while there are no global rows. */
+  updated_at?: string;
+  updated_by?: string;
+}
+
+/** Shape of GET and PUT /api/projects/{project}/model-rows. */
+export interface ProjectModelRowsResponse {
+  project: ModelRowScope;
+  global: ModelRowScope;
+  defaults: ModelRowsDefaults;
+  channels: LLMChannel[];
+  /** Latest row the project holds; both absent while the project has no rows. */
+  updated_at?: string;
+  updated_by?: string;
+}
+
+/** One entry of GET /api/models?channel=. */
+export interface ChannelModel {
+  id: string;
+  /** Context window in tokens; 0 when the gateway publishes none. */
+  max_tokens: number;
+  /** USD per token; 0 on claude_code. */
+  prompt_price_per_tok: number;
+  completion_price_per_tok: number;
+  /** False when nothing prices the model; a price of 0 is priced. Always false on claude_code. */
+  priced: boolean;
+  /** Endpoint only, present only on a blacklisted model. */
+  blacklisted?: boolean;
+  blacklist_reason?: string;
+  /** claude_code only. */
+  kind?: 'alias' | 'exact';
+}
+
+/** Shape of GET /api/models?channel=endpoint|claude_code. */
+export interface ChannelModelList {
+  source: 'openrouter' | 'endpoint' | 'none' | 'claude_code';
+  channel: LLMChannel;
+  /** False when the endpoint list cannot be loaded; always true on claude_code. */
+  available: boolean;
+  /** Present only when available is false. */
+  error?: string;
+  /** Always an array, [] when unavailable. */
+  models: ChannelModel[];
+}
+
 // Playbooks - a checklist of card and manual entries tracked across
 // projects. Progress and per-entry state derive from live card state on the
 // server, so the summary segments must be refetched on card.* events too.

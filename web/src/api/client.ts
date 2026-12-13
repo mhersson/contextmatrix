@@ -23,6 +23,11 @@ import type {
   ChatMessage,
   ChatModelList,
   ModelCatalogResponse,
+  ChannelModelList,
+  ChannelRows,
+  ModelRowsResponse,
+  ProjectModelRowsInput,
+  ProjectModelRowsResponse,
   ActivityFeedResponse,
   AboutResponse,
   BackendHealth,
@@ -431,6 +436,30 @@ class APIClient {
     return this.request<{ deleted: string }>(`/admin/model-blacklist/${slug}`, { method: 'DELETE' });
   }
 
+  async getModelRows(): Promise<ModelRowsResponse> {
+    return this.request<ModelRowsResponse>('/admin/model-rows');
+  }
+
+  /** Replaces one channel's global rows; a role left out has no row afterwards. */
+  async putModelRows(channel: LLMChannel, rows: ChannelRows): Promise<ModelRowsResponse> {
+    return this.request<ModelRowsResponse>(`/admin/model-rows/${encodeURIComponent(channel)}`, {
+      method: 'PUT',
+      body: JSON.stringify(rows),
+    });
+  }
+
+  async getProjectModelRows(project: string): Promise<ProjectModelRowsResponse> {
+    return this.request<ProjectModelRowsResponse>(`/projects/${encodeURIComponent(project)}/model-rows`);
+  }
+
+  /** Replaces all of the project's rows on both channels. */
+  async putProjectModelRows(project: string, body: ProjectModelRowsInput): Promise<ProjectModelRowsResponse> {
+    return this.request<ProjectModelRowsResponse>(`/projects/${encodeURIComponent(project)}/model-rows`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    });
+  }
+
   async adminSelectorLadders(): Promise<SelectorLaddersResponse> {
     return this.request<SelectorLaddersResponse>('/admin/selector/ladders');
   }
@@ -583,6 +612,10 @@ class APIClient {
 
   async getModelCatalog(): Promise<ModelCatalogResponse> {
     return this.request<ModelCatalogResponse>('/models');
+  }
+
+  async getChannelModels(channel: LLMChannel): Promise<ChannelModelList> {
+    return this.request<ChannelModelList>(`/models?channel=${encodeURIComponent(channel)}`);
   }
 
   async getChat(id: string): Promise<ChatSession> {
