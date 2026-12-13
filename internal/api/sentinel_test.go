@@ -106,7 +106,7 @@ func (f *fakeSentinelCards) GetCard(context.Context, string, string) (*board.Car
 func sentinelDo(t *testing.T, srv *httptest.Server, method, path string, body any, cookie *http.Cookie) (int, map[string]any) {
 	t.Helper()
 
-	resp, err := http.DefaultClient.Do(selectorRequest(t, method, srv.URL+path, body, cookie))
+	resp, err := http.DefaultClient.Do(adminRequest(t, method, srv.URL+path, body, cookie))
 	require.NoError(t, err)
 
 	defer func() { _ = resp.Body.Close() }()
@@ -122,7 +122,7 @@ func sentinelDo(t *testing.T, srv *httptest.Server, method, path string, body an
 }
 
 func TestSentinelGetDefaults(t *testing.T) {
-	srv := newSelectorAdminServer(t, RouterConfig{SentinelStore: newFakeSentinelStore()}, false)
+	srv := newAdminTestServer(t, RouterConfig{SentinelStore: newFakeSentinelStore()}, false)
 
 	code, body := sentinelDo(t, srv, http.MethodGet, "/api/sentinel", nil, nil)
 	require.Equal(t, http.StatusOK, code)
@@ -146,7 +146,7 @@ func TestSentinelPutRequiresAdminInMultiMode(t *testing.T) {
 
 	t.Run("multi", func(t *testing.T) {
 		store := newFakeSentinelStore()
-		srv := newSelectorAdminServer(t, RouterConfig{SentinelStore: store}, true)
+		srv := newAdminTestServer(t, RouterConfig{SentinelStore: store}, true)
 
 		bob := login(t, srv, "bob", "bob password1")
 		code, _ := sentinelDo(t, srv, http.MethodPut, "/api/admin/sentinel", on, bob)
@@ -162,7 +162,7 @@ func TestSentinelPutRequiresAdminInMultiMode(t *testing.T) {
 
 	t.Run("none", func(t *testing.T) {
 		store := newFakeSentinelStore()
-		srv := newSelectorAdminServer(t, RouterConfig{SentinelStore: store}, false)
+		srv := newAdminTestServer(t, RouterConfig{SentinelStore: store}, false)
 
 		code, body := sentinelDo(t, srv, http.MethodPut, "/api/admin/sentinel", on, nil)
 		require.Equal(t, http.StatusOK, code)
@@ -173,7 +173,7 @@ func TestSentinelPutRequiresAdminInMultiMode(t *testing.T) {
 
 func TestSentinelPutRejectsInvalid(t *testing.T) {
 	store := newFakeSentinelStore()
-	srv := newSelectorAdminServer(t, RouterConfig{SentinelStore: store}, false)
+	srv := newAdminTestServer(t, RouterConfig{SentinelStore: store}, false)
 
 	bad := state.DefaultSettings()
 	bad.Headroom = 1.5
@@ -186,7 +186,7 @@ func TestSentinelPutRejectsInvalid(t *testing.T) {
 
 func TestSentinelPutRejectsAnalyseCeilingZero(t *testing.T) {
 	store := newFakeSentinelStore()
-	srv := newSelectorAdminServer(t, RouterConfig{SentinelStore: store}, false)
+	srv := newAdminTestServer(t, RouterConfig{SentinelStore: store}, false)
 
 	bad := state.DefaultSettings()
 	bad.AnalyseCeilingUSD = 0
@@ -204,7 +204,7 @@ func TestSentinelPutPublishesAndNudges(t *testing.T) {
 	defer unsub()
 
 	ctl := sentinel.New(sentinel.Config{Store: nil})
-	srv := newSelectorAdminServer(t, RouterConfig{SentinelStore: newFakeSentinelStore(), Sentinel: ctl, Bus: bus}, false)
+	srv := newAdminTestServer(t, RouterConfig{SentinelStore: newFakeSentinelStore(), Sentinel: ctl, Bus: bus}, false)
 
 	code, _ := sentinelDo(t, srv, http.MethodPut, "/api/admin/sentinel", state.DefaultSettings(), nil)
 	require.Equal(t, http.StatusOK, code)
@@ -220,7 +220,7 @@ func TestSentinelPutPublishesAndNudges(t *testing.T) {
 func TestSentinelGetWithoutControllerIsNotRunning(t *testing.T) {
 	store := newFakeSentinelStore()
 	store.settings.Enabled = true
-	srv := newSelectorAdminServer(t, RouterConfig{SentinelStore: store}, false)
+	srv := newAdminTestServer(t, RouterConfig{SentinelStore: store}, false)
 
 	code, body := sentinelDo(t, srv, http.MethodGet, "/api/sentinel", nil, nil)
 	require.Equal(t, http.StatusOK, code)
@@ -232,7 +232,7 @@ func TestSentinelGetWithoutControllerIsNotRunning(t *testing.T) {
 
 func TestCardSentinelRunView(t *testing.T) {
 	store := newFakeSentinelStore()
-	srv := newSelectorAdminServer(t, RouterConfig{SentinelStore: store, SentinelCards: sentinelCardAt(time.Time{})}, false)
+	srv := newAdminTestServer(t, RouterConfig{SentinelStore: store, SentinelCards: sentinelCardAt(time.Time{})}, false)
 	path := "/api/projects/p/cards/p-001/sentinel"
 
 	code, body := sentinelDo(t, srv, http.MethodGet, path, nil, nil)
@@ -289,7 +289,7 @@ func TestCardSentinelViewHealsAndFindings(t *testing.T) {
 		SpendUSD: 0.42, Unpriced: true, CreatedAt: at, UpdatedAt: at.Add(time.Minute),
 	}, {ID: 6, Kind: state.HealKindForward, SourceCard: "P-009", CreatedAt: at, UpdatedAt: at}}
 	store.findings = []state.Finding{{HealID: 7, Kind: protocol.FindingGuidance, Title: "t", Text: "x", Evidence: "e", CreatedAt: at}}
-	srv := newSelectorAdminServer(t, RouterConfig{SentinelStore: store, SentinelCards: sentinelCardAt(time.Time{})}, false)
+	srv := newAdminTestServer(t, RouterConfig{SentinelStore: store, SentinelCards: sentinelCardAt(time.Time{})}, false)
 
 	code, body := sentinelDo(t, srv, http.MethodGet, "/api/projects/p/cards/p-001/sentinel", nil, nil)
 	require.Equal(t, http.StatusOK, code)
@@ -325,7 +325,7 @@ func TestCardSentinelViewHealsAndFindings(t *testing.T) {
 }
 
 func TestCardSentinelViewEmptyListsAreArrays(t *testing.T) {
-	srv := newSelectorAdminServer(t, RouterConfig{SentinelStore: newFakeSentinelStore(), SentinelCards: sentinelCardAt(time.Time{})}, false)
+	srv := newAdminTestServer(t, RouterConfig{SentinelStore: newFakeSentinelStore(), SentinelCards: sentinelCardAt(time.Time{})}, false)
 
 	_, body := sentinelDo(t, srv, http.MethodGet, "/api/projects/p/cards/p-001/sentinel", nil, nil)
 	assert.Equal(t, []any{}, body["heals"])
@@ -345,7 +345,7 @@ func TestCardSentinelViewHidesAdminNotesFromNonAdmins(t *testing.T) {
 	}
 	path := "/api/projects/p/cards/p-001/sentinel"
 
-	srv := newSelectorAdminServer(t, RouterConfig{SentinelStore: newStore(), SentinelCards: sentinelCardAt(time.Time{})}, true)
+	srv := newAdminTestServer(t, RouterConfig{SentinelStore: newStore(), SentinelCards: sentinelCardAt(time.Time{})}, true)
 
 	_, body := sentinelDo(t, srv, http.MethodGet, path, nil, login(t, srv, "bob", "bob password1"))
 	assert.Equal(t, []string{protocol.FindingHardCard}, findingKinds(body))
@@ -353,7 +353,7 @@ func TestCardSentinelViewHidesAdminNotesFromNonAdmins(t *testing.T) {
 	_, body = sentinelDo(t, srv, http.MethodGet, path, nil, login(t, srv, "root", "root password1"))
 	assert.Equal(t, []string{protocol.FindingProjectVerify, protocol.FindingProjectVerify, protocol.FindingHardCard}, findingKinds(body))
 
-	none := newSelectorAdminServer(t, RouterConfig{SentinelStore: newStore(), SentinelCards: sentinelCardAt(time.Time{})}, false)
+	none := newAdminTestServer(t, RouterConfig{SentinelStore: newStore(), SentinelCards: sentinelCardAt(time.Time{})}, false)
 
 	_, body = sentinelDo(t, none, http.MethodGet, path, nil, nil)
 	assert.Equal(t, []string{protocol.FindingProjectVerify, protocol.FindingProjectVerify, protocol.FindingHardCard}, findingKinds(body))
@@ -403,15 +403,15 @@ func TestCardSentinelViewCarriesAnalysesOutcomesAndThePR(t *testing.T) {
 		assert.Equal(t, "2026-11-14T09:00:00Z", pr["pushed_at"])
 	}
 
-	none := newSelectorAdminServer(t, RouterConfig{SentinelStore: store, SentinelCards: sentinelCardAt(time.Time{})}, false)
+	none := newAdminTestServer(t, RouterConfig{SentinelStore: store, SentinelCards: sentinelCardAt(time.Time{})}, false)
 	_, body := sentinelDo(t, none, http.MethodGet, path, nil, nil)
 	check(t, body, 2)
 
-	multi := newSelectorAdminServer(t, RouterConfig{SentinelStore: store, SentinelCards: sentinelCardAt(time.Time{})}, true)
+	multi := newAdminTestServer(t, RouterConfig{SentinelStore: store, SentinelCards: sentinelCardAt(time.Time{})}, true)
 	_, body = sentinelDo(t, multi, http.MethodGet, path, nil, login(t, multi, "bob", "bob password1"))
 	check(t, body, 1)
 
-	empty := newSelectorAdminServer(t, RouterConfig{SentinelStore: newFakeSentinelStore(), SentinelCards: sentinelCardAt(time.Time{})}, false)
+	empty := newAdminTestServer(t, RouterConfig{SentinelStore: newFakeSentinelStore(), SentinelCards: sentinelCardAt(time.Time{})}, false)
 	_, body = sentinelDo(t, empty, http.MethodGet, path, nil, nil)
 	assert.Equal(t, []any{}, body["analyses"])
 	assert.Nil(t, body["standing_pr"])
@@ -450,7 +450,7 @@ func TestCardSentinelViewNamesARevisionThatDidNotGoOut(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			store := newFakeSentinelStore()
 			store.revision = tt.revision
-			srv := newSelectorAdminServer(t, RouterConfig{SentinelStore: store, SentinelCards: sentinelCardAt(time.Time{})}, false)
+			srv := newAdminTestServer(t, RouterConfig{SentinelStore: store, SentinelCards: sentinelCardAt(time.Time{})}, false)
 
 			_, body := sentinelDo(t, srv, http.MethodGet, "/api/projects/p/cards/p-001/sentinel", nil, nil)
 
@@ -468,7 +468,7 @@ func TestCardSentinelViewNamesARevisionThatDidNotGoOut(t *testing.T) {
 }
 
 func TestSentinelStatusCarriesAnalysing(t *testing.T) {
-	srv := newSelectorAdminServer(t, RouterConfig{SentinelStore: newFakeSentinelStore()}, false)
+	srv := newAdminTestServer(t, RouterConfig{SentinelStore: newFakeSentinelStore()}, false)
 
 	_, body := sentinelDo(t, srv, http.MethodGet, "/api/sentinel", nil, nil)
 	assert.EqualValues(t, 0, body["status"].(map[string]any)["analysing"])
@@ -485,7 +485,7 @@ func TestCardSentinelViewLeavesOutWhatTheCardWasCreatedAfter(t *testing.T) {
 	store.findings = []state.Finding{
 		{ID: 5, Kind: protocol.FindingGuidance, CreatedAt: older}, {ID: 6, Kind: protocol.FindingGuidance, CreatedAt: newer},
 	}
-	srv := newSelectorAdminServer(t, RouterConfig{SentinelStore: store, SentinelCards: sentinelCardAt(created)}, false)
+	srv := newAdminTestServer(t, RouterConfig{SentinelStore: store, SentinelCards: sentinelCardAt(created)}, false)
 	path := "/api/projects/p/cards/p-001/sentinel"
 
 	ids := func(body map[string]any, key string) []float64 {
@@ -511,7 +511,7 @@ func TestCardSentinelViewLeavesOutWhatTheCardWasCreatedAfter(t *testing.T) {
 }
 
 func TestCardSentinelViewOfAMissingCardIs404(t *testing.T) {
-	srv := newSelectorAdminServer(t, RouterConfig{SentinelStore: newFakeSentinelStore(), SentinelCards: &fakeSentinelCards{}}, false)
+	srv := newAdminTestServer(t, RouterConfig{SentinelStore: newFakeSentinelStore(), SentinelCards: &fakeSentinelCards{}}, false)
 
 	code, _ := sentinelDo(t, srv, http.MethodGet, "/api/projects/p/cards/p-001/sentinel", nil, nil)
 	assert.Equal(t, http.StatusNotFound, code)
@@ -519,7 +519,7 @@ func TestCardSentinelViewOfAMissingCardIs404(t *testing.T) {
 
 func TestSentinelPutStoresEcosystem(t *testing.T) {
 	store := newFakeSentinelStore()
-	srv := newSelectorAdminServer(t, RouterConfig{SentinelStore: store}, false)
+	srv := newAdminTestServer(t, RouterConfig{SentinelStore: store}, false)
 
 	set := state.DefaultSettings()
 	set.Ecosystem = true
@@ -557,7 +557,7 @@ func TestCardSentinelViewGatesTheIssueLink(t *testing.T) {
 		return outs, body
 	}
 
-	multiOn := newSelectorAdminServer(t, RouterConfig{SentinelStore: newStore(true), SentinelCards: sentinelCardAt(time.Time{})}, true)
+	multiOn := newAdminTestServer(t, RouterConfig{SentinelStore: newStore(true), SentinelCards: sentinelCardAt(time.Time{})}, true)
 
 	got, body := outputs(multiOn, login(t, multiOn, "root", "root password1"))
 	assert.Equal(t, []string{link, "P-002", "CTX-001"}, got, "multi admin, switch on")
@@ -567,12 +567,12 @@ func TestCardSentinelViewGatesTheIssueLink(t *testing.T) {
 	assert.Equal(t, []string{"", "P-002", "CTX-001"}, got, "multi non-admin, switch on")
 	assert.Equal(t, state.FindingDrafted, body["findings"].([]any)[0].(map[string]any)["state"])
 
-	none := newSelectorAdminServer(t, RouterConfig{SentinelStore: newStore(true), SentinelCards: sentinelCardAt(time.Time{})}, false)
+	none := newAdminTestServer(t, RouterConfig{SentinelStore: newStore(true), SentinelCards: sentinelCardAt(time.Time{})}, false)
 
 	got, _ = outputs(none, nil)
 	assert.Equal(t, []string{link, "P-002", "CTX-001"}, got, "none mode, switch on")
 
-	multiOff := newSelectorAdminServer(t, RouterConfig{SentinelStore: newStore(false), SentinelCards: sentinelCardAt(time.Time{})}, true)
+	multiOff := newAdminTestServer(t, RouterConfig{SentinelStore: newStore(false), SentinelCards: sentinelCardAt(time.Time{})}, true)
 
 	got, _ = outputs(multiOff, login(t, multiOff, "root", "root password1"))
 	assert.Equal(t, []string{"", "P-002", "CTX-001"}, got, "multi admin, switch off")

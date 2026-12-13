@@ -3846,64 +3846,6 @@ func TestRunCardTypedNilCatalogDoesNotPanic(t *testing.T) {
 	})
 }
 
-func TestMergeFavorites(t *testing.T) {
-	t.Run("empty inputs", func(t *testing.T) {
-		rules := mergeFavorites(nil, nil)
-		assert.Empty(t, rules)
-	})
-
-	t.Run("global only", func(t *testing.T) {
-		global := map[string]board.TierFavorites{
-			"complex": {All: []string{"a/b"}},
-		}
-		rules := mergeFavorites(global, nil)
-		require.Len(t, rules, 1)
-		assert.Equal(t, "complex", rules[0].Tier)
-		assert.Equal(t, []string{"a/b"}, rules[0].Models)
-	})
-
-	t.Run("project overrides global for same tier", func(t *testing.T) {
-		global := map[string]board.TierFavorites{
-			"complex": {All: []string{"global/model"}},
-		}
-		project := map[string]board.TierFavorites{
-			"complex": {All: []string{"project/model"}},
-		}
-		rules := mergeFavorites(global, project)
-		require.Len(t, rules, 1)
-		assert.Equal(t, []string{"project/model"}, rules[0].Models)
-	})
-
-	t.Run("project adds tiers not in global", func(t *testing.T) {
-		global := map[string]board.TierFavorites{
-			"simple": {All: []string{"a/b"}},
-		}
-		project := map[string]board.TierFavorites{
-			"critical": {All: []string{"c/d"}},
-		}
-		rules := mergeFavorites(global, project)
-		assert.Len(t, rules, 2)
-	})
-
-	t.Run("by-role produces separate rules", func(t *testing.T) {
-		global := map[string]board.TierFavorites{
-			"complex": {
-				ByRole: map[string][]string{
-					"coder":    {"x/y"},
-					"reviewer": {"p/q"},
-				},
-			},
-		}
-		rules := mergeFavorites(global, nil)
-		assert.Len(t, rules, 2)
-
-		for _, fr := range rules {
-			assert.Equal(t, "complex", fr.Tier)
-			assert.NotEmpty(t, fr.Role)
-		}
-	})
-}
-
 // --- GET /api/agent/git-credentials ---
 //
 // Long runs outlive ~1h GitHub App installation tokens; the backend calls this

@@ -9,10 +9,8 @@ import (
 	"time"
 
 	protocol "github.com/mhersson/contextmatrix-protocol"
-	"github.com/mhersson/contextmatrix-protocol/selection"
 	"github.com/mhersson/contextmatrix/internal/board"
 	"github.com/mhersson/contextmatrix/internal/ctxlog"
-	"github.com/mhersson/contextmatrix/internal/llmchannel"
 	"github.com/mhersson/contextmatrix/internal/playbookrun"
 	"github.com/mhersson/contextmatrix/internal/sentinel/state"
 	"github.com/mhersson/contextmatrix/internal/service"
@@ -217,47 +215,6 @@ func (h *backendHandlers) launch(ctx context.Context, project, id string, opts l
 	}
 
 	return card, nil
-}
-
-// channelSelection returns the candidates, favorites and blacklist the admin
-// selector previews for mode: in claude_code mode the Claude Code catalog,
-// with the favorites and the blacklist mapped to Claude Code IDs.
-func channelSelection(ctx context.Context, cat catalogProvider, mode llmchannel.Mode,
-	favorites []protocol.FavoriteRule, blacklist []string,
-) ([]protocol.CandidateModel, []protocol.FavoriteRule, []string) {
-	if mode == llmchannel.ModeClaudeCode {
-		return cat.ClaudeCodeCandidates(ctx), claudeCodeFavorites(favorites), claudeCodeIDs(blacklist)
-	}
-
-	return cat.Candidates(ctx), favorites, blacklist
-}
-
-// claudeCodeFavorites maps favorite slugs onto Claude Code IDs, dropping the
-// ones the catalog has no counterpart for and any rule left empty.
-func claudeCodeFavorites(rules []protocol.FavoriteRule) []protocol.FavoriteRule {
-	var out []protocol.FavoriteRule
-
-	for _, r := range rules {
-		if models := claudeCodeIDs(r.Models); len(models) > 0 {
-			r.Models = models
-			out = append(out, r)
-		}
-	}
-
-	return out
-}
-
-// claudeCodeIDs maps model slugs onto Claude Code IDs, dropping any without one.
-func claudeCodeIDs(slugs []string) []string {
-	var out []string
-
-	for _, s := range slugs {
-		if id, ok := selection.ClaudeCodeModelID(s); ok {
-			out = append(out, id)
-		}
-	}
-
-	return out
 }
 
 // rejectLaunchForCredentialFailure returns the fail-closed 409 refusal for a

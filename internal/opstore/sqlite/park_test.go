@@ -10,7 +10,7 @@ import (
 )
 
 func TestParkReset_RoundTrip(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	got, err := st.ParkResets(ctx, "proj")

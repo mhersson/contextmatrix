@@ -17,7 +17,7 @@ import (
 )
 
 func TestLLMChannel_RoundTrip(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	mode, at, by, err := st.LLMChannel(ctx)
@@ -65,7 +65,7 @@ func TestSchema_NewTablesKeepVersion(t *testing.T) {
 }
 
 func TestCardRun_OpenCloseRoundTrip(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 	t0 := time.Unix(1_700_000_000, 0).UTC()
 
@@ -95,7 +95,7 @@ func TestCardRun_OpenCloseRoundTrip(t *testing.T) {
 }
 
 func TestCardRun_RerunReplacesRow(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 	t0 := time.Unix(1_700_000_000, 0).UTC()
 
@@ -109,7 +109,7 @@ func TestCardRun_RerunReplacesRow(t *testing.T) {
 }
 
 func TestSubscriptionUsage_UpsertPerWindow(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	rows, err := st.SubscriptionUsage(ctx)
@@ -179,7 +179,7 @@ func TestSubscriptionUsage_KeepsNewerReading(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			st := openLadderStore(t)
+			st := openTestStore(t)
 			ctx := context.Background()
 
 			require.NoError(t, st.RecordSubscriptionUsage(ctx, []protocol.SubscriptionUsage{tt.stored}, seen1))
@@ -204,7 +204,7 @@ func TestSubscriptionUsage_KeepsNewerReading(t *testing.T) {
 }
 
 func TestCardRun_CloseIsBoundedByStart(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 	t0 := time.Unix(1_700_000_000, 123_000_000).UTC()
 	rerun := t0.Add(300 * time.Millisecond) // same second as t0
@@ -233,7 +233,7 @@ func TestCardRun_CloseIsBoundedByStart(t *testing.T) {
 }
 
 func TestSubscriptionUsage_SkipsZeroResetsAt(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 	reset := time.Unix(2_000_000_000, 0).UTC()
 
@@ -280,7 +280,7 @@ func TestSubscriptionUsage_RejectedWinsStatusKeepsMaxUtilization(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			st := openLadderStore(t)
+			st := openTestStore(t)
 			ctx := context.Background()
 
 			require.NoError(t, st.RecordSubscriptionUsage(ctx, []protocol.SubscriptionUsage{tt.stored}, seen1))

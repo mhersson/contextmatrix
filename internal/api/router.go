@@ -215,8 +215,6 @@ type RouterConfig struct {
 	// and the body-limit envelope still treats /api/images as a 404.
 	ImageStore images.Store
 
-	// Catalog is the candidate catalog. Nothing in the router reads it.
-	Catalog catalogProvider
 	// Blacklist is the endpoint blacklist every card trigger and model run
 	// kind on the endpoint channel carries (a failed read sends none); it also
 	// marks blacklisted entries in the model pickers (best-effort: a failed
@@ -236,19 +234,6 @@ type RouterConfig struct {
 	// the routes report.
 	ModelRows       modelRowsStore
 	ModelRowsConfig ModelRowsConfig
-
-	// SelectorAdmin supplies the stored per-role tier ladders and the price
-	// headroom the admin selector endpoints read and write. In main.go it is
-	// the same opstore handle as BlacklistAdmin.
-	SelectorAdmin selectorAdminStore
-	// SelectorCatalog backs the admin selector candidates and preview
-	// endpoints. Set with Catalog in main.go, under the same guard, so a
-	// typed-nil *modelcatalog.Builder is never boxed; nil makes both
-	// endpoints answer 503.
-	SelectorCatalog selectorCatalog
-	// SelectorReasoningEffort is llm_endpoint.reasoning_effort, echoed on the
-	// admin candidates response. Empty when unset.
-	SelectorReasoningEffort string
 
 	// ChatEndpointModels, when non-nil, is the raw (uncached) upstream fetch for
 	// the openai-endpoint model list. Set when llm_endpoint.type == "openai".
@@ -311,9 +296,9 @@ type RouterConfig struct {
 	// nil defaults to GitHubTokenProvider and GitHubAPIBaseURL for every
 	// project.
 	ProviderForProject func(ctx context.Context, project string) (githubauth.TokenGenerator, string /*apiBase*/, error)
-	// LLMChannel selects the card-trigger endpoint, candidates and model,
-	// and the chat model picker, by the global LLM channel mode. Required
-	// whenever cards are run or chats served: it is the only endpoint source.
+	// LLMChannel selects the card-trigger endpoint and model, and the chat
+	// model picker, by the global LLM channel mode. Required whenever cards
+	// are run or chats served: it is the only endpoint source.
 	LLMChannel LLMChannelResolver
 	// LLMChannelState, LLMChannelStore and ConfiguredBackend back
 	// /api/llm-channel; ConfiguredBackend lists the backend kinds declared
@@ -599,26 +584,6 @@ func NewRouter(cfg RouterConfig) http.Handler {
 		mux.HandleFunc("PUT /api/admin/model-rows/{channel}", mrh.putGlobal)
 		mux.HandleFunc("GET /api/projects/{project}/model-rows", mrh.getProject)
 		mux.HandleFunc("PUT /api/projects/{project}/model-rows", mrh.putProject)
-	}
-
-	// Admin selector: same trust posture as model-blacklist. The ladder
-	// routes never touch the catalog, so a CM without an AA key still serves
-	// and stores its ladders; candidates and preview answer 503 until the
-	// catalog has refreshed once.
-	if cfg.SelectorAdmin != nil {
-		selh := &selectorAdminHandlers{
-			store:           cfg.SelectorAdmin,
-			catalog:         cfg.SelectorCatalog,
-			blacklist:       cfg.Blacklist,
-			favorites:       agentCfg.Favorites,
-			reasoningEffort: cfg.SelectorReasoningEffort,
-			authEnabled:     cfg.AuthService != nil,
-			channel:         cfg.LLMChannel,
-		}
-		mux.HandleFunc("GET /api/admin/selector/ladders", selh.getLadders)
-		mux.HandleFunc("PUT /api/admin/selector/ladders", selh.putLadders)
-		mux.HandleFunc("GET /api/admin/selector/candidates", selh.getCandidates)
-		mux.HandleFunc("POST /api/admin/selector/preview", selh.preview)
 	}
 
 	if cfg.LLMChannelState != nil && cfg.LLMChannelStore != nil {

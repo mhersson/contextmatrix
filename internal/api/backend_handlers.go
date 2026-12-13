@@ -36,14 +36,6 @@ const (
 	ErrCodeBackendNotFound = "BACKEND_NOT_FOUND"
 )
 
-// catalogProvider supplies the current auto-selectable model candidates.
-// Implemented by modelcatalog.Builder; the interface lives here so the api
-// package does not import modelcatalog.
-type catalogProvider interface {
-	Candidates(ctx context.Context) []protocol.CandidateModel
-	ClaudeCodeCandidates(ctx context.Context) []protocol.CandidateModel
-}
-
 // LLMChannelResolver is the slice of the LLM channel holder that card
 // triggers and the chat handlers use. Implemented by *llmchannel.Holder.
 type LLMChannelResolver interface {
@@ -68,8 +60,7 @@ type CardRunRecorder interface {
 }
 
 // blacklistReader returns the set of OpenRouter slugs that must never be
-// auto-selected. Implemented by opstore/sqlite.Store; lives here for the same
-// reason as catalogProvider.
+// auto-selected. Implemented by opstore/sqlite.Store.
 type blacklistReader interface {
 	BlacklistedSlugs(ctx context.Context) ([]string, error)
 }

@@ -16,7 +16,7 @@ import (
 var runT0 = time.Date(2026, 11, 13, 10, 0, 0, 0, time.UTC)
 
 func TestOpenCardRunRecordsLaunchFacts(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	facts := state.LaunchFacts{
@@ -48,7 +48,7 @@ func TestOpenCardRunAttemptsResetOnlyByREST(t *testing.T) {
 		state.OriginREST:     0,
 	} {
 		t.Run(origin, func(t *testing.T) {
-			st := openLadderStore(t)
+			st := openTestStore(t)
 			ctx := context.Background()
 
 			require.NoError(t, st.OpenCardRun(ctx, "p", "P-001", "endpoint", runT0, state.LaunchFacts{}))
@@ -66,7 +66,7 @@ func TestOpenCardRunAttemptsResetOnlyByREST(t *testing.T) {
 }
 
 func TestOpenCardRunResetsPerRunColumns(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	require.NoError(t, st.OpenCardRun(ctx, "p", "P-001", "endpoint", runT0,
@@ -113,7 +113,7 @@ func TestRecordRunStatus(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			st := openLadderStore(t)
+			st := openTestStore(t)
 			ctx := context.Background()
 
 			require.NoError(t, st.OpenCardRun(ctx, "p", "P-001", "endpoint", runT0, state.LaunchFacts{}))
@@ -132,7 +132,7 @@ func TestRecordRunStatus(t *testing.T) {
 }
 
 func TestMarkHumanStopAndRefreshSnapshot(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	require.NoError(t, st.OpenCardRun(ctx, "p", "P-001", "endpoint", runT0,
@@ -156,7 +156,7 @@ func TestMarkHumanStopAndRefreshSnapshot(t *testing.T) {
 }
 
 func TestCardRunsSchemaKeepsV6Statements(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	// The statements an older binary runs, verbatim.
@@ -192,7 +192,7 @@ func TestOpenCardRunClearsDecidedAndRESTResetsUsageReruns(t *testing.T) {
 		state.OriginREST:     0,
 	} {
 		t.Run(origin, func(t *testing.T) {
-			st := openLadderStore(t)
+			st := openTestStore(t)
 			ctx := context.Background()
 
 			require.NoError(t, st.OpenCardRun(ctx, "p", "P-001", "endpoint", runT0, state.LaunchFacts{Autonomous: true}))
@@ -217,7 +217,7 @@ func TestOpenCardRunClearsDecidedAndRESTResetsUsageReruns(t *testing.T) {
 }
 
 func TestUndecidedRunsSkipsDecidedAndNonAutonomous(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	auto := state.LaunchFacts{Autonomous: true, Origin: state.OriginMCP}
@@ -242,7 +242,7 @@ func TestUndecidedRunsSkipsDecidedAndNonAutonomous(t *testing.T) {
 }
 
 func TestSentinelTablesKeepV6Statements(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	// OpenCardRun's upsert as a schema v6 binary without the Sentinel tables runs it, verbatim.
@@ -272,7 +272,7 @@ func TestSentinelTablesKeepV6Statements(t *testing.T) {
 }
 
 func TestAnAnalysisSurvivesTheNextLaunch(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 	facts := state.LaunchFacts{Autonomous: true, Origin: state.OriginREST}
 
@@ -305,7 +305,7 @@ func TestOpenCardRunResetsOverEarlierCardsRow(t *testing.T) {
 		"zero created keeps":                      {firstAt: runT0, created: time.Time{}, want: 2},
 	} {
 		t.Run(name, func(t *testing.T) {
-			st := openLadderStore(t)
+			st := openTestStore(t)
 			ctx := context.Background()
 
 			require.NoError(t, st.OpenCardRun(ctx, "p", "P-001", "endpoint", tc.firstAt, state.LaunchFacts{}))

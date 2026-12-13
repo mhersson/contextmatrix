@@ -63,13 +63,6 @@ func TestEnsureSchema_CreatesChatAndBlacklistTables(t *testing.T) {
 		assert.True(t, columnExists(t, s.db, "chat_cost_archive", col), "chat_cost_archive.%s missing", col)
 	}
 
-	// selector_ladder table and columns.
-	assert.True(t, tableExists(t, s.db, "selector_ladder"))
-
-	for _, col := range []string{"role", "tier", "bar", "updated_at"} {
-		assert.True(t, columnExists(t, s.db, "selector_ladder", col), "selector_ladder.%s missing", col)
-	}
-
 	// Indexes.
 	for _, idx := range []string{
 		"idx_chat_cost_archive_last_active",
@@ -116,32 +109,64 @@ func TestEnsureSchema_FailsFastOnNewerDB(t *testing.T) {
 	assert.Contains(t, err.Error(), "newer than this binary")
 }
 
-func TestEnsureSchema_AddsSelectorLadderToOlderDB(t *testing.T) {
+// A database an older binary wrote keeps its selector_ladder and
+// selector_headroom tables and their rows, and stays at v6, so a rollback to
+// that binary still opens it and finds them.
+func TestEnsureSchema_KeepsOldSelectorTables(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ops.db")
 
 	s, err := Open(path)
 	require.NoError(t, err)
 	require.NoError(t, s.Close())
 
-	// A v2 database has every table but selector_ladder.
 	db, err := sql.Open("sqlite", sqliteutil.DSN(path, sqliteutil.WithForeignKeys()))
 	require.NoError(t, err)
-	_, err = db.Exec("DROP TABLE selector_ladder")
-	require.NoError(t, err)
-	_, err = db.Exec("PRAGMA user_version = 2")
-	require.NoError(t, err)
+
+	for _, stmt := range []string{
+		`CREATE TABLE selector_ladder (
+			role       TEXT NOT NULL,
+			tier       TEXT NOT NULL,
+			bar        REAL NOT NULL,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY (role, tier)
+		)`,
+		`CREATE TABLE selector_headroom (
+			id         INTEGER PRIMARY KEY CHECK (id = 1),
+			headroom   REAL NOT NULL,
+			updated_at INTEGER NOT NULL
+		)`,
+		`INSERT INTO selector_ladder (role, tier, bar, updated_at) VALUES ('coder', 'complex', 0.9, 1700000000)`,
+		`INSERT INTO selector_headroom (id, headroom, updated_at) VALUES (1, 2.5, 1700000000)`,
+		"PRAGMA user_version = 6",
+	} {
+		_, err = db.Exec(stmt)
+		require.NoError(t, err, stmt)
+	}
+
 	require.NoError(t, db.Close())
 
 	s2, err := Open(path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s2.Close() })
 
-	assert.True(t, tableExists(t, s2.db, "selector_ladder"))
-
 	var v int
 
 	require.NoError(t, s2.db.QueryRow("PRAGMA user_version").Scan(&v))
-	assert.Equal(t, schemaVersion, v)
+	assert.Equal(t, 6, v)
+
+	var (
+		role, tier string
+		bar        float64
+		headroom   float64
+	)
+
+	require.NoError(t, s2.db.QueryRow(`SELECT role, tier, bar FROM selector_ladder`).Scan(&role, &tier, &bar))
+	assert.Equal(t, "coder", role)
+	assert.Equal(t, "complex", tier)
+	assert.InDelta(t, 0.9, bar, 1e-9)
+
+	require.NoError(t, s2.db.QueryRow(`SELECT headroom FROM selector_headroom WHERE id = 1`).Scan(&headroom))
+	assert.InDelta(t, 2.5, headroom, 1e-9)
 }
 
 func TestEnsureSchema_AddsSessionKindColumnsToV5DB(t *testing.T) {

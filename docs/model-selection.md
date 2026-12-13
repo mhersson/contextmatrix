@@ -27,11 +27,9 @@ The operator-facing controls, most direct first:
 | Prefer models for a complexity tier   | `favorites`                                 | `config.yaml` (global), `.board.yaml` (project) | Card triggers do not carry them, so they do not steer a run                                 |
 | Restrict which vendors are eligible   | `backends.agent.model_allowlist`            | `config.yaml`                                | Vendor prefixes (`qwen`, `z-ai`); replaces the built-in list; inert on the `openai` leg        |
 | Rate models AA does not know          | `backends.agent.model_priors`               | `config.yaml`                                | `openai` leg only; verbatim 0..1 priors                                                        |
-| Widen or narrow the price band        | Price headroom                              | Model selection admin page                   | Default 1.5; stored in `ops.db`; card triggers do not carry it; never a config-file setting |
-| Raise or lower a tier's quality bar   | Tier ladders                                | Model selection admin page                   | One ladder per role (coder, reviewer); the page's Separate reviewer ladder switch, when off, keeps the two equal; stored in `ops.db`; card triggers do not carry it; never a config-file setting |
 | Set a role's models for every run     | Model rows                                  | `PUT /api/admin/model-rows/{channel}`, `PUT /api/projects/{project}/model-rows` | Per channel and role, global or per project; every card trigger and model run kind carries its channel's rows (see [What the trigger carries](#what-the-trigger-carries)) |
 | Set the endpoint channel default      | `backends.agent.default_model`              | `config.yaml`                                | The trigger's `model` on `endpoint`: a role with no row and no card pin runs it |
-| Blacklist a model by hand             | `POST /api/admin/model-blacklist`           | REST (admin) / right-click on the model-selection admin page | Same row an agent report writes; excluded from every automatic pick and seat until delisted |
+| Blacklist a model by hand             | `POST /api/admin/model-blacklist`           | REST (admin)                                 | Same row an agent report writes; excluded from every automatic pick and seat until delisted |
 | Delist a blacklisted model            | `DELETE /api/admin/model-blacklist/{slug...}` | REST (admin) / model-selection admin page  | Makes the model selectable again; the list itself is `GET /api/admin/model-blacklist`          |
 
 Details for each: [The decision order](#the-decision-order),
@@ -48,7 +46,7 @@ flowchart TB
     subgraph cm["ContextMatrix - the data plane"]
         builder["modelcatalog.Builder<br/>rate · screen · map · join · cache (6h TTL)"]
         trigger["card-run trigger<br/>selection: rows, models,<br/>blacklist"]
-        opsdb[("ops.db<br/>model_blacklist · model_rows · selector_ladder")]
+        opsdb[("ops.db<br/>model_blacklist · model_rows")]
     end
 
     subgraph agent["agent backend - the algorithm"]
@@ -72,15 +70,14 @@ flowchart TB
 | Normalized quality priors per role (coder, reviewer)          | The pick per role and tier: pin, favorite, bar, price band  |
 | Model rows per role for the run's channel, project over global | Vendor diversity across multi-seat picks                    |
 | Blacklist from `ops.db`                                       | In-run incapable-model recovery and re-selection            |
-| Per-role tier ladders, edited on the admin page and stored in `ops.db` | Descent down the ladder when a rung is dry (the shared selector, also used by CM's preview) |
+|                                                               | Descent down the ladder when a rung is dry                  |
 
 The agent is a pure consumer: it fetches nothing itself and holds no embedded
 model knowledge. Everything it knows about models arrives in the trigger
 payload. The AA API key therefore lives only in ContextMatrix, and every pick
 is explainable from three inputs: the payload, the agent's serve config
 (default model), and the tier the planner assigned. The
-selector itself is the protocol module's `selection` package, so CM's
-preview and the agent's pick are one rule.
+selector itself is the protocol module's `selection` package.
 
 ## The candidate catalog (CM side)
 
@@ -328,8 +325,7 @@ configurable. A restart forces a fresh fetch.
 Each successful refresh records the index version, the AA rows with an
 intelligence index, the gateway models with tool use joined to a scored row
 (counted before the allowlist and the floor; `model_priors` entries are not
-counted), and the best AA score (prior 1.00). The admin page's data-source
-strip shows them.
+counted), and the best AA score (prior 1.00).
 
 The Builder also serves adjacent read paths from the same cache: token pricing
 for cost tracking (every served model, including below-floor ones), the model
@@ -392,7 +388,7 @@ is no Claude Code catalog.
   and it is blacklisted.
 
 Catalog membership is the candidates that clear the quality floor. It feeds
-the chat picker and the admin page, never a model check. Without a catalog (no
+the chat picker, never a model check. Without a catalog (no
 `backends.agent.aa_api_key`, or before the first refresh) the chat picker
 offers `claude_code.default_model` alone; with one, the picker lists
 `claude_code.default_model` when the catalog lacks it. A chat start or run
@@ -400,8 +396,7 @@ model is checked by its form only, catalog or not: an alias (`opus`, `sonnet`,
 `haiku`, `fable`) passes as is, and a slug that maps to a well-formed ID runs as
 mapped. The chat picker and the architect start size an alias at 1,000,000
 tokens. A model that maps to neither is
-refused at chat start. The admin page maps favorites and the blacklist by form
-only.
+refused at chat start.
 
 A trigger whose agent runs in `claude_code` mode (see
 [remote execution](remote-execution.md#claude-code-subscription-mode))
@@ -409,11 +404,6 @@ carries the `claude_code` rows, `selection.models` keyed by Claude Code alias
 or ID with no prices, no blacklist, and `claude_code.default_model` as `model`
 (see [What the trigger carries](#what-the-trigger-carries)). Card pins resolve
 agent-side (see [running cards](running-cards.md#claude-code-subscription)).
-While card runs start on Claude Code (the channel is `claude_code` and the
-agent is in `claude_code.backends`), the ladders page charts and previews the
-Claude Code catalog, with the favorites and blacklist mapped by form;
-otherwise it shows the served catalog. Its ladders and headroom are one
-setting for both.
 
 ## What the trigger carries
 
@@ -468,112 +458,15 @@ defaults:
 | `complex`  | 0.82                   |
 | `critical` | 0.90                   |
 
-The ladder is set per role on the Model selection admin page
-(`/admin/model-selection`) and stored in CM's `ops.db`; card triggers do not
-carry it. It is not a config-file setting on either side.
-There is one ladder for coder picks and one for reviewer picks, so the two
-roles can demand different quality from the same prior (and a `model_priors`
-entry can carry separate values per role). The page's **Separate reviewer
-ladder** switch starts on, so each ladder moves alone; turning it off copies
-the coder ladder onto the reviewer ladder, and a drag then moves the same tier
-in both.
-
-No run receives the ladders: card triggers do not carry them.
-
-A ladder must be non-decreasing (`simple <= moderate <= complex <=
-critical`) with every bar in `[0, 1]`; the page clamps a drag between its
-neighbours and above the catalog quality floor, and the server rejects
-anything else with `422`.
-
-#### The ladders page
-
-The header names the catalog the page shows, the one of the channel a card
-run would start on now: the Claude Code catalog while card runs start on
-Claude Code, else the served one (see [the Claude Code catalog](#the-claude-code-catalog)). A
-channel switch refetches the catalog and re-runs the preview, and a preview
-answered from another catalog stays pending while the page refetches the
-catalog and asks again.
-
-A data-source strip under the header shows the catalog snapshot's stats (see
-[caching and refresh](#caching-and-refresh)): the index version, the AA models
-scored, the models scored and served with tool use (the Claude Code IDs scored,
-for the Claude Code catalog), the candidate count and floor, the best AA score as prior 1.00, the reasoning effort the gateway pins
-for its OpenAI models when `llm_endpoint.reasoning_effort` is set, the refresh
-time and the attribution link to Artificial Analysis. While the catalog is
-loading or unavailable it shows no numbers.
-
-The chart plots every candidate by blended price (prompt + completion per
-million tokens, log scale; unpriced candidates sit in a "no price" gutter)
-against quality: the prior on the right axis, and AA Intelligence Index points
-on the left axis only when the best AA score is known. The quality floor is a
-read-only line with the area below it shaded. Each tier bar is a horizontal
-line with a handle that drags and steps from the keyboard. With the
-**Separate reviewer ladder** switch on, coder lines are solid with handles on
-the left edge and reviewer lines dashed with handles on the right edge; with
-it off, one set of lines moves both ladders. The switch always starts on;
-turning it off copies the coder ladder onto the reviewer ladder (unsaved), and
-**Discard changes** and **Reset to defaults** turn it back on. A
-`model_priors` entry whose coder and reviewer priors differ is two points at
-one price joined by a segment; each role's bars, counts and picks use that
-role's prior.
-
-Clicking a tier in the pick preview (`complex` at first) selects it on the
-chart: its coder pick is filled in the coder colour, its reviewer pick in the
-reviewer colour, its panel seats get a dashed ring, and only those points carry
-a label. Each role's price band for that tier is shaded above the bar of the
-rung the pick landed on, from the cheapest price in the preview's pool for that
-tier and role to that price × the applied headroom. Bands that coincide draw as
-one yellow stripe. The legend always names both roles and, with the
-separate-ladder switch off, the shared tier lines. A point's tooltip shows the
-prior and, when the best AA score is known, the AA score (prior × best AA
-score), or "operator prior" with both values for a `model_priors` entry; then
-the prices, the tiers it clears (per role when they differ), and the AA row it
-was scored from when an automatic join scored it.
-
-The preview table lists, per tier from `critical` to `simple`, the bar or
-bars, how many candidates clear it, the coder and reviewer picks and the
-three-seat panel with prices, `↓ <rung>` when a pick walked down and `walked`
-on a seat that re-anchored its band. The counts and the tiers a point clears
-are computed in the browser from the candidates, both ladders and the
-blacklist; picks, seats and bands come from `POST /api/admin/selector/preview`,
-debounced while a bar moves, and the last good preview stays visible with an
-error line if a request fails; the strip's stats come from the catalog
-snapshot (`GET /api/admin/selector/candidates`). A price marked *list* is the
-Artificial Analysis list price: the gateway published none for that model
-(see [endpoint pricing](#endpoint-pricing)).
-
-Provider chips (per-provider counts plus `all` / `none` buttons) hide the
-unpressed providers' points, and the panel meta then shows
-`N of M candidates shown`. The selection is remembered per browser and is
-display-only: it never changes the scales, picks, seats, counts, saved
-ladders or any request. The Claude Code catalog names no provider, so it shows
-no chips and every point.
-
-Right-clicking a point, a pick name in the preview, or a panel seat opens a
-one-item menu for that model: **Add to blacklist**, or **Remove from
-blacklist** when it is already struck (the same confirm as the table's
-delist button). Either change refetches the catalog and the blacklist
-panel and re-runs the preview, so the points, picks and seats reflect the
-new blacklist at once. The ladders and headroom on screen are untouched;
-the blacklist is not part of the unsaved draft. On the Claude Code catalog a
-point struck only by an entry stored under its gateway slug (for example
-`anthropic/claude-opus-5.5`) opens no menu; delist that row in the table.
-
-Nothing is sent until **Save**; the status pill says whether the next run
-uses what is on screen. **Discard changes** returns to the saved ladders and
-headroom, **Reset to defaults** loads the built-in ladder into both roles and
-the built-in headroom (still unsaved), and **Save** keeps the switch as it
-is. The price headroom field on the Tier ladder panel is saved with the
-ladders and applied by the preview. The preview applies the backend-level
-favorites and the blacklist; project favorites and in-run exclusions are not
-visible to it, so a run can pick differently at a tier where those apply.
+CM stores no ladder and card triggers carry none. A ladder is not a
+config-file setting on either side.
 
 The same model serves every tier whose bar it clears. Cost never decides a
 tier - it only orders models within the eligible set. The bar is compared
 against the role's prior: `coder_prior` for coder picks, `reviewer_prior` for
-reviewer picks. When the two ladders differ, or a `model_priors` entry carries
-different values, a model can qualify for `complex` review work while only
-clearing `moderate` for coding.
+reviewer picks. When a `model_priors` entry carries different values, a model
+can qualify for `complex` review work while only clearing `moderate` for
+coding.
 
 ### How tiers are assigned
 
@@ -631,7 +524,7 @@ would have.
    a context window that fits the estimated prompt.
 4. **Price band.** Price is the sum of prompt and completion per-token rates.
    The band spans from the cheapest surviving candidate up to
-   `cheapest x headroom` (the operator's saved headroom, built-in 1.5). An unpriced catalog makes
+   `cheapest x headroom` (built-in 1.5). An unpriced catalog makes
    this step a no-op (`0 x headroom = 0` admits everything) and step 5 then
    picks on quality alone; see [endpoint pricing](#endpoint-pricing).
 5. **Best value.** Within the band, the highest-prior candidate wins; ties go
@@ -662,9 +555,8 @@ one-time card-log advisory per `(phase, role, requested -> met)` combination
 plus a `state_change` warning event - a downgrade is never inferred from
 behavior alone.
 
-To keep the upper rungs served instead of walking down, pin or favorite a
-model at `complex`/`critical`, or lower the relevant bar on the Model
-selection admin page's tier ladders for whichever rung keeps emptying.
+To keep the upper rungs served instead of walking down, pin a model at
+`complex`/`critical`.
 
 `max_capability` (a per-card, human-set flag) narrows this sequence when the
 card is configured for automatic selection. ContextMatrix stores the flag,
@@ -778,9 +670,10 @@ authoritative review pass), never a retry mechanism.
 
 ## The blacklist
 
-The blacklist is one of three selection data sets in `ops.db`, beside the
-operator-edited tier ladders (`selector_ladder`) and price headroom
-(`selector_headroom`). Agent reports and operators feed it. `ops.db` also
+The blacklist is stored in `ops.db` (`model_blacklist`). Agent reports and
+operators feed it. An `ops.db` an older binary wrote may also hold that
+binary's tier ladders (`selector_ladder`) and price headroom
+(`selector_headroom`), which nothing reads. `ops.db` also
 holds the operator's model rows (`model_rows`, see the
 [API reference](api-reference.md#get-apiadminmodel-rows)), which every card
 trigger and model run kind carries (see
@@ -793,8 +686,7 @@ every subsequent endpoint-channel trigger's `selection.blacklist`, and the
 agent skips them in every non-pinned pick.
 
 An operator can blacklist a model by hand through
-`POST /api/admin/model-blacklist` (`{"slug", "reason"?}`) or by
-right-clicking it on the admin model-selection page. A manual add writes
+`POST /api/admin/model-blacklist` (`{"slug", "reason"?}`). A manual add writes
 the same row an agent report does but never overwrites one, so an agent's
 reason and sample card survive a manual add for a slug that is already
 listed (the response says `created: false`). The reason defaults to
@@ -830,12 +722,8 @@ the marker is what makes a pin an informed override rather than an accident.
   `DELETE /api/admin/model-blacklist/{slug}` delists one model (`404
   MODEL_NOT_BLACKLISTED` when it is not listed). All three are admin-gated
   in multi mode and open in none mode.
-- The admin UI's model-selection page (`/admin/model-selection`) is the
-  ladders page: the catalog's data-source strip, the price × quality chart
-  with both ladders, and the pick preview, with the blacklist panel below
-  (per-row delist). Right-clicking a model on the chart or in the preview
-  blacklists or delists it, except a Claude Code point struck only by an
-  entry stored under its gateway slug, which only the table delists.
+- The admin UI's model-selection page (`/admin/model-selection`) holds the
+  blacklist panel (per-row delist).
 - Metrics: `contextmatrix_model_blacklists_total{model}`. There are no
   catalog metrics (no refresh counter or candidate gauge); catalog health
   surfaces in logs.
@@ -847,7 +735,7 @@ overrides; this table maps the knobs to their effect on selection.
 
 | Key                                  | Default              | Effect                                                                  |
 | ------------------------------------ | -------------------- | ----------------------------------------------------------------------- |
-| `backends.agent.aa_api_key`          | unset                | Enables the candidate catalog the admin page shows; card triggers do not depend on it |
+| `backends.agent.aa_api_key`          | unset                | Enables the candidate catalog; card triggers do not depend on it |
 | `backends.agent.default_model`       | unset                | The endpoint channel default, the trigger's `model` there: a role with no row and no card pin runs it |
 | `backends.agent.model_allowlist`     | built-in vendor list | Replaces the trusted-creator list; screens the OpenRouter catalog and the `openai` leg's automatic matches |
 | `backends.agent.model_priors`        | none                 | Verbatim 0..1 priors for slugs AA does not rate; bypasses the join and the allowlist (`openai` leg only) |
@@ -858,8 +746,6 @@ overrides; this table maps the knobs to their effect on selection.
 | `llm_endpoint.reasoning_effort`      | unset                | The reasoning effort the gateway pins for its OpenAI models (`openai` leg only); the join prefers the AA row carrying it for OpenAI families and ignores it for other creators. Env `CONTEXTMATRIX_LLM_ENDPOINT_REASONING_EFFORT` |
 | `claude_code.oauth_token`            | unset                | With `backends.agent.aa_api_key` set, adds the [Claude Code catalog](#the-claude-code-catalog) |
 | `claude_code.default_model`          | `claude-sonnet-5-5`  | An alias or a canonical Claude Code ID; the `model` of every `claude_code` trigger and model run kind |
-| Price headroom (admin page, stored in `ops.db`) | 1.5        | Width of the price band; edited on the Model selection admin page with the ladders; card triggers do not carry it |
-| Tier ladders (admin page, stored in `ops.db`) | built-in ladder (0.50 / 0.76 / 0.82 / 0.90) for both roles | Per-role quality bars; edited on the Model selection admin page, never in a config file; card triggers do not carry them |
 
 **Not configurable** (compile-time constants): the 6-hour catalog TTL and
 60-second failure cooldown, the AA pagination cap and fetch budget, the API
@@ -875,11 +761,8 @@ endpoints, and the equal prompt+completion price weighting.
 | A pinned model is ignored                      | The run's channel does not serve the pin: on `endpoint` a non-empty `selection.models` lacks it; on `claude_code` it has no Claude Code form | All resolution paths warn on the card and fall back: orchestrator resolution on each call, coder and reviewer picks once per run per pin type. CM validates pins against the wider served set, so the write was accepted |
 | A favorite is never picked                     | Card triggers do not carry favorites                                  | Put the model in the role's model row instead                                     |
 | Endpoint models served but never selected      | No AA family matches the id or its aliases, the family has no scored row, the creator is outside the allowlist, below floor, or the gateway reports the model cannot use tools and a model_priors entry names it | One WARN per excluded model at refresh time, naming the slug, the reason, and the keys tried or the family's rows; for the no-tools exclusion remove or correct the `model_priors` entry, for the other reasons add a `model_priors` entry as the workaround and report the keys |
-| A preview price is marked *list*               | The gateway publishes no price for that model; the candidate carries the AA list price | Expected on an `openai` gateway without a pricing block; the model's usage without a gateway-reported cost is stored unpriced |
-| Every OpenAI model on an `openai` gateway rates too high or too low | The gateway pins one reasoning effort and serves bare ids, so the join scores from the family base row | Set `llm_endpoint.reasoning_effort` to the pinned effort; the point tooltip then names the effort row. Other creators' models are unaffected by the setting |
+| Every OpenAI model on an `openai` gateway rates too high or too low | The gateway pins one reasoning effort and serves bare ids, so the join scores from the family base row | Set `llm_endpoint.reasoning_effort` to the pinned effort. Other creators' models are unaffected by the setting |
 | A model keeps disappearing from selection      | It was reported incapable and blacklisted                             | Check the admin model-selection page; delist it there, or pin it for one card      |
-| A saved ladder has no effect on picks          | Card triggers do not carry the ladders                                | Set model rows for the roles instead                                              |
-| `503 catalog not available yet` on the ladders page | No `aa_api_key`, or the first catalog refresh has not completed  | The ladders still load and save; candidates and preview appear after the first refresh |
 | Priors dropped across the board overnight      | A new frontier model topped the AA leaderboard                        | Priors are normalized to the current best; expected drift                          |
 | A newly served model is missing                | Catalog is cached                                                     | Up to 6h staleness; restart CM to force a refresh                                  |
 
@@ -891,8 +774,8 @@ endpoints, and the equal prompt+completion price weighting.
   favorites and mob on a card.
 - [Agent workflow](agent-workflow.md#model-allocation) - which phase runs
   which role.
-- [API reference](api-reference.md#get-apiadminselectorladders) - the admin
-  selector and model-blacklist endpoints.
+- [API reference](api-reference.md#get-apiadminmodel-blacklist) - the
+  model-blacklist and model-rows endpoints.
 - [Data model](data-model.md#project-board-config-format) - project-level
   `favorites` in `.board.yaml`.
 - [Configuration](configuration.md) and `config.yaml.example` - every key

@@ -422,8 +422,8 @@ backends: {}
 #    # model_priors:
 #    #   model-b: { coder: 0.91, reviewer: 0.88 }
 #
-#    # Optional per-tier model preferences for the admin selector page. Card
-#    # triggers do not carry them.
+#    # Optional per-tier model preferences. The card pin and chat pickers offer
+#    # a tier's bare list as chips; card triggers do not carry them.
 #    # Each tier accepts either a bare list (applies to all roles) or a role map.
 #    # favorites:
 #    #   complex: ["anthropic/claude-opus-4.8"]

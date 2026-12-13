@@ -68,7 +68,7 @@ func investigateReport(cardID string) state.RunKindReport {
 }
 
 func TestOpenHealIsIdempotentPerRun(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	require.NoError(t, st.OpenCardRun(ctx, "p", "P-001", "endpoint", runT0, state.LaunchFacts{Autonomous: true}))
@@ -93,7 +93,7 @@ func TestOpenHealIsIdempotentPerRun(t *testing.T) {
 }
 
 func TestOpenHealKeepsEveryForwardRow(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	require.NoError(t, st.OpenCardRun(ctx, "p", "P-002", "endpoint", runT0, state.LaunchFacts{Autonomous: true}))
@@ -111,7 +111,7 @@ func TestOpenHealKeepsEveryForwardRow(t *testing.T) {
 }
 
 func TestOpenHealsReturnsOnlyOpenHeals(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	open := []string{state.StageInvestigate, state.StageCheck, state.StageApply, state.StageUsageWait, state.StageRerun}
@@ -140,7 +140,7 @@ func TestOpenHealsReturnsOnlyOpenHeals(t *testing.T) {
 }
 
 func TestInFlightRowsAcrossStages(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	open := openDispatchedHeal(t, st, "P-001", state.StageInvestigate, "endpoint")
@@ -174,7 +174,7 @@ func TestInFlightRowsAcrossStages(t *testing.T) {
 }
 
 func TestSaveHealRoundTripsEveryField(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	id, err := st.OpenHeal(ctx, state.Heal{
@@ -274,7 +274,7 @@ func TestSentinelHealsGrowDroppedWithoutABump(t *testing.T) {
 }
 
 func TestConsecutiveSavesOfOneHealBothLand(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	openDispatchedHeal(t, st, "P-001", state.StageInvestigate, "endpoint")
@@ -291,7 +291,7 @@ func TestConsecutiveSavesOfOneHealBothLand(t *testing.T) {
 }
 
 func TestSaveHealRefusesAStaleVersion(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	openDispatchedHeal(t, st, "P-001", state.StageInvestigate, "endpoint")
@@ -321,7 +321,7 @@ func TestSaveHealRefusesAStaleVersion(t *testing.T) {
 }
 
 func TestCardHealsNewestFirstWithSpend(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	var ids []int64
@@ -352,7 +352,7 @@ func TestCardHealsNewestFirstWithSpend(t *testing.T) {
 }
 
 func TestLatestHealsPerCard(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	for _, h := range []state.Heal{
@@ -374,7 +374,7 @@ func TestLatestHealsPerCard(t *testing.T) {
 }
 
 func TestRecordRunKindStatusChargesOnce(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	id := openDispatchedHeal(t, st, "P-001", state.StageInvestigate, "endpoint")
@@ -403,7 +403,7 @@ func TestRecordRunKindStatusChargesOnce(t *testing.T) {
 }
 
 func TestRecordRunKindStatusStoresCheckResult(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	openDispatchedHeal(t, st, "P-001", state.StageCheck, "endpoint")
@@ -446,7 +446,7 @@ func TestRecordRunKindStatusMatchesOnlyAnUnansweredDispatch(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			st := openLadderStore(t)
+			st := openTestStore(t)
 			ctx := context.Background()
 
 			openDispatchedHeal(t, st, "P-001", state.StageInvestigate, "endpoint")
@@ -510,7 +510,7 @@ func healByID(t *testing.T, st *Store, id int64) state.Heal {
 }
 
 func TestRecordRunKindStatusAnswersTheNewestDispatch(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	older, newer := openOlderAndNewerDispatch(t, st)
@@ -529,7 +529,7 @@ func TestRecordRunKindStatusAnswersTheNewestDispatch(t *testing.T) {
 }
 
 func TestRecordRunKindStatusRepeatSkipsAnOlderOpenDispatch(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	older, newer := openOlderAndNewerDispatch(t, st)
@@ -549,7 +549,7 @@ func TestRecordRunKindStatusRepeatSkipsAnOlderOpenDispatch(t *testing.T) {
 }
 
 func TestRecordRunKindStatusOnParkedHealStillCharges(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	id := openDispatchedHeal(t, st, "P-001", state.StageParked, "endpoint")
@@ -574,7 +574,7 @@ func TestRecordRunKindStatusOnParkedHealStillCharges(t *testing.T) {
 }
 
 func TestRecordRunKindStatusCeilingCharge(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	openDispatchedHeal(t, st, "P-001", state.StageInvestigate, "claude_code")
@@ -597,7 +597,7 @@ func TestRecordRunKindStatusCeilingCharge(t *testing.T) {
 }
 
 func TestSpentSinceSumsOneMode(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	id := openDispatchedHeal(t, st, "P-001", state.StageInvestigate, "endpoint")
@@ -616,7 +616,7 @@ func TestSpentSinceSumsOneMode(t *testing.T) {
 }
 
 func TestRecordRunKindStatusStoresUnpricedOnTheRow(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	unpriced := openDispatchedHeal(t, st, "P-001", state.StageInvestigate, "endpoint")
@@ -652,7 +652,7 @@ func TestRecordRunKindStatusStoresUnpricedOnTheRow(t *testing.T) {
 }
 
 func TestChargeStoresUnpriced(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	rerun := openDispatchedHeal(t, st, "P-001", state.StageRerun, "endpoint")
@@ -672,7 +672,7 @@ func TestChargeStoresUnpriced(t *testing.T) {
 }
 
 func TestUnpricedSinceReadsOneModeFromSince(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	for i, row := range []struct {
@@ -761,7 +761,7 @@ func TestSentinelSpendGrowsUnpricedWithoutABump(t *testing.T) {
 }
 
 func TestHealedSinceCountsCards(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	settle := func(cardID string, started time.Time, stage string, at time.Time) {
@@ -787,7 +787,7 @@ func TestHealedSinceCountsCards(t *testing.T) {
 }
 
 func TestCardFindingsNewestHealFirst(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	var ids []int64
@@ -834,7 +834,7 @@ func TestCardFindingsNewestHealFirst(t *testing.T) {
 
 func TestRecordRunKindStatusStoresAnalyseAndGuidanceResults(t *testing.T) {
 	ctx := context.Background()
-	st := openLadderStore(t)
+	st := openTestStore(t)
 
 	at := runT0.Add(time.Minute)
 	open := func(cardID, kind string) {
@@ -967,7 +967,7 @@ func analysisRow(cardID, runID string, started time.Time) state.Heal {
 }
 
 func TestQueueAnalysisIsIdempotentPerRunID(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	require.NoError(t, st.OpenCardRun(ctx, "p", "P-001", "endpoint", runT0, state.LaunchFacts{Autonomous: true}))
@@ -996,7 +996,7 @@ func TestQueueAnalysisIsIdempotentPerRunID(t *testing.T) {
 }
 
 func TestUnqueuedRunsNeedAnIDAndNoQueueMark(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	for _, id := range []string{"P-001", "P-002", "P-003"} {
@@ -1021,7 +1021,7 @@ func TestUnqueuedRunsNeedAnIDAndNoQueueMark(t *testing.T) {
 }
 
 func TestCardAnalysesNewestFirst(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	for i, runID := range []string{"r1", "r2", "r3"} {
@@ -1042,7 +1042,7 @@ func TestCardAnalysesNewestFirst(t *testing.T) {
 }
 
 func TestCardHealsAndLatestHealsIgnoreAnalyses(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	parked := state.Heal{
@@ -1065,7 +1065,7 @@ func TestCardHealsAndLatestHealsIgnoreAnalyses(t *testing.T) {
 }
 
 func TestHealedSinceCountsHealsOnly(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	h := state.Heal{Kind: state.HealKindHeal, Project: "p", CardID: "P-001", RunStarted: runT0, Stage: state.StageRerun}
@@ -1086,7 +1086,7 @@ func TestHealedSinceCountsHealsOnly(t *testing.T) {
 }
 
 func TestRunHealIsTheRunsHeal(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	none, err := st.RunHeal(ctx, "p", "P-001", runT0)
@@ -1124,7 +1124,7 @@ func insertRow(t *testing.T, st *Store, h state.Heal) {
 }
 
 func TestEveryRowReaderReturnsOnlyItsKinds(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	// Each kind on its own card, one row open and one in a terminal stage, both
@@ -1296,7 +1296,7 @@ func TestSentinelHealsGrowAnalysisIndexWithoutABump(t *testing.T) {
 
 func TestFindingRouting(t *testing.T) {
 	ctx := context.Background()
-	st := openLadderStore(t)
+	st := openTestStore(t)
 
 	healID, err := st.OpenHeal(ctx, state.Heal{Kind: state.HealKindHeal, Project: "p", CardID: "P-001", RunStarted: runT0})
 	require.NoError(t, err)
@@ -1349,7 +1349,7 @@ func TestFindingRouting(t *testing.T) {
 
 func TestOpenRevisionIsOnePerProject(t *testing.T) {
 	ctx := context.Background()
-	st := openLadderStore(t)
+	st := openTestStore(t)
 
 	first, err := st.OpenRevision(ctx, "p", runT0)
 	require.NoError(t, err)
@@ -1384,7 +1384,7 @@ func TestOpenRevisionIsOnePerProject(t *testing.T) {
 
 func TestLastRefusedRevisionIsTheNewestSince(t *testing.T) {
 	ctx := context.Background()
-	st := openLadderStore(t)
+	st := openTestStore(t)
 
 	for i, r := range []struct{ project, stage string }{
 		{"p", state.StageRevisionRefused},
@@ -1415,7 +1415,7 @@ func TestLastRefusedRevisionIsTheNewestSince(t *testing.T) {
 
 func TestLastFailedAndLastRevisedRevision(t *testing.T) {
 	ctx := context.Background()
-	st := openLadderStore(t)
+	st := openTestStore(t)
 
 	for i, r := range []struct{ project, stage string }{
 		{"p", state.StageRevisionFailed},
@@ -1452,7 +1452,7 @@ func TestLastFailedAndLastRevisedRevision(t *testing.T) {
 
 func TestLastRevisionIsTheNewestWhateverItsStage(t *testing.T) {
 	ctx := context.Background()
-	st := openLadderStore(t)
+	st := openTestStore(t)
 
 	got, err := st.LastRevision(ctx, "p")
 	require.NoError(t, err)
@@ -1478,7 +1478,7 @@ func TestLastRevisionIsTheNewestWhateverItsStage(t *testing.T) {
 
 func TestFindingsReadsByIDWhateverTheState(t *testing.T) {
 	ctx := context.Background()
-	st := openLadderStore(t)
+	st := openTestStore(t)
 
 	healID, err := st.OpenHeal(ctx, state.Heal{Kind: state.HealKindHeal, Project: "p", CardID: "P-001", RunStarted: runT0})
 	require.NoError(t, err)
@@ -1509,7 +1509,7 @@ func TestFindingsReadsByIDWhateverTheState(t *testing.T) {
 
 func TestPendingFindingsAreTheProjectsPendingGuidanceOldestFirst(t *testing.T) {
 	ctx := context.Background()
-	st := openLadderStore(t)
+	st := openTestStore(t)
 
 	healID, err := st.OpenHeal(ctx, state.Heal{Kind: state.HealKindHeal, Project: "p", CardID: "P-001", RunStarted: runT0})
 	require.NoError(t, err)
@@ -1676,7 +1676,7 @@ func ids(heals []state.Heal) []int64 {
 
 func TestRerouteFindingMovesKindStateAndReasonTogether(t *testing.T) {
 	ctx := context.Background()
-	st := openLadderStore(t)
+	st := openTestStore(t)
 
 	healID, err := st.OpenHeal(ctx, state.Heal{Kind: state.HealKindHeal, Project: "p", CardID: "P-001", RunStarted: runT0})
 	require.NoError(t, err)
@@ -1715,7 +1715,7 @@ func TestRerouteFindingMovesKindStateAndReasonTogether(t *testing.T) {
 
 func TestCardFindingRecordsTheCardsProject(t *testing.T) {
 	ctx := context.Background()
-	st := openLadderStore(t)
+	st := openTestStore(t)
 
 	healID, err := st.OpenHeal(ctx, state.Heal{Kind: state.HealKindHeal, Project: "app", CardID: "APP-001", RunStarted: runT0})
 	require.NoError(t, err)
@@ -1752,7 +1752,7 @@ func TestCardFindingRecordsTheCardsProject(t *testing.T) {
 
 func TestCardedSinceCountsARowWithoutAnOutputProjectByItsOwn(t *testing.T) {
 	ctx := context.Background()
-	st := openLadderStore(t)
+	st := openTestStore(t)
 
 	healID, err := st.OpenHeal(ctx, state.Heal{Kind: state.HealKindHeal, Project: "p", CardID: "P-001", RunStarted: runT0})
 	require.NoError(t, err)
@@ -1773,7 +1773,7 @@ func TestCardedSinceCountsARowWithoutAnOutputProjectByItsOwn(t *testing.T) {
 
 func TestHeldFindingsAreHeldEcosystemOldestFirst(t *testing.T) {
 	ctx := context.Background()
-	st := openLadderStore(t)
+	st := openTestStore(t)
 
 	healID, err := st.OpenHeal(ctx, state.Heal{Kind: state.HealKindHeal, Project: "p", CardID: "P-001", RunStarted: runT0})
 	require.NoError(t, err)

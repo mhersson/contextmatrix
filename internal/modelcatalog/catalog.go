@@ -22,10 +22,10 @@ import (
 // (a 30s catalog request plus the aaFetchBudget-bounded AA fetch) per call.
 const refreshFailureCooldown = 60 * time.Second
 
-// CandidateProvenance is where a candidate's inputs came from, for the admin
-// selector views: PriceSource is gateway, aa or none; ScoredFrom
-// is the AA slug an automatic join scored the priors from, empty for a
-// model_priors entry and for a served candidate on the OpenRouter leg.
+// CandidateProvenance is where a candidate's inputs came from: PriceSource is
+// gateway, aa or none; ScoredFrom is the AA slug an automatic join scored the
+// priors from, empty for a model_priors entry and for a served candidate on
+// the OpenRouter leg.
 type CandidateProvenance struct {
 	PriceSource string
 	ScoredFrom  string
@@ -93,8 +93,7 @@ type Builder struct {
 	names     map[string]string
 	snapshots map[string]string
 	// provenance is where each candidate's price and priors came from, keyed
-	// by slug, for the admin selector views. Guarded by mu; rebuilt with
-	// cached on every successful refresh.
+	// by slug. Guarded by mu; rebuilt with cached on every successful refresh.
 	provenance map[string]CandidateProvenance
 	// stats describes the AA snapshot behind cached. Guarded by mu; set
 	// wherever provenance is.
@@ -207,8 +206,8 @@ func (b *Builder) refreshIfStaleLocked(ctx context.Context) {
 // only if no successful build has ever happened).
 //
 // A nil receiver yields nil (no candidates) without panicking - this handles
-// the typed-nil-interface case where a nil *Builder is boxed into a
-// catalogProvider interface value before the caller's nil check runs.
+// the typed-nil-interface case where a nil *Builder is boxed into an
+// interface value before the caller's nil check runs.
 func (b *Builder) Candidates(ctx context.Context) []protocol.CandidateModel {
 	if b == nil {
 		return nil
