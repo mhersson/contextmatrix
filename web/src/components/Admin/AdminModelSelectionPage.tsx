@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { KeyboardEvent } from 'react';
 import { api } from '../../api/client';
 import { useAdminResource } from '../../hooks/useAdminResource';
@@ -8,7 +9,7 @@ import { useLLMChannel } from '../../hooks/useLLMChannel';
 import { useModelRows } from '../../hooks/useModelRows';
 import { errorMessage } from '../../lib/errors';
 import { channelLabel } from '../../lib/llmChannel';
-import { channelDefaultModel, hasNoRows, isSingleModelRow, MAX_ROW_MODELS, ROLE_TITLES } from '../../lib/modelRows';
+import { channelDefaultModel, hasNoRows, isSingleModelRow, MAX_ROW_MODELS, ROLE_TITLES, roleTitleId } from '../../lib/modelRows';
 import { MODEL_ROLES } from '../../types';
 import type { ChannelModel, LLMChannel, LLMChannelView, ModelBlacklist, ModelRole } from '../../types';
 import { ConfirmModal } from '../ConfirmModal/ConfirmModal';
@@ -22,6 +23,7 @@ const EMPTY_BLACKLIST: ModelBlacklist = { models: [] };
 const fetchBlacklist = () => api.adminModelBlacklist();
 
 const BLACKLIST_PICKER = 'endpoint:blacklist';
+const BLACKLIST_TITLE_ID = 'ms-blacklist-title';
 
 const ROW_FULL_REASON = `A row holds at most ${MAX_ROW_MODELS} models.`;
 
@@ -107,12 +109,39 @@ export function AdminModelSelectionPage() {
     tabRefs.current.get(channel)?.focus();
   };
 
+  /** Focuses the channel's tab, unless another tab was picked meanwhile. */
+  const focusTab = (channel: LLMChannel) => {
+    const tab = tabRefs.current.get(channel);
+    if (tab?.getAttribute('aria-selected') === 'true') tab.focus();
+  };
+
+  // Save is disabled while its PUT runs and once the channel is clean, and Discard unmounts: the tab takes focus.
+  const saveChannel = async (channel: LLMChannel) => {
+    await drafts.save(channel);
+    // Only when the Save button's focus went nowhere: focus moved during the PUT stays where the operator put it.
+    const active = document.activeElement;
+    if (active === null || active === document.body || active.closest('.ms-save')) focusTab(channel);
+  };
+
+  const discardChannel = (channel: LLMChannel) => {
+    drafts.discard(channel);
+    focusTab(channel);
+  };
+
   // The one-model slot's pick replaces its model, so its row never holds two.
   const pickModel = (channel: LLMChannel, role: ModelRole, id: string) => {
     const models = drafts.rowsFor(channel)[role]?.models ?? [];
     setOpenPicker(null);
     if (models.includes(id)) return;
-    drafts.setModels(channel, role, isSingleModelRow(channel, role) ? [id] : [...models, id]);
+    const next = isSingleModelRow(channel, role) ? [id] : [...models, id];
+    if (next.length < MAX_ROW_MODELS) {
+      drafts.setModels(channel, role, next);
+      return;
+    }
+    // The pick disables the Add button that has focus, so the new entry's remove button takes it.
+    flushSync(() => drafts.setModels(channel, role, next));
+    const removes = document.getElementById(roleTitleId(channel, role))?.closest('section')?.querySelectorAll<HTMLButtonElement>('.ms-icon-btn--remove');
+    removes?.[removes.length - 1]?.focus();
   };
 
   const addControl = (channel: LLMChannel, role: ModelRole) => {
@@ -209,9 +238,19 @@ export function AdminModelSelectionPage() {
     const slug = delistSlug;
     setDelistSlug(null);
     if (!slug) return;
-    await blacklist.act(() => api.adminDelistModel(slug), 'Failed to delist model.');
+    blacklist.setActionError(null);
+    try {
+      await api.adminDelistModel(slug);
+    } catch (err) {
+      blacklist.setActionError(errorMessage(err, 'Failed to delist model.'));
+      return;
+    }
+    // The dialog gave focus back to the row's Delist button, which the refetch removes.
+    const title = document.getElementById(BLACKLIST_TITLE_ID);
+    (title?.closest('section')?.querySelector<HTMLButtonElement>('.ms-add button:not(:disabled)') ?? title)?.focus();
     // The endpoint list carries the blacklist flags.
     refreshEndpointModels();
+    await blacklist.refetch();
   };
 
   return (
@@ -307,8 +346,8 @@ export function AdminModelSelectionPage() {
                   channel={selected}
                   label={label(selected)}
                   error={drafts.saveErrors[selected] ?? null}
-                  onDiscard={() => drafts.discard(selected)}
-                  onSave={() => void drafts.save(selected)}
+                  onDiscard={() => discardChannel(selected)}
+                  onSave={() => void saveChannel(selected)}
                 />
               </div>
 
@@ -356,6 +395,7 @@ export function AdminModelSelectionPage() {
                     onDelist={setDelistSlug}
                     addControl={blacklistControl}
                     channelLabel={label('endpoint')}
+                    titleId={BLACKLIST_TITLE_ID}
                   />
                 </>
               )}

@@ -1050,23 +1050,25 @@ Card triggers do not carry these rows; [model selection](model-selection.md)
 describes how a run's models are picked.
 
 - **Channel tabs.** One tab per channel the agent backend can run on, as the
-  rows response's `channels` lists them; when it lists none, or the rows cannot
-  be loaded, the channels the LLM channel view says are configured. With none
-  at all the page says no LLM channel is configured for the agent backend. An
-  install with one channel shows one tab. The endpoint tab carries the channel's label: "OpenRouter" on an
-  `openrouter` endpoint, "Endpoint" otherwise. The page opens on the active
-  LLM channel, whose tab carries an `active` mark; the arrow keys, `Home` and
-  `End` move between tabs. A note under the tabs says card runs use the
-  channel now, or, on the other tab when the channel can be switched, names
-  the channel to switch to.
+  rows response's `channels` lists them; when it lists none, or the rows
+  cannot be loaded, the channels the LLM channel view says are configured.
+  With none at all the page says no LLM channel is configured for the agent
+  backend. An install with one channel shows one tab. The endpoint tab carries
+  the channel's label: "OpenRouter" on an `openrouter` endpoint, "Endpoint"
+  otherwise. The page opens on the active LLM channel, whose tab carries an
+  `active` mark; the arrow keys, `Home` and `End` move between tabs. A note
+  under the tabs says card runs use the channel now, or, on the other tab when
+  the channel can be switched, names the channel to switch to.
 - **Saving.** Each channel keeps its own draft across tab switches, and a tab
   with unsaved edits carries a yellow dot. The status pill says whether the
   channel has unsaved changes, saved rows or none, and for none whether a
   channel default is set. **Discard** drops the selected channel's draft;
   its Save button (**Save OpenRouter rows**, for example) sends one
   `PUT /api/admin/model-rows/{channel}` for that channel and leaves the other
-  channel's draft alone. A rejected save
-  keeps the draft and shows the server's details beside the button.
+  channel's draft alone. A rejected save keeps the draft and shows the
+  server's details beside the button until the channel is saved, discarded
+  or edited back to its saved rows. After Discard, and after Save unless focus
+  was moved elsewhere while it ran, focus moves to the channel's tab.
 - **Role panels.** Orchestrator, coder and reviewer, each with a sentence on
   how its order is read, what the role is used for, and its models with their
   positions. On the endpoint tab each model shows its context window and
@@ -1095,19 +1097,20 @@ describes how a run's models are picked.
   (one at a time on the page). Typing filters it and the arrow keys move the
   highlight; Enter adds the highlighted model and a click the clicked one, at
   the end of the row as an unsaved edit. Escape, a click outside or moving
-  focus away closes it. On the endpoint tab it lists the tool-capable models on the gateway's
-  list, by ID, with context window and price. On the Claude Code tab it lists
-  the four aliases (`opus`, `sonnet`, `haiku`, `fable`); text starting with
-  `claude-` or `anthropic/claude-` also offers that exact version in the form
-  it is stored: `anthropic/` and anything from a `:` dropped and dots turned
-  into hyphens, so `claude-sonnet-5.5` is added as `claude-sonnet-5-5`. An
-  incomplete ID, or one not made of lowercase letters, digits and hyphens,
-  gets a message and nothing to add; a well-formed ID is not checked against
-  Claude Code. Models already in the row, and on the endpoint tab models on
-  the blacklist (with its reason), are listed but cannot be added: the
-  highlight still reaches them, and Enter says why. The endpoint tab's Add
-  buttons wait for the gateway's model list and the blacklist to load. A row
-  holds at most 20 models: at 20 its Add button is disabled and says why.
+  focus away closes it. On the endpoint tab it lists the tool-capable models
+  on the gateway's list, by ID, with context window and price. On the Claude
+  Code tab it lists the four aliases (`opus`, `sonnet`, `haiku`, `fable`);
+  text starting with `claude-` or `anthropic/claude-` also offers that exact
+  version in the form it is stored: `anthropic/` and anything from a `:`
+  dropped and dots turned into hyphens, so `claude-sonnet-5.5` is added as
+  `claude-sonnet-5-5`. An incomplete ID, or one not made of lowercase letters,
+  digits and hyphens, gets a message and nothing to add; a well-formed ID is
+  not checked against Claude Code. Models already in the row, and on the
+  endpoint tab models on the blacklist (with its reason), are listed but
+  cannot be added: the highlight still reaches them, and Enter says why. The
+  endpoint tab's Add buttons wait for the gateway's model list and the
+  blacklist to load. A row holds at most 20 models: at 20 its Add button is
+  disabled and says why, and focus moves to the new entry's remove button.
 - **Reordering.** Each entry of a row has a grip; the Claude Code
   orchestrator slot, which holds one model, has none. Drag the grip with the
   pointer (a 5 px move starts the drag; on a touch screen, press and hold),
@@ -1153,7 +1156,9 @@ describes how a run's models are picked.
   gateway's model list and the blacklist to load. **Delist** asks for
   confirmation, then removes the entry
   (`DELETE /api/admin/model-blacklist/{slug}`), so the model can be added to
-  rows again. Either change refreshes the endpoint model list.
+  rows again, and focus moves to **+ Blacklist a model** (to the panel title
+  while that button is disabled). Either change refreshes the endpoint model
+  list.
 
 ## Keyboard shortcuts
 

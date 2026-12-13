@@ -10,13 +10,15 @@ interface ModelBlacklistTableProps {
   addControl: ReactNode;
   /** The endpoint channel's label, the one channel the blacklist applies to. */
   channelLabel: string;
+  /** The panel title's id; the title takes focus when the add control cannot. */
+  titleId: string;
 }
 
 function fmtSeen(ts: number): string {
   return ts > 0 ? new Date(ts * 1000).toLocaleString() : ' - ';
 }
 
-export function ModelBlacklistTable({ models, loading, error, onDelist, addControl, channelLabel }: ModelBlacklistTableProps) {
+export function ModelBlacklistTable({ models, loading, error, onDelist, addControl, channelLabel, titleId }: ModelBlacklistTableProps) {
   const meta = loading
     ? 'loading'
     : error
@@ -28,7 +30,9 @@ export function ModelBlacklistTable({ models, loading, error, onDelist, addContr
   return (
     <section className="apd-panel ms-bl" style={{ '--apd-acc': 'var(--red)' } as CSSProperties}>
       <div className="apd-panel-head">
-        <h2 className="apd-panel-title">Blacklisted models</h2>
+        <h2 className="apd-panel-title" id={titleId} tabIndex={-1}>
+          Blacklisted models
+        </h2>
         <span className="apd-panel-meta">{meta}</span>
       </div>
       <div className="apd-panel-body">

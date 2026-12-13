@@ -20,6 +20,11 @@ export function effortDefaultLabel(defaults: ModelRowsDefaults): string {
   return defaults.claude_code.effort ? `Channel default (${defaults.claude_code.effort})` : "Channel default (Claude Code's own)";
 }
 
+/** The id of a role panel's title, which also takes focus when nothing in the panel can. */
+export function roleTitleId(channel: LLMChannel, role: ModelRole): string {
+  return `ms-role-${channel}-${role}`;
+}
+
 /** The Claude Code orchestrator row holds exactly one model. */
 export function isSingleModelRow(channel: LLMChannel, role: ModelRole): boolean {
   return channel === 'claude_code' && role === 'orchestrator';

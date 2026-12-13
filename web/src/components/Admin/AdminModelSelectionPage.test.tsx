@@ -479,6 +479,92 @@ describe('AdminModelSelectionPage - drafts', () => {
   });
 });
 
+describe('AdminModelSelectionPage - focus after Save and Discard', () => {
+  const saveButton = () => screen.getByRole('button', { name: 'Save OpenRouter rows' });
+
+  it('a save moves focus to the channel tab, whether it succeeds or fails', async () => {
+    mocks.putModelRows
+      .mockRejectedValueOnce({ code: 'VALIDATION_ERROR', error: 'invalid model rows', details: 'coder: "x/gone" is not on the gateway list' })
+      .mockResolvedValueOnce(rowsResponse());
+    await renderLoaded();
+    edit('endpoint', 'coder', ['x/gone']);
+
+    saveButton().focus();
+    fireEvent.click(saveButton());
+    await screen.findByRole('alert');
+    expect(tab('OpenRouter')).toHaveFocus();
+
+    edit('endpoint', 'coder', ['openai/gpt-5.5']);
+    saveButton().focus();
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(status()).toHaveAttribute('data-state', 'saved'));
+    expect(tab('OpenRouter')).toHaveFocus();
+  });
+
+  it('a save leaves focus alone when another tab was picked while it ran', async () => {
+    let answer!: (r: ModelRowsResponse) => void;
+    mocks.putModelRows.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await renderLoaded();
+    edit('endpoint', 'coder', ['openai/gpt-5.5']);
+    fireEvent.click(saveButton());
+
+    fireEvent.click(tab('Claude Code'));
+    tab('Claude Code').focus();
+    await act(async () => answer(rowsResponse()));
+
+    expect(tab('Claude Code')).toHaveFocus();
+  });
+
+  it('a save leaves focus where the operator moved it while the PUT ran, an open picker included', async () => {
+    let answer!: (r: ModelRowsResponse) => void;
+    mocks.putModelRows.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await renderLoaded();
+    await waitFor(() => expect(within(region('Reviewer')).getByRole('button', { name: 'Add a model to Reviewer' })).toBeEnabled());
+
+    edit('endpoint', 'coder', ['openai/gpt-5.5']);
+    saveButton().focus();
+    fireEvent.click(saveButton());
+    const remove = within(region('Reviewer')).getByRole('button', { name: 'Remove openai/gpt-5.5 from Reviewer' });
+    remove.focus();
+    await act(async () => answer(rowsResponse()));
+    expect(remove).toHaveFocus();
+
+    edit('endpoint', 'coder', ['deepseek/deepseek-v4-flash']);
+    saveButton().focus();
+    fireEvent.click(saveButton());
+    fireEvent.click(within(region('Reviewer')).getByRole('button', { name: 'Add a model to Reviewer' }));
+    const input = screen.getByRole('combobox', { name: 'Search models' });
+    expect(input).toHaveFocus();
+    await act(async () => answer(rowsResponse()));
+    expect(screen.getByRole('dialog', { name: 'Add a model to Reviewer' })).toBeInTheDocument();
+    expect(input).toHaveFocus();
+  });
+
+  it('Discard moves focus to the channel tab', async () => {
+    await renderLoaded();
+    edit('endpoint', 'coder', ['openai/gpt-5.5']);
+    const discard = screen.getByRole('button', { name: 'Discard' });
+    discard.focus();
+    fireEvent.click(discard);
+
+    expect(screen.queryByRole('button', { name: 'Discard' })).not.toBeInTheDocument();
+    expect(tab('OpenRouter')).toHaveFocus();
+  });
+
+  it('a save error leaves with its draft: undoing the edit clears the alert', async () => {
+    mocks.putModelRows.mockRejectedValue({ code: 'VALIDATION_ERROR', error: 'invalid model rows', details: 'coder: "x/gone" is not on the gateway list' });
+    await renderLoaded();
+    edit('endpoint', 'coder', ['deepseek/deepseek-v4-flash', 'openrouter/pareto-code', 'x/not-listed', 'x/gone']);
+    fireEvent.click(saveButton());
+    await screen.findByRole('alert');
+
+    edit('endpoint', 'coder', ['deepseek/deepseek-v4-flash', 'openrouter/pareto-code', 'x/not-listed']);
+
+    expect(status()).toHaveAttribute('data-state', 'saved');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
 describe('AdminModelSelectionPage - role panels', () => {
   it('renders the three roles in order with their models and positions', async () => {
     await renderLoaded();
@@ -729,6 +815,8 @@ describe('AdminModelSelectionPage - row length cap', () => {
     expect(draftModels('endpoint', 'coder')).toEqual([...ids(MAX_ROW_MODELS - 1), 'openai/gpt-5.5']);
     expect(addButton('Coder')).toBeDisabled();
     expect(reasonOf(addButton('Coder'))).toHaveClass('ms-add-reason');
+    // The disabled Add button cannot keep focus: the new entry's remove button takes it.
+    expect(within(region('Coder')).getByRole('button', { name: 'Remove openai/gpt-5.5 from Coder' })).toHaveFocus();
   });
 
   it("the gateway list's reason wins over the full row's while the list is unavailable", async () => {
@@ -764,6 +852,49 @@ describe('AdminModelSelectionPage - row length cap', () => {
     expect(addButton('Coder')).toBeDisabled();
     expect(reasonOf(addButton('Coder'))).toHaveClass('ms-add-reason');
     expect(within(region('Orchestrator')).getByRole('button', { name: 'Change the Orchestrator model' })).toBeEnabled();
+  });
+});
+
+describe('AdminModelSelectionPage - the endpoint list loading', () => {
+  const addButton = (role: string) => within(region(role)).getByRole('button', { name: `Add a model to ${role}` });
+
+  it('while the list loads, every endpoint Add and the Blacklist button are disabled with no reason, and no list notice shows', async () => {
+    mocks.getChannelModels.mockReturnValue(new Promise(() => {}));
+    mocks.adminModelBlacklist.mockResolvedValue({ models: [blacklistEntry()] });
+    await renderLoaded();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Delist moonshotai/kimi-k3' })).toBeInTheDocument());
+
+    const buttons = [...['Orchestrator', 'Coder', 'Reviewer'].map(addButton), screen.getByRole('button', { name: 'Blacklist a model' })];
+    for (const b of buttons) {
+      expect(b).toBeDisabled();
+      expect(b).not.toHaveAttribute('aria-describedby');
+    }
+    expect(listNotice()).toBeNull();
+  });
+
+  it("a full Claude Code row never gives the gateway list's reason, even while that list is down", async () => {
+    mocks.getChannelModels.mockResolvedValue(endpointList(false));
+    await renderLoaded();
+    await waitFor(() => expect(listNotice()).not.toBeNull());
+    const listReason = document.getElementById(addButton('Coder').getAttribute('aria-describedby') ?? '')?.textContent;
+    expect(listReason).toBeTruthy();
+
+    fireEvent.click(tab('Claude Code'));
+    edit('claude_code', 'coder', Array.from({ length: MAX_ROW_MODELS }, (_, i) => `claude-m-${i}`));
+
+    const ccReason = document.getElementById(addButton('Coder').getAttribute('aria-describedby') ?? '');
+    expect(ccReason).toHaveClass('ms-add-reason');
+    expect(ccReason?.textContent).not.toBe(listReason);
+  });
+
+  it('an install whose only channel is Claude Code never asks for the endpoint list', async () => {
+    mocks.getModelRows.mockResolvedValue(rowsResponse({ channels: ['claude_code'] }));
+    channel.view = channelView('claude_code', { endpoint: null, switchable: false });
+    await renderLoaded();
+    await waitFor(() => expect(mocks.adminModelBlacklist).toHaveBeenCalled());
+
+    expect(panelChannel()).toBe('claude_code');
+    expect(mocks.getChannelModels).not.toHaveBeenCalledWith('endpoint');
   });
 });
 
@@ -1482,6 +1613,37 @@ describe('AdminModelSelectionPage - blacklist', () => {
     await waitFor(() => expect(mocks.getChannelModels).toHaveBeenCalledTimes(2));
   });
 
+  it('a confirmed delist moves focus to the Blacklist button', async () => {
+    mocks.adminModelBlacklist.mockResolvedValueOnce({ models: [blacklistEntry()] }).mockResolvedValue({ models: [] });
+    mocks.adminDelistModel.mockResolvedValue({ deleted: 'moonshotai/kimi-k3' });
+    await renderLoaded();
+    await waitFor(() => expect(blacklistButton()).toBeEnabled());
+    const delist = screen.getByRole('button', { name: 'Delist moonshotai/kimi-k3' });
+    delist.focus();
+    fireEvent.click(delist);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /delist/i }));
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Delist moonshotai/kimi-k3' })).not.toBeInTheDocument());
+    expect(blacklistButton()).toHaveFocus();
+  });
+
+  it('with the list down, a confirmed delist focuses the blacklist panel title', async () => {
+    mocks.getChannelModels.mockResolvedValue(endpointList(false));
+    mocks.adminModelBlacklist.mockResolvedValueOnce({ models: [blacklistEntry()] }).mockResolvedValue({ models: [] });
+    mocks.adminDelistModel.mockResolvedValue({ deleted: 'moonshotai/kimi-k3' });
+    await renderLoaded();
+    await waitFor(() => expect(listNotice()).not.toBeNull());
+    const delist = await screen.findByRole('button', { name: 'Delist moonshotai/kimi-k3' });
+    delist.focus();
+    fireEvent.click(delist);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /delist/i }));
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Delist moonshotai/kimi-k3' })).not.toBeInTheDocument());
+    expect(blacklistButton()).toBeDisabled();
+    expect(document.activeElement).toHaveClass('apd-panel-title');
+    expect(document.activeElement?.closest('section')).toHaveClass('ms-bl');
+  });
+
   it('cancelling the delist dialog does not delete', async () => {
     mocks.adminModelBlacklist.mockResolvedValue({ models: [blacklistEntry()] });
     render(<AdminModelSelectionPage />);
@@ -1502,6 +1664,7 @@ describe('AdminModelSelectionPage - blacklist', () => {
     render(<AdminModelSelectionPage />);
 
     await waitFor(() => expect(screen.getByText('moonshotai/kimi-k3')).toBeInTheDocument());
+    await waitFor(() => expect(mocks.getChannelModels).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole('button', { name: 'Delist moonshotai/kimi-k3' }));
 
     const dialog = await screen.findByRole('dialog');
@@ -1510,5 +1673,8 @@ describe('AdminModelSelectionPage - blacklist', () => {
     await waitFor(() => expect(mocks.adminDelistModel).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(/failed to delete blacklist entry/i)).toBeInTheDocument();
     expect(screen.getByText('moonshotai/kimi-k3')).toBeInTheDocument();
+    // A refused delist changes nothing to read again.
+    expect(mocks.getChannelModels).toHaveBeenCalledOnce();
+    expect(mocks.adminModelBlacklist).toHaveBeenCalledOnce();
   });
 });

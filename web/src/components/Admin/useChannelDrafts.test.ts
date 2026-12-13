@@ -164,6 +164,35 @@ describe('useChannelDrafts', () => {
     expect(result.current.drafts.saveErrors).toEqual({});
   });
 
+  it('a save error goes with its draft when an edit brings the draft back to the saved rows', async () => {
+    putModelRows.mockRejectedValue({ code: 'VALIDATION_ERROR', error: 'invalid model rows', details: 'coder: "x/gone" is not on the gateway list' });
+    const { result } = renderHook(() => useHarness(response()));
+    act(() => result.current.drafts.setModels('endpoint', 'coder', ['a/one', 'b/two', 'x/gone']));
+    await act(() => result.current.drafts.save('endpoint'));
+    expect(result.current.drafts.saveErrors.endpoint).toBeDefined();
+
+    act(() => result.current.drafts.setModels('endpoint', 'coder', ['a/one', 'b/two']));
+    expect(result.current.drafts.isDirty('endpoint')).toBe(false);
+    expect(result.current.drafts.saveErrors).toEqual({});
+
+    // A new draft starts without the old error.
+    act(() => result.current.drafts.setModels('endpoint', 'coder', ['b/two']));
+    expect(result.current.drafts.saveErrors).toEqual({});
+  });
+
+  it('a successful save clears the channel error', async () => {
+    putModelRows.mockRejectedValueOnce({ code: 'VALIDATION_ERROR', error: 'invalid model rows', details: 'coder detail' }).mockResolvedValueOnce(response());
+    const { result } = renderHook(() => useHarness(response()));
+    act(() => result.current.drafts.setModels('endpoint', 'coder', ['x/gone']));
+    await act(() => result.current.drafts.save('endpoint'));
+    expect(result.current.drafts.saveErrors.endpoint).toBeDefined();
+
+    act(() => result.current.drafts.setModels('endpoint', 'coder', ['b/two']));
+    await act(() => result.current.drafts.save('endpoint'));
+    expect(result.current.drafts.isDirty('endpoint')).toBe(false);
+    expect(result.current.drafts.saveErrors).toEqual({});
+  });
+
   it("keeps each channel's save error through the other channel's saves", async () => {
     putModelRows
       .mockRejectedValueOnce({ code: 'VALIDATION_ERROR', error: 'invalid model rows', details: 'endpoint detail' })

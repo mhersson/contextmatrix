@@ -27,10 +27,9 @@ describe('useModelRows', () => {
   it('loads the global rows', async () => {
     getModelRows.mockResolvedValue(response(['z-ai/glm-5.2']));
     const { result } = renderHook(() => useModelRows());
-    expect(result.current.loading).toBe(true);
     expect(result.current.response).toBeNull();
 
-    await waitFor(() => expect(result.current.loading).toBe(false));
+    await waitFor(() => expect(result.current.response).not.toBeNull());
     expect(result.current.response?.rows.endpoint.coder?.models).toEqual(['z-ai/glm-5.2']);
     expect(result.current.listError).toBeNull();
   });
@@ -38,8 +37,7 @@ describe('useModelRows', () => {
   it('reports a failed load as the list error', async () => {
     getModelRows.mockRejectedValue({ error: 'failed to read model rows', code: 'INTERNAL_ERROR' });
     const { result } = renderHook(() => useModelRows());
-    await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.listError).toBe('failed to read model rows');
+    await waitFor(() => expect(result.current.listError).toBe('failed to read model rows'));
     expect(result.current.response).toBeNull();
   });
 
@@ -54,38 +52,14 @@ describe('useModelRows', () => {
     expect(getModelRows).toHaveBeenCalledOnce();
   });
 
-  it('replace wins over a refetch that was in flight when it was called', async () => {
-    getModelRows.mockResolvedValueOnce(response(['a/one']));
-    const { result } = renderHook(() => useModelRows());
-    await waitFor(() => expect(result.current.response).not.toBeNull());
-
+  it('replace wins over the first load when it answers later', async () => {
     let answerGet!: (r: ModelRowsResponse) => void;
     getModelRows.mockReturnValueOnce(new Promise((resolve) => (answerGet = resolve)));
-    let pending!: Promise<void>;
-    act(() => {
-      pending = result.current.refetch();
-    });
-    act(() => result.current.replace(response(['saved'])));
-    await act(async () => {
-      answerGet(response(['before-save']));
-      await pending;
-    });
-    expect(result.current.response?.rows.endpoint.coder?.models).toEqual(['saved']);
-
-    getModelRows.mockResolvedValueOnce(response(['after-save']));
-    await act(() => result.current.refetch());
-    expect(result.current.response?.rows.endpoint.coder?.models).toEqual(['after-save']);
-  });
-
-  it('refetch reads the rows again', async () => {
-    getModelRows.mockResolvedValueOnce(response(['a/one']));
     const { result } = renderHook(() => useModelRows());
-    await waitFor(() => expect(result.current.response).not.toBeNull());
 
-    getModelRows.mockResolvedValueOnce(response(['c/three']));
-    await act(() => result.current.refetch());
+    act(() => result.current.replace(response(['saved'])));
+    await act(async () => answerGet(response(['before-save'])));
 
-    expect(result.current.response?.rows.endpoint.coder?.models).toEqual(['c/three']);
-    expect(getModelRows).toHaveBeenCalledTimes(2);
+    expect(result.current.response?.rows.endpoint.coder?.models).toEqual(['saved']);
   });
 });

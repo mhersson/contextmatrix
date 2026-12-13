@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { channelDefaultModel, effortDefaultLabel, isSingleModelRow, ROLE_TITLES } from '../../lib/modelRows';
+import { channelDefaultModel, effortDefaultLabel, isSingleModelRow, ROLE_TITLES, roleTitleId } from '../../lib/modelRows';
 import { EFFORTS } from '../../types';
 import type { ChannelModel, Effort, LLMChannel, ModelRole, ModelRowsDefaults } from '../../types';
 import { ModelRowList } from './ModelRowList';
@@ -127,7 +127,7 @@ export function ModelRolePanel({
   const copy = ROLE_COPY[role];
   const title = ROLE_TITLES[role];
   const single = isSingleModelRow(channel, role);
-  const titleId = `ms-role-${channel}-${role}`;
+  const titleId = roleTitleId(channel, role);
   const n = models.length;
   const defaultModel = channelDefaultModel(defaults, channel);
   const noun = single ? 'No model' : 'No models';

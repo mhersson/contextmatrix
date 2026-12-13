@@ -27,7 +27,7 @@ export interface ChannelDrafts {
   save: (channel: LLMChannel) => Promise<void>;
   /** The channel whose PUT is in flight. */
   saving: LLMChannel | null;
-  /** Each channel's last failed save, kept until that channel is saved again or discarded. */
+  /** Each channel's last failed save, kept while the channel has a draft and until it is saved again. */
   saveErrors: PerChannel<string>;
 }
 
@@ -40,6 +40,10 @@ export function useChannelDrafts(saved: ModelRowsResponse | null, onSaved: (resp
   const [drafts, setDrafts] = useState<PerChannel<ChannelRows>>({});
   const [saving, setSaving] = useState<LLMChannel | null>(null);
   const [saveErrors, setSaveErrors] = useState<PerChannel<string>>({});
+
+  // A draft gone back to the saved rows takes its save error with it.
+  const orphaned = (Object.keys(saveErrors) as LLMChannel[]).filter((channel) => drafts[channel] === undefined);
+  if (orphaned.length > 0) setSaveErrors((e) => orphaned.reduce(without, e));
 
   const savedRows = useCallback((channel: LLMChannel): ChannelRows => saved?.rows[channel] ?? {}, [saved]);
 
