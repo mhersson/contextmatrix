@@ -340,6 +340,110 @@ describe('AdminModelSelectionPage - status and Save', () => {
   });
 });
 
+describe('AdminModelSelectionPage - the status pill on the inactive channel', () => {
+  // The pill's run-time clause follows a middle dot.
+  const RUN_CLAUSE = '·';
+
+  /** Makes Claude Code the active channel, keeping the picked tab. */
+  function activateClaudeCode(rerender: ReturnType<typeof render>['rerender']) {
+    channel.view = channelView('claude_code');
+    rerender(<AdminModelSelectionPage />);
+    expect(tab('Claude Code').querySelector('.ms-active-mark')).not.toBeNull();
+  }
+
+  it('saved: the inactive tab reads otherwise, and as the active tab once its channel is active', async () => {
+    const { rerender } = await renderLoaded();
+    const activeSaved = status().textContent;
+
+    fireEvent.click(tab('Claude Code'));
+    expect(status()).toHaveAttribute('data-state', 'saved');
+    expect(status().textContent).not.toBe(activeSaved);
+
+    activateClaudeCode(rerender);
+    expect(status()).toHaveAttribute('data-state', 'saved');
+    expect(status().textContent).toBe(activeSaved);
+  });
+
+  it('unsaved: only the active tab says what the next run uses', async () => {
+    const { rerender } = await renderLoaded();
+    edit('claude_code', 'coder', ['fable']);
+    fireEvent.click(tab('Claude Code'));
+    expect(status()).toHaveAttribute('data-state', 'unsaved');
+    expect(status()).not.toHaveTextContent(RUN_CLAUSE);
+
+    activateClaudeCode(rerender);
+    expect(status()).toHaveAttribute('data-state', 'unsaved');
+    expect(status()).toHaveTextContent(RUN_CLAUSE);
+  });
+
+  it.each([
+    ['empty-default', 'claude-sonnet-5-5'],
+    ['empty-agent-default', ''],
+  ])('%s: only the active tab says what runs', async (state, defaultModel) => {
+    const res = rowsResponse();
+    res.rows.claude_code = {};
+    res.defaults.claude_code.model = defaultModel;
+    mocks.getModelRows.mockResolvedValue(res);
+    const { rerender } = await renderLoaded();
+    fireEvent.click(tab('Claude Code'));
+    expect(status()).toHaveAttribute('data-state', state);
+    expect(status()).not.toHaveTextContent(RUN_CLAUSE);
+
+    activateClaudeCode(rerender);
+    expect(status()).toHaveAttribute('data-state', state);
+    expect(status()).toHaveTextContent(RUN_CLAUSE);
+  });
+});
+
+describe('AdminModelSelectionPage - the active channel: mark, note and pill agree', () => {
+  const note = () => screen.getByRole('tabpanel').querySelector('.ms-channel-note');
+  const markedTabs = () => screen.queryAllByRole('tab').filter((t) => t.querySelector('.ms-active-mark'));
+
+  /** The saved pill's text on the active tab of the default two-channel install. */
+  async function activeSavedText() {
+    const { unmount } = await renderLoaded();
+    const text = status().textContent;
+    unmount();
+    return text;
+  }
+
+  it('one listed channel is active in all three, before the view answers and while the mode names another channel', async () => {
+    const activeSaved = await activeSavedText();
+    mocks.getModelRows.mockResolvedValue(rowsResponse({ channels: ['endpoint'] }));
+    channel.view = null;
+    const { rerender } = await renderLoaded();
+    expect(markedTabs()).toEqual([tab('Endpoint')]);
+    expect(note()?.querySelector('.ms-dot--on')).not.toBeNull();
+    expect(status().textContent).toBe(activeSaved);
+
+    // Claude Code can be the mode for chats while the agent runs on the endpoint.
+    channel.view = channelView('claude_code');
+    rerender(<AdminModelSelectionPage />);
+    expect(markedTabs()).toEqual([tab('OpenRouter')]);
+    expect(note()?.querySelector('.ms-dot--on')).not.toBeNull();
+    expect(status().textContent).toBe(activeSaved);
+  });
+
+  it('with two channels, no tab is marked, noted or reads inactive until the view answers', async () => {
+    const activeSaved = await activeSavedText();
+    channel.view = null;
+    const { rerender } = await renderLoaded();
+    for (const name of ['Endpoint', 'Claude Code']) {
+      fireEvent.click(tab(name));
+      expect(markedTabs()).toHaveLength(0);
+      expect(note()).toBeNull();
+      expect(status().textContent).toBe(activeSaved);
+    }
+
+    channel.view = channelView('endpoint');
+    rerender(<AdminModelSelectionPage />);
+    expect(markedTabs()).toEqual([tab('OpenRouter')]);
+    expect(note()?.querySelector('.ms-dot')).not.toBeNull();
+    expect(note()?.querySelector('.ms-dot--on')).toBeNull();
+    expect(status().textContent).not.toBe(activeSaved);
+  });
+});
+
 describe('AdminModelSelectionPage - drafts', () => {
   it('an edit dirties its channel: the tab dot, the pill, Discard and Save', async () => {
     await renderLoaded();

@@ -29,12 +29,13 @@ const ROW_FULL_REASON = `A row holds at most ${MAX_ROW_MODELS} models.`;
 
 type StatusState = 'unavailable' | 'unsaved' | 'empty-default' | 'empty-agent-default' | 'saved';
 
-const STATUS_TEXT: Record<StatusState, string> = {
-  unavailable: 'rows unavailable',
-  unsaved: 'unsaved changes · the next run still uses the saved rows',
-  'empty-default': 'no rows · every role runs the channel default',
-  'empty-agent-default': "no rows · every role runs the agent's default model",
-  saved: 'saved · in effect for the next run',
+// Card runs use only the active channel, so the other tab's pill claims no run-time effect.
+const STATUS_TEXT: Record<StatusState, { active: string; inactive: string }> = {
+  unavailable: { active: 'rows unavailable', inactive: 'rows unavailable' },
+  unsaved: { active: 'unsaved changes · the next run still uses the saved rows', inactive: 'unsaved changes' },
+  'empty-default': { active: 'no rows · every role runs the channel default', inactive: 'no rows' },
+  'empty-agent-default': { active: "no rows · every role runs the agent's default model", inactive: 'no rows' },
+  saved: { active: 'saved · in effect for the next run', inactive: 'saved · used once this channel is active' },
 };
 
 const tabId = (channel: LLMChannel) => `ms-tab-${channel}`;
@@ -70,7 +71,11 @@ export function AdminModelSelectionPage() {
   // this page edits. The view, which may know of a channel the agent cannot
   // use, fills in only when the answer names none or the rows failed to load.
   const channels = response ? (response.channels.length > 0 ? response.channels : viewChannels(view)) : rows.listError ? viewChannels(view) : [];
-  const active = view?.mode ?? null;
+  // A lone tab is active whatever the mode, which can name a channel only chats and blueprints use: from the rows it
+  // is the channel the agent runs on, from the view the only one configured. With more, it is unknown until the view answers.
+  const active = channels.length === 1 ? channels[0] : (view?.mode ?? null);
+  // False while the active channel is unknown: no tab reads as inactive then.
+  const isInactive = (channel: LLMChannel) => active !== null && channel !== active;
   const selected = picked !== null && channels.includes(picked) ? picked : active !== null && channels.includes(active) ? active : (channels[0] ?? null);
 
   // Any change of the shown channel closes the picker, not only a tab click:
@@ -332,6 +337,7 @@ export function AdminModelSelectionPage() {
                     Card runs use this channel now.
                   </p>
                 ) : (
+                  isInactive(selected) &&
                   view?.switchable && (
                     <p className="ms-channel-note">
                       <span className="ms-dot" aria-hidden="true" />
@@ -341,6 +347,7 @@ export function AdminModelSelectionPage() {
                 )}
                 <SaveCluster
                   status={statusOf(selected)}
+                  inactive={isInactive(selected)}
                   dirty={drafts.isDirty(selected)}
                   saving={drafts.saving}
                   channel={selected}
@@ -422,6 +429,8 @@ export function AdminModelSelectionPage() {
 
 interface SaveClusterProps {
   status: StatusState;
+  /** Whether the channel is known not to be the one card runs use. */
+  inactive: boolean;
   dirty: boolean;
   /** The channel whose save is in flight, if any. */
   saving: LLMChannel | null;
@@ -432,7 +441,7 @@ interface SaveClusterProps {
   onSave: () => void;
 }
 
-function SaveCluster({ status, dirty, saving, channel, label, error, onDiscard, onSave }: SaveClusterProps) {
+function SaveCluster({ status, inactive, dirty, saving, channel, label, error, onDiscard, onSave }: SaveClusterProps) {
   return (
     <div className="ms-save">
       {error && (
@@ -442,7 +451,7 @@ function SaveCluster({ status, dirty, saving, channel, label, error, onDiscard, 
       )}
       <span className={`tl-status${dirty ? ' dirty' : ''}`} data-testid="ms-status" data-state={status} aria-live="polite">
         <span className="tl-status-dot" aria-hidden="true" />
-        {STATUS_TEXT[status]}
+        {STATUS_TEXT[status][inactive ? 'inactive' : 'active']}
       </span>
       {dirty && (
         <button type="button" className="bf-btn-ghost bf-btn-sm" onClick={onDiscard} disabled={saving !== null}>

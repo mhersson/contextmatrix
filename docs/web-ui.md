@@ -1061,21 +1061,30 @@ picked, and how a project row or a card pin wins over a global row.
   backend. An install with one channel shows one tab. The endpoint tab carries
   the channel's label: "OpenRouter" on an `openrouter` endpoint, "Endpoint"
   otherwise. The page opens on the active LLM channel, whose tab carries an
-  `active` mark; the arrow keys, `Home` and `End` move between tabs. A note
-  under the tabs says card runs use the channel now, or, on the other tab when
-  the channel can be switched, names the channel to switch to.
+  `active` mark. A lone tab is always the active one: listed by the rows, it is
+  the channel the agent runs on, even while the LLM channel's mode names a
+  channel only chats and blueprints use; taken from the LLM channel view, it is
+  the only channel configured. The arrow keys, `Home` and `End` move between
+  tabs. A note under the tabs says card runs use the channel now, or, on the
+  other tab when the channel can be switched, names the channel to switch to.
+  With two tabs, neither carries the mark or a note until the LLM channel view
+  answers.
 - **Saving.** Each channel keeps its own draft across tab switches, and a tab
   with unsaved edits carries a yellow dot. The status pill says whether the
-  channel has unsaved changes, saved rows or none, and for none whether a
-  channel default is set. **Discard** drops the selected channel's draft;
-  its Save button (**Save OpenRouter rows**, for example) sends one
-  `PUT /api/admin/model-rows/{channel}` for that channel and leaves the other
-  channel's draft alone. Edits made while the save runs stay unsaved when it
-  answers, unless they end at the rows it sent. A rejected save keeps the
-  draft and shows the server's details beside the button until the channel is
-  saved, discarded or edited back to its saved rows. After Discard, and after
-  Save unless focus was moved elsewhere while it ran, focus moves to the
-  channel's tab.
+  channel has unsaved changes, saved rows or none, and what the next run uses:
+  the saved rows, also while edits are unsaved, and with none the channel
+  default, or the agent's default model when no channel default is set. On the
+  other tab it says nothing about the next run: saved rows there are used once
+  that channel is active. Until the LLM channel view answers, a two-tab install
+  has no other tab, so both tabs say what the next run uses. **Discard** drops
+  the selected channel's draft; its Save button (**Save OpenRouter rows**, for
+  example) sends one `PUT /api/admin/model-rows/{channel}` for that channel and
+  leaves the other channel's draft alone. Edits made while the save runs stay
+  unsaved when it answers, unless they end at the rows it sent. A rejected save
+  keeps the draft and shows the server's details beside the button until the
+  channel is saved, discarded or edited back to its saved rows. After Discard,
+  and after Save unless focus was moved elsewhere while it ran, focus moves to
+  the channel's tab.
 - **Role panels.** Orchestrator, coder and reviewer, each with a sentence on
   how its order is read, what the role is used for, and its models with their
   positions. On the endpoint tab each model shows its context window and
