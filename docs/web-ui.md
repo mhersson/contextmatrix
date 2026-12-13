@@ -1050,8 +1050,9 @@ See [playbooks](playbooks.md#follow-ups).
 
 `/admin/model-selection` shows the global model rows: per LLM channel and
 role, the ordered models the operator chose (`GET /api/admin/model-rows`).
-Card triggers do not carry these rows; [model selection](model-selection.md)
-describes how a run's models are picked.
+Saved rows reach the next run on their channel;
+[model selection](model-selection.md) describes how a run's models are
+picked, and how a project row or a card pin wins over a global row.
 
 - **Channel tabs.** One tab per channel the agent backend can run on, as the
   rows response's `channels` lists them; when it lists none, or the rows
@@ -1062,12 +1063,12 @@ describes how a run's models are picked.
   otherwise. The page opens on the active LLM channel, whose tab carries an
   `active` mark; the arrow keys, `Home` and `End` move between tabs. A note
   under the tabs says card runs use the channel now, or, on the other tab when
-  the channel can be switched, that it is not the active channel.
+  the channel can be switched, names the channel to switch to.
 - **Saving.** Each channel keeps its own draft across tab switches, and a tab
   with unsaved edits carries a yellow dot. The status pill says whether the
-  channel has unsaved changes, saved rows (which card runs do not use yet) or
-  none. **Discard** drops the selected channel's draft; its Save button
-  (**Save OpenRouter rows**, for example) sends one
+  channel has unsaved changes, saved rows or none, and for none whether a
+  channel default is set. **Discard** drops the selected channel's draft;
+  its Save button (**Save OpenRouter rows**, for example) sends one
   `PUT /api/admin/model-rows/{channel}` for that channel and leaves the other
   channel's draft alone. Edits made while the save runs stay unsaved when it
   answers, unless they end at the rows it sent. A rejected save keeps the

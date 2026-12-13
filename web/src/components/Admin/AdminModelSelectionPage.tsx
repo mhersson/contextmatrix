@@ -31,10 +31,10 @@ type StatusState = 'unavailable' | 'unsaved' | 'empty-default' | 'empty-agent-de
 
 const STATUS_TEXT: Record<StatusState, string> = {
   unavailable: 'rows unavailable',
-  unsaved: 'unsaved changes',
-  'empty-default': 'no rows',
-  'empty-agent-default': 'no rows',
-  saved: 'saved · card runs do not use rows yet',
+  unsaved: 'unsaved changes · the next run still uses the saved rows',
+  'empty-default': 'no rows · every role runs the channel default',
+  'empty-agent-default': "no rows · every role runs the agent's default model",
+  saved: 'saved · in effect for the next run',
 };
 
 const tabId = (channel: LLMChannel) => `ms-tab-${channel}`;
@@ -263,7 +263,7 @@ export function AdminModelSelectionPage() {
           <h1 className="apd-strip-title">Model selection</h1>
         </div>
         <p className="apd-strip-summary tl-summary">
-          The ordered models for each role, per LLM channel.
+          The models each role runs, per LLM channel.
         </p>
       </header>
 
@@ -335,7 +335,7 @@ export function AdminModelSelectionPage() {
                   view?.switchable && (
                     <p className="ms-channel-note">
                       <span className="ms-dot" aria-hidden="true" />
-                      Not the active channel.
+                      Not the active channel. These rows apply once the LLM channel is switched to {label(selected)}.
                     </p>
                   )
                 )}
@@ -411,7 +411,7 @@ export function AdminModelSelectionPage() {
       <ConfirmModal
         open={delistSlug !== null}
         title="Delist model?"
-        message={`Remove ${delistSlug ?? ''} from the blacklist? It can be added to rows again.`}
+        message={`Remove ${delistSlug ?? ''} from the blacklist? It can be added to rows again, and rows that list it use it from the next run.`}
         confirmLabel="Delist"
         onConfirm={() => void confirmDelist()}
         onCancel={() => setDelistSlug(null)}

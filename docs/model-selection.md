@@ -18,18 +18,18 @@ alias or ID when it starts on Claude Code (see
 
 ## Steering selection
 
-| I want to...                                  | Knob                                                                             | Where                                         |
-| --------------------------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------- |
-| Run a role's models in my order on every card | A global [model row](#model-rows)                                                | `PUT /api/admin/model-rows/{channel}`         |
-| Use other models in one project               | A project model row                                                              | `PUT /api/projects/{project}/model-rows`      |
-| Force one model for one card                  | A card pin: `model_orchestrator`, `model_coder`, `model_reviewer`                | Card panel, `PATCH` card                      |
-| Set what runs when a role has no row          | The channel default: `backends.agent.default_model`, `claude_code.default_model` | `config.yaml`                                 |
-| Set Claude Code's effort for one role         | `effort` on that role's `claude_code` row                                        | The model-rows routes                         |
-| Skip a model in every endpoint row walk       | The [blacklist](#the-blacklist)                                                  | `POST /api/admin/model-blacklist`             |
-| Let a blacklisted model run again             | Delist it                                                                        | `DELETE /api/admin/model-blacklist/{slug...}` |
+| I want to...                                  | Knob                                                                             | Where                                                                                     |
+| --------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Run a role's models in my order on every card | A global [model row](#model-rows)                                                | The Model selection page, `PUT /api/admin/model-rows/{channel}`                           |
+| Use other models in one project               | A project model row                                                              | `PUT /api/projects/{project}/model-rows`                                                  |
+| Force one model for one card                  | A card pin: `model_orchestrator`, `model_coder`, `model_reviewer`                | Card panel, `PATCH` card                                                                  |
+| Set what runs when a role has no row          | The channel default: `backends.agent.default_model`, `claude_code.default_model` | `config.yaml`                                                                             |
+| Set Claude Code's effort for one role         | `effort` on that role's `claude_code` row                                        | The Model selection page (global rows), the model-rows routes                             |
+| Skip a model in every endpoint row walk       | The [blacklist](#the-blacklist)                                                  | The Model selection page's blacklist panel, `POST /api/admin/model-blacklist`             |
+| Let a blacklisted model run again             | Delist it                                                                        | The Model selection page's blacklist panel, `DELETE /api/admin/model-blacklist/{slug...}` |
 
-The web UI's pages for rows and the blacklist are described in
-[web UI](web-ui.md#model-selection).
+The web UI's Model selection page, which edits the global rows and the
+blacklist, is described in [web UI](web-ui.md#model-selection).
 
 ## Who computes what
 
@@ -479,15 +479,19 @@ updates its reason, sample card, reporter and `last_seen` and keeps
 those models in every row walk and refuses a blacklisted channel default for
 the coder and reviewer seats. A pin beats the blacklist.
 
-An operator blacklists a model by hand with `POST /api/admin/model-blacklist`
-(`{"slug", "reason"?}`). A manual add writes the same record an agent report
-does but never overwrites one, so a listed slug keeps its reason and sample
-card (the response says `created: false`). The reason defaults to
-"blacklisted by operator", the reporter is the admin's username in `multi`
-mode and "operator" in `none` mode, and the slug is not checked against the
-list, so a model the gateway does not serve yet is skipped the day it
+An operator blacklists a model by hand with **+ Blacklist a model** on the
+[Model selection page](web-ui.md#model-selection), which picks from the
+gateway's model list and writes at once, or with
+`POST /api/admin/model-blacklist` (`{"slug", "reason"?}`). A manual add
+writes the same record an agent report does but never overwrites one, so a
+listed slug keeps its reason and sample card (the response says
+`created: false`). The reason defaults to "blacklisted by operator", the
+reason every page add gets; the reporter is the admin's username in `multi`
+mode and "operator" in `none` mode. The route does not check the slug against
+the list, so a model the gateway does not serve yet is skipped the day it
 appears. Manual adds do not increment the counter, which counts agent reports
-only. No MCP tool delists: an operator delists with
+only. No MCP tool delists: an operator delists with **Delist** in the
+Model selection page's blacklist panel, which asks for confirmation, or with
 `DELETE /api/admin/model-blacklist/{slug...}`. The blacklist routes are
 admin-gated in `multi` mode and open in `none` mode.
 
@@ -594,8 +598,8 @@ With `backends.agent.aa_api_key` set and an agent backend:
 
 - [API reference](api-reference.md#get-apiadminmodel-rows) - the model-rows,
   model-list and blacklist endpoints.
-- [Web UI](web-ui.md#model-selection) - the pages that edit the rows and the
-  blacklist.
+- [Web UI](web-ui.md#model-selection) - the Model selection page, which edits
+  the global rows and the blacklist.
 - [Remote execution](remote-execution.md#post-agent_urltrigger) - the
   trigger around the `selection` block, and
   [Claude Code subscription mode](remote-execution.md#claude-code-subscription-mode).
