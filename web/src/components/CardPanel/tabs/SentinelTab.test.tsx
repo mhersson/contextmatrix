@@ -15,6 +15,9 @@ import { cardStatus, findingLabel, noteLabel, stateWord, type CardStatus } from 
 import { UNPRICED_MARK } from '../../../lib/subscription';
 import { SentinelTab } from './SentinelTab';
 
+/** An amount followed by the unpriced mark, e.g. "$0.42+". */
+const markedAmount = (text: string) => text.includes('$') && text.endsWith(UNPRICED_MARK);
+
 const bus = vi.hoisted(() => ({ handlers: new Map<string, (e: unknown) => void>() }));
 vi.mock('../../../hooks/useSSEBus', () => ({
   useSSEBus: () => ({
@@ -563,7 +566,7 @@ describe('SentinelTab', () => {
       fireEvent.click(rowFor('verify_failed'));
       expect(screen.queryByTestId('sentinel-cap-note')).toBeNull();
       expect(screen.queryByTestId('no-price')).toBeNull();
-      expect(screen.queryByText(new RegExp(UNPRICED_MARK))).toBeNull();
+      expect(screen.queryByText(markedAmount)).toBeNull();
     });
 
     it('carries the cap note on an analysis row whose run had no price, and only there', async () => {

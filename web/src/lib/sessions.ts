@@ -59,7 +59,7 @@ export function sessionNoPrice(s: ChatSession): boolean {
 }
 
 /**
- * The session cost with its subscription share, by the same rule as the chat pane header, marked † when it
+ * The session cost with its subscription share, by the same rule as the chat pane header, marked + when it
  * leaves out usage with no price. Check sessionNoPrice first: it stands in for a $0 amount.
  */
 export function sessionCostLabel(s: ChatSession, fmt: (usd: number) => string): string | undefined {

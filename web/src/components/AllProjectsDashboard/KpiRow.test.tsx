@@ -175,11 +175,11 @@ describe('KpiRow - usage with no price', () => {
     tile(container, label)?.querySelector('.apd-kpi-value')?.textContent ?? '';
 
   it.each([
-    { label: 'Cost · 30d', props: { costLast30dUsd: 10, costHasUnpriced: true } },
-    { label: 'Chat cost · 30d', props: { chatCostLast30dUsd: 3, chatCostHasUnpriced: true } },
-  ])('marks the $label tile and names the mark in its tooltip when the flag is set', ({ label, props }) => {
+    { label: 'Cost · 30d', props: { costLast30dUsd: 10, costHasUnpriced: true }, shown: `$10.00${UNPRICED_MARK}` },
+    { label: 'Chat cost · 30d', props: { chatCostLast30dUsd: 3, chatCostHasUnpriced: true }, shown: `$3.00${UNPRICED_MARK}` },
+  ])('marks the $label tile and names the mark in its tooltip when the flag is set', ({ label, props, shown }) => {
     const { container } = renderKpiRow(props);
-    expect(value(container, label)).toContain(UNPRICED_MARK);
+    expect(value(container, label)).toBe(shown);
     expect(tile(container, label)?.getAttribute('title')).toContain(markTitle(UNPRICED_MARK));
   });
 

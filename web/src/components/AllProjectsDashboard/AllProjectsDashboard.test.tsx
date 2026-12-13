@@ -230,8 +230,8 @@ describe('AllProjectsDashboard - subscription estimates', () => {
       Array.from(container.querySelectorAll('.apd-kpi'))
         .find((t) => t.textContent?.startsWith(label))
         ?.querySelector('.apd-kpi-value')?.textContent;
-    await waitFor(() => expect(value('Cost · 30d')).toContain(UNPRICED_MARK));
-    expect(value('Chat cost · 30d')).toContain(UNPRICED_MARK);
+    await waitFor(() => expect(value('Cost · 30d')).toBe(`$10.00≈${UNPRICED_MARK}`));
+    expect(value('Chat cost · 30d')).toBe(`$3.00≈${UNPRICED_MARK}`);
   });
 });
 

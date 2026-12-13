@@ -219,7 +219,7 @@ export function PaneHeader({
  * channel mode. A blueprint session shows the architect's spend from its view
  * instead of the estimate.
  * A subscription share reads as an API-equivalent estimate (≈). A cost that
- * leaves out usage with no price carries †, or reads "no price" at $0.
+ * leaves out usage with no price carries +, or reads "no price" at $0.
  */
 function PaneContextUsage({ chatId, fallbackModel, blueprint }: { chatId: string; fallbackModel?: string; blueprint: boolean }) {
   const live = useChatLiveData(chatId);

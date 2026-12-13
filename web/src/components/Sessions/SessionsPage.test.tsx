@@ -7,6 +7,9 @@ import { PlaybooksProvider } from '../../hooks/usePlaybooks';
 import type { AttentionItem, ChatSession, PlaybookSummary } from '../../types';
 import { SUBSCRIPTION_TOOLTIP, UNPRICED_MARK, markTitle } from '../../lib/subscription';
 
+/** An amount followed by the unpriced mark, e.g. "$0.42+". */
+const markedAmount = (text: string) => text.includes('$') && text.endsWith(UNPRICED_MARK);
+
 const toast = vi.hoisted(() => ({ showToast: vi.fn() }));
 vi.mock('../../hooks/useToast', () => ({ useToast: () => toast }));
 
@@ -308,7 +311,7 @@ describe('SessionsPage', () => {
     renderAt();
     await screen.findByText('Recipe box');
     expect(screen.queryByTestId('no-price')).toBeNull();
-    expect(screen.queryByText(new RegExp(UNPRICED_MARK))).toBeNull();
+    expect(screen.queryByText(markedAmount)).toBeNull();
   });
 
   it('the pin toggle patches the session without opening it', async () => {

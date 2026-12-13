@@ -4,7 +4,7 @@ import { formatReset } from './llmChannel';
 export const SUBSCRIPTION_TOOLTIP = 'API-equivalent cost, not billed: the Claude subscription covers this usage';
 
 /** Follows a total that leaves out usage with no price. */
-export const UNPRICED_MARK = '†';
+export const UNPRICED_MARK = '+';
 export const UNPRICED_TOOLTIP = 'Some usage had no price: it is left out of this total';
 
 /** The tooltip of an amount marked *. */
@@ -95,7 +95,7 @@ export function subscriptionShareTitle(subscription: number, fmt: Fmt): string {
   return `${SUBSCRIPTION_TOOLTIP}\n${subscriptionShareText(subscription, fmt)}`;
 }
 
-/** The tooltip for an amount's mark: the shared sentence goes wherever ≈ or † shows. */
+/** The tooltip for an amount's mark: the shared sentence goes wherever ≈ or + shows. */
 export function markTitle(mark: string): string | undefined {
   if (mark === '≈') return SUBSCRIPTION_TOOLTIP;
   if (mark === UNPRICED_MARK) return UNPRICED_TOOLTIP;

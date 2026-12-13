@@ -8,6 +8,9 @@ import { useChatModels } from '../../utils/chatModels';
 import { publishSheetButton, registerSheetToggle } from '../Blueprint/sheetButtonStore';
 import { NO_PRICE_TOOLTIP, SUBSCRIPTION_TOOLTIP, UNPRICED_MARK, markTitle } from '../../lib/subscription';
 
+/** An amount followed by the unpriced mark, e.g. "$0.42+". */
+const markedAmount = (text: string) => text.includes('$') && text.endsWith(UNPRICED_MARK);
+
 // Mock useChatModels so PaneContextUsage can render a model label without
 // an API call. The default return covers 'endpoint' mode (model-x, 200k tokens)
 // so existing tests run unmodified.
@@ -339,7 +342,7 @@ describe('PaneContextUsage usage with no price', () => {
     render(<PaneHeader {...baseProps} chat={activeChat()} />);
     expect(screen.getByText('$0.50')).toBeInTheDocument();
     expect(screen.queryByTestId('no-price')).not.toBeInTheDocument();
-    expect(screen.queryByText(new RegExp(UNPRICED_MARK))).not.toBeInTheDocument();
+    expect(screen.queryByText(markedAmount)).not.toBeInTheDocument();
   });
 });
 

@@ -146,7 +146,7 @@ Drag-to-reorder rules:
   carries the tooltip "API-equivalent cost, not billed: the Claude
   subscription covers this usage". Metered usage with neither a provider cost
   nor a known price is left out of every amount: a cost tile, model row,
-  top-cards row or projects row that leaves such usage out carries `†` after
+  top-cards row or projects row that leaves such usage out carries `+` after
   any other mark, and its tooltip says so. A model, top-cards or projects row
   at $0 that leaves such usage out reads "no price" instead of an amount; a
   model row in that state still draws the minimum bar.
@@ -293,7 +293,7 @@ its label.
   a card this instance never launched), the heal attempts used against the cap,
   Sentinel's total spend on the card (heals and analyses) and the count of
   friction findings. A Sentinel spend, in the summary or on a row, that leaves
-  out usage with no price (no provider cost and no known price) carries `†`,
+  out usage with no price (no provider cost and no known price) carries `+`,
   or reads "no price" in place of $0. Below it, sub-tabs Heals, Findings,
   Analyses and PR, each but PR with its count, show one compact table at a
   time. The tab opens on Heals, or on Findings when the card has no heals; the
@@ -503,7 +503,7 @@ once someone has.
   Claude Code reads its whole spend as "≈ $Y", since the architect's figure
   carries no basis. A session that had usage with no provider cost and no
   known price shows its cost even at $0: "no price" in place of $0, else the
-  amount followed by `†`, whose tooltip says the cost leaves that usage
+  amount followed by `+`, whose tooltip says the cost leaves that usage
   out. The Sessions page and the admin Chats page follow the same
   rule. A long cost label yields with an ellipsis before the pane title does,
   and its tooltip holds the whole label. Once the view loads, the header's

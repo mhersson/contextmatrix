@@ -12,7 +12,7 @@ export function Pill({ state, children }: { state: string; children?: ReactNode 
   );
 }
 
-/** A spend: "no price" in place of a $0 that left usage with no price out, else the amount, marked † when it left some out. */
+/** A spend: "no price" in place of a $0 that left usage with no price out, else the amount, marked + when it left some out. */
 export function Spend({ usd, unpriced }: { usd: number; unpriced?: boolean }) {
   if (!unpriced) return <>{formatCost(usd)}</>;
   if (usd === 0) {
