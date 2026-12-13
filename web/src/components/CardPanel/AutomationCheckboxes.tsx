@@ -1,4 +1,5 @@
 import { Link } from 'react-router';
+import type { LLMChannel } from '../../types';
 import { isSafeHttpUrl } from './utils';
 import { ModelPinsSection, type ModelPinField } from './ModelPinsSection';
 
@@ -37,20 +38,16 @@ export interface AutomationCheckboxesProps {
    * silently dead inputs.
    */
   onModelPinChange: (field: ModelPinField, value: string) => void;
-  /** OpenRouter catalog slugs for pin autocomplete; [] = free-text only. */
+  /** Model IDs for the pin pickers, from the channel card runs use; [] on the endpoint channel = free text. */
   models?: string[];
+  /** The channel `models` belongs to; defaults to endpoint. */
+  modelChannel?: LLMChannel;
   /**
-   * Slugs on the ops.db model blacklist. Passed through to ModelPinsSection
-   * which renders a marker next to flagged entries; selection stays enabled
-   * for them by design.
+   * Model IDs on the ops.db model blacklist. Passed through to
+   * ModelPinsSection, which marks them; a pin overrides the blacklist, so
+   * they stay pickable.
    */
   blacklistedSlugs?: string[];
-  /**
-   * Operator-configured favorite slugs (flattened across tiers, de-duped).
-   * Passed through to ModelPinsSection which renders them as preset chips.
-   * Only relevant when taskBackend === 'agent'.
-   */
-  favorites?: string[];
   /** Current mob seat count. 0/undefined = off. */
   mobParticipants?: number;
   /** Upper bound for the seats selector, from app config (`mob_max_participants`). */
@@ -98,14 +95,6 @@ export interface AutomationCheckboxesProps {
    */
   lockedReason?: string;
   /**
-   * When true (and automatic model selection is enabled), selects the most
-   * capable model in the card's tier regardless of cost. Ignored when
-   * automatic selection is off because pins are explicit role assignments.
-   */
-  maxCapability?: boolean;
-  /** Called when the user toggles the maximum-capability checkbox. */
-  onMaxCapabilityChange?: (value: boolean) => void;
-  /**
    * Set when this card's automation is owned by a playbook run. Locks the
    * autonomous, create-PR, wait-for-CI and merge-PR checkboxes plus the base
    * branch (rendered read-only); every other control stays live. A banner
@@ -139,7 +128,7 @@ export function AutomationCheckboxes({
   mergePR, onMergePRChange,
   taskBackend,
   modelOrchestrator = '', modelCoder = '', modelReviewer = '',
-  onModelPinChange, models = [], blacklistedSlugs, favorites,
+  onModelPinChange, models = [], modelChannel, blacklistedSlugs,
   mobParticipants, mobMaxParticipants, mobDefaultParticipants,
   mobPhases, mobGuests, mobGuestNames, mobExecuteCheckpoints,
   onMobParticipantsChange, onMobPhasesChange, onMobGuestsChange,
@@ -148,8 +137,6 @@ export function AutomationCheckboxes({
   disabled = false,
   mode = 'edit',
   lockedReason,
-  maxCapability,
-  onMaxCapabilityChange,
   playbookLock,
 }: AutomationCheckboxesProps) {
   const creating = mode === 'create';
@@ -183,9 +170,6 @@ export function AutomationCheckboxes({
         </span>
       </div>
 
-      {/* Orchestrator steering wheel - the agent backend uses per-role model
-          pins behind the automatic-selection toggle. No steering row on the
-          unset backend. */}
       {agentBackend && (
         <ModelPinsSection
           orchestrator={modelOrchestrator}
@@ -194,10 +178,8 @@ export function AutomationCheckboxes({
           onChange={onModelPinChange}
           disabled={disabled}
           models={models}
+          channel={modelChannel}
           blacklistedSlugs={blacklistedSlugs}
-          favorites={favorites}
-          maxCapability={maxCapability}
-          onMaxCapabilityChange={onMaxCapabilityChange}
         />
       )}
 

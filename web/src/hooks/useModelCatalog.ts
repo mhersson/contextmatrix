@@ -1,49 +1,89 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../api/client';
-import type { ModelCatalogResponse } from '../types';
+import type { ChannelModelList, LLMChannel } from '../types';
+import { useSSEBus } from './useSSEBus';
 
-const EMPTY: ModelCatalogResponse = { source: 'none', models: [] };
+const EMPTY: ChannelModelList = { source: 'none', channel: 'endpoint', available: false, models: [] };
 
-// Module-level cache + inflight dedup: CardPanel and CreateCardPanel can be
-// mounted simultaneously; a success is cached for the page lifetime, failures
-// are not (a later mount retries).
-let cache: ModelCatalogResponse | null = null;
-let inflight: Promise<ModelCatalogResponse> | null = null;
+// Module-level so CardPanel and CreateCardPanel, which can be mounted together,
+// share one list and one request. The server decides the channel, so an
+// answer is filed under the channel it names.
+const entries = new Map<LLMChannel, ChannelModelList>();
+let answered: LLMChannel | null = null;
+let inflight = false;
+let stale = false;
+// The global mode the list matches: seeded by the first answer after a mount
+// or reconnect, else by the first event. Usage readings fire the same event
+// without a switch.
+let seenMode: string | null = null;
+const listeners = new Set<() => void>();
 
-function getCatalog(): Promise<ModelCatalogResponse> {
-  if (cache) return Promise.resolve(cache);
-  inflight ??= api
+function subscribeStore(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function snapshot(): ChannelModelList {
+  return (answered === null ? undefined : entries.get(answered)) ?? EMPTY;
+}
+
+// A failed request keeps the list shown: the empty list (free text) until
+// something has answered.
+function load(): void {
+  if (inflight) return;
+  inflight = true;
+  api
     .getModelCatalog()
-    .then((resp) => {
-      cache = resp;
-      return resp;
-    })
+    .then(
+      (list) => {
+        entries.set(list.channel, list);
+        answered = list.channel;
+        seenMode ??= list.channel;
+        listeners.forEach((l) => l());
+      },
+      () => {},
+    )
     .finally(() => {
-      inflight = null;
+      inflight = false;
+      // A switch seen mid-request wants an answer from after it.
+      if (stale) {
+        stale = false;
+        load();
+      }
     });
-  return inflight;
+}
+
+function onChannelEvent(mode: unknown): void {
+  if (typeof mode !== 'string' || mode === seenMode) return;
+  seenMode = mode;
+  if (inflight) stale = true;
+  else load();
 }
 
 /**
- * Model catalog for the card pin pickers (GET /api/models) - CM's
- * vendor-screened OpenRouter list or the endpoint's served list. On failure
- * returns the empty catalog; the pin comboboxes then degrade to free text.
+ * The model list for the card pin pickers: GET /api/models, the list of the
+ * channel card runs use. Every mount asks again, since the channel can switch
+ * while no picker is mounted, and shows the last answer meanwhile. An LLM
+ * channel event naming a mode other than the last one seen asks again too.
+ * Agent backend only (`enabled`).
  */
-export function useModelCatalog(enabled: boolean): ModelCatalogResponse {
-  const [result, setResult] = useState<ModelCatalogResponse>(cache ?? EMPTY);
+export function useModelCatalog(enabled: boolean): ChannelModelList {
+  const list = useSyncExternalStore(subscribeStore, snapshot);
+  const { subscribe, reconnectEpoch } = useSSEBus();
+
   useEffect(() => {
     if (!enabled) return;
-    let cancelled = false;
-    getCatalog()
-      .then((r) => {
-        if (!cancelled) setResult(r);
-      })
-      .catch(() => {
-        /* empty-catalog fallback by design */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [enabled]);
-  return result;
+    // A switch made while nothing listened is unknown; let this answer re-seed the mode.
+    seenMode = null;
+    load();
+  }, [enabled, reconnectEpoch]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    return subscribe('llm_channel.*', (e) => onChannelEvent(e.data?.mode));
+  }, [enabled, subscribe]);
+
+  return list;
 }

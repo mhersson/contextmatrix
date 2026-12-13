@@ -165,15 +165,18 @@ The card panel header shows one primary action: Stop while the worker is
 queued or running, otherwise a curated transition (Mark done, Unblock, Resume,
 Re-open) when the board allows it, otherwise Run Auto or Run HITL. Which run
 button appears follows the Autonomous mode switch in the Automation tab, which
-also holds the model and mob settings. The model pin fields offer the model
-list of the channel card runs use: every tool-capable model the gateway lists,
-or the four Claude Code aliases and `claude_code.default_model` (see
-[`GET /api/models`](api-reference.md#get-apimodels) for the check a pin must
-pass). What a run does is documented in
-[running cards](running-cards.md). A card in a runnable playbook has its five
-playbook-owned settings locked on the Automation tab with a link to the
-playbook; while the run is active it also shows a yellow queued-in-playbook
-signal and a disabled run button.
+also holds the model and mob settings. The three model pin fields offer the
+model list of the channel card runs use, and follow a channel switch: every
+tool-capable model the gateway lists (free text while that list cannot be
+loaded), or the four Claude Code aliases and `claude_code.default_model`, plus
+any typed `claude-*` ID, saved in its canonical form (`claude-sonnet-5.5` as
+`claude-sonnet-5-5`); see [`GET /api/models`](api-reference.md#get-apimodels)
+for the check a pin must pass. An empty pin leaves the role to its model row;
+a blacklisted model stays pickable, since a pin beats the blacklist. What a
+run does is documented in [running cards](running-cards.md). A card in a
+runnable playbook has its five playbook-owned settings locked on the
+Automation tab with a link to the playbook; while the run is active it also
+shows a yellow queued-in-playbook signal and a disabled run button.
 
 The Chat tab is the run's live transcript: interactive for a HITL run, read-only
 for an autonomous run and for a card another instance claimed on a shared

@@ -25,7 +25,6 @@ export interface CreateCardForm {
   awaitCopilotReview: boolean;
   mergePR: boolean;
   baseBranch: string;
-  maxCapability: boolean;
   // Mob session - surfaced at create time when the agent backend is active
   // (see AutomationCheckboxes). 0/[] = off / unset.
   mobParticipants: number;
@@ -51,7 +50,6 @@ export interface CreateCardForm {
   setAwaitCopilotReview: (v: boolean) => void;
   setMergePR: (v: boolean) => void;
   setBaseBranch: (v: string) => void;
-  setMaxCapability: (v: boolean) => void;
   setMobParticipants: (v: number) => void;
   setMobPhases: (v: string[]) => void;
   setMobGuests: (v: string[]) => void;
@@ -105,7 +103,6 @@ export function useCreateCardForm(
   // No card_defaults seed: merge_pr is human-only and always starts off at create.
   const [mergePR, setMergePR] = useState(false);
   const [baseBranch, setBaseBranch] = useState('');
-  const [maxCapability, setMaxCapability] = useState(seed.max_capability);
   const [mobParticipants, setMobParticipants] = useState(seed.mob_participants);
   const [mobPhases, setMobPhases] = useState<string[]>(seed.mob_phases);
   const [mobGuests, setMobGuests] = useState<string[]>([]);
@@ -167,12 +164,11 @@ export function useCreateCardForm(
       parent: parent || undefined,
       body: body || undefined,
       autonomous,
-      // Per-role model pins for the agent backend. Empty = "selector decides";
-      // only forward a non-empty override.
+      // Per-role model pins for the agent backend. Empty = the role's model
+      // row decides; only forward a non-empty override.
       model_orchestrator: modelOrchestrator || undefined,
       model_coder: modelCoder || undefined,
       model_reviewer: modelReviewer || undefined,
-      max_capability: maxCapability,
       mob_participants: mobParticipants,
       mob_phases: mobParticipants >= 2 && mobPhases.length ? mobPhases : undefined,
       mob_guests: mobGuests.length ? mobGuests : undefined,
@@ -188,7 +184,7 @@ export function useCreateCardForm(
       skills: skills === null ? undefined : skills,
       assignee: assignee || undefined,
     }),
-    [title, type, priority, labels, parent, body, autonomous, modelOrchestrator, modelCoder, modelReviewer, maxCapability, mobParticipants, mobPhases, mobGuests, createPR, awaitCI, awaitCopilotReview, mergePR, baseBranch, skills, assignee],
+    [title, type, priority, labels, parent, body, autonomous, modelOrchestrator, modelCoder, modelReviewer, mobParticipants, mobPhases, mobGuests, createPR, awaitCI, awaitCopilotReview, mergePR, baseBranch, skills, assignee],
   );
 
   const ensureTitle = useCallback((): boolean => {
@@ -241,7 +237,6 @@ export function useCreateCardForm(
       awaitCopilotReview,
       mergePR,
       baseBranch,
-      maxCapability,
       mobParticipants,
       mobPhases,
       mobGuests,
@@ -272,7 +267,6 @@ export function useCreateCardForm(
       setAwaitCopilotReview,
       setMergePR,
       setBaseBranch,
-      setMaxCapability,
       setMobParticipants,
       setMobPhases,
       setMobGuests,

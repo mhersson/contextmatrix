@@ -89,14 +89,14 @@ to the local `run-autonomous` workflow skill; see
 
 All fields except `autonomous` and `skills` are human-only; the MCP
 `update_card` tool does not expose them. Project Settings → Card defaults
-pre-fills autonomous, maximum capability, mob seats/phases, and the CI /
-Copilot PR gates (`await_ci`, `await_copilot_review`) for new cards;
-`merge_pr` has no default.
+pre-fills autonomous, mob seats/phases, and the CI / Copilot PR gates
+(`await_ci`, `await_copilot_review`) for new cards; `merge_pr` has no
+default.
 
 | Field                                                 | Effect                                                                                                                                       |
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `autonomous`                                          | Routes `start_workflow` to `run-autonomous`; forces HITL off.                                                                                |
-| `max_capability`                                      | Stored on the card ("Maximum capability" checkbox); card triggers do not carry it, so it does not steer a run.                               |
+| `max_capability`                                      | Stored on the card; the web UI neither shows nor sends it, and card triggers do not carry it, so it does not steer a run.                    |
 | `mob_participants`                                    | 2 or more convenes that many discussion seats; clamped to `mob.max_participants`.                                                            |
 | `mob_phases`                                          | Subset of `plan`, `review`, `execute`.                                                                                                       |
 | `mob_guests`                                          | Names from the `mob.guests` registry joining the discussion.                                                                                 |

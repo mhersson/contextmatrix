@@ -61,7 +61,6 @@ describe('CardDefaultsSection', () => {
 
   it('hides agent-only rows without the agent backend', () => {
     renderSection({ taskBackend: '' });
-    expect(screen.queryByLabelText('Default maximum capability')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Default mob seats')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Default autonomous mode')).toBeInTheDocument();
   });

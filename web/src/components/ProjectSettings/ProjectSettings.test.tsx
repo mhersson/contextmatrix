@@ -502,7 +502,6 @@ describe('ProjectSettings - handleSave payload construction for card_defaults', 
     const [, body] = mocks.updateProject.mock.calls[0];
     expect(body.card_defaults).toEqual({
       autonomous: true,
-      max_capability: false,
       mob_participants: 3,
       mob_phases: ['review'],
       create_pr: true,
@@ -527,7 +526,6 @@ describe('ProjectSettings - handleSave payload construction for card_defaults', 
     const [, body] = mocks.updateProject.mock.calls[0];
     expect(body.card_defaults).toEqual({
       autonomous: false,
-      max_capability: false,
       mob_participants: 0,
       create_pr: true,
       await_ci: false,

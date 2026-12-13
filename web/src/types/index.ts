@@ -45,8 +45,6 @@ export interface Card {
   sentinel?: SentinelMark;
   /** Mob discussion seats: 0/absent = off, 2..mob_max_participants = on. */
   mob_participants?: number;
-  /** When true, ignore cost and pick the most capable model in the card's tier. */
-  max_capability?: boolean;
   /** Phases that convene a discussion (subset of plan/review/execute). */
   mob_phases?: string[];
   /** Guest names from the server's mob.guests registry. */
@@ -145,7 +143,6 @@ export interface GitHubImportConfig {
  */
 export interface CardDefaults {
   autonomous?: boolean;
-  max_capability?: boolean;
   mob_participants?: number;
   mob_phases?: string[];
   create_pr?: boolean;
@@ -323,7 +320,6 @@ export interface CreateCardInput {
   model_orchestrator?: string;
   model_coder?: string;
   model_reviewer?: string;
-  max_capability?: boolean;
   mob_participants?: number;
   mob_phases?: string[];
   mob_guests?: string[];
@@ -347,7 +343,6 @@ export interface PatchCardInput {
   model_orchestrator?: string;
   model_coder?: string;
   model_reviewer?: string;
-  max_capability?: boolean;
   mob_participants?: number;
   mob_phases?: string[];
   mob_guests?: string[];
@@ -1104,20 +1099,6 @@ export interface ChatModelList {
   architect_default: string;
 }
 
-export interface ModelCatalogEntry {
-  id: string;
-  max_tokens: number;
-  /** Present with true when the slug is on the ops.db model blacklist. */
-  blacklisted?: boolean;
-}
-
-export interface ModelCatalogResponse {
-  // 'openrouter' = CM's vendor-screened OpenRouter list; 'endpoint' = the
-  // endpoint's served list; 'none' = no catalog builder configured server-side.
-  source: 'openrouter' | 'endpoint' | 'none';
-  models: ModelCatalogEntry[];
-}
-
 // Model rows - per channel and role, the ordered models the operator chose.
 // Shapes mirror /api/admin/model-rows and /api/projects/{project}/model-rows.
 export type ModelRole = 'orchestrator' | 'coder' | 'reviewer';
@@ -1189,7 +1170,7 @@ export interface ChannelModel {
   kind?: 'alias' | 'exact';
 }
 
-/** Shape of GET /api/models?channel=endpoint|claude_code. */
+/** Shape of GET /api/models: the named channel's list, or without ?channel the one card runs use. */
 export interface ChannelModelList {
   source: 'openrouter' | 'endpoint' | 'none' | 'claude_code';
   channel: LLMChannel;

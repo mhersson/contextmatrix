@@ -28,35 +28,41 @@ function renderCheckboxes(overrides: Partial<AutomationCheckboxesProps> = {}) {
 }
 
 describe('AutomationCheckboxes - model steering', () => {
-  it('renders the automatic-selection toggle with pins hidden when taskBackend is agent', () => {
-    render(<AutomationCheckboxes {...baseProps} taskBackend="agent" />);
-    expect(screen.getByLabelText('Automatic model selection')).toBeChecked();
-    expect(screen.queryByLabelText('Orchestrator model pin')).not.toBeInTheDocument();
-  });
-
-  it('reveals the per-role model pins when the toggle is unchecked', () => {
-    render(<AutomationCheckboxes {...baseProps} taskBackend="agent" />);
-    fireEvent.click(screen.getByLabelText('Automatic model selection'));
-    expect(screen.getByLabelText('Orchestrator model pin')).toBeInTheDocument();
-  });
-
-  it('shows the pins with the toggle off when a pin is already set', () => {
+  it('renders the three model pins when taskBackend is agent', () => {
     render(<AutomationCheckboxes {...baseProps} taskBackend="agent" modelCoder="openrouter/auto" />);
-    expect(screen.getByLabelText('Automatic model selection')).not.toBeChecked();
+    expect(screen.getByLabelText('Orchestrator model pin')).toHaveValue('');
     expect(screen.getByLabelText('Coder model pin')).toHaveValue('openrouter/auto');
+    expect(screen.getByLabelText('Reviewer model pin')).toHaveValue('');
   });
 
-  it('renders no model steering when taskBackend is empty', () => {
+  it('renders no model pins when taskBackend is empty', () => {
     render(<AutomationCheckboxes {...baseProps} />);
-    expect(screen.queryByLabelText('Automatic model selection')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Orchestrator model pin')).not.toBeInTheDocument();
   });
 
-  it('orders the rows autonomous, model selection, mob seats, branch, create PR', () => {
+  it('hands the model channel to the pins, so a typed Claude Code ID commits on claude_code', () => {
+    const onModelPinChange = vi.fn();
+    render(
+      <AutomationCheckboxes
+        {...baseProps}
+        taskBackend="agent"
+        models={['opus', 'sonnet']}
+        modelChannel="claude_code"
+        onModelPinChange={onModelPinChange}
+      />,
+    );
+    const input = screen.getByLabelText('Reviewer model pin');
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'claude-opus-5.5' } });
+    fireEvent.blur(input);
+    expect(onModelPinChange).toHaveBeenCalledWith('model_reviewer', 'claude-opus-5-5');
+  });
+
+  it('orders the rows autonomous, model pins, mob seats, branch, create PR', () => {
     render(<AutomationCheckboxes {...baseProps} taskBackend="agent" />);
     const rows = [
       screen.getByLabelText('Autonomous mode'),
-      screen.getByLabelText('Automatic model selection'),
+      screen.getByLabelText('Orchestrator model pin'),
       screen.getByLabelText('Mob seats'),
       screen.getByText('Branch'),
       screen.getByLabelText('Create PR'),
@@ -210,38 +216,6 @@ describe('AutomationCheckboxes - inline status hints', () => {
     expect(box).toBeEnabled();
     fireEvent.click(box);
     expect(baseProps.onCreatePRChange).toHaveBeenCalledWith(true);
-  });
-});
-
-describe('AutomationCheckboxes - maximum capability', () => {
-  it('passes maxCapability to ModelPinsSection and fires the change handler', () => {
-    const onMaxCapabilityChange = vi.fn();
-    const { rerender } = render(
-      <AutomationCheckboxes
-        {...baseProps}
-        taskBackend="agent"
-        maxCapability
-        onMaxCapabilityChange={onMaxCapabilityChange}
-      />,
-    );
-    // maxCapability is true, so the checkbox should be checked
-    const maxCapCheckbox = screen.getByLabelText('Maximum capability');
-    expect(maxCapCheckbox).toBeChecked();
-
-    // Toggle it off
-    fireEvent.click(maxCapCheckbox);
-    expect(onMaxCapabilityChange).toHaveBeenCalledWith(false);
-
-    // Verify it reflects external change
-    rerender(
-      <AutomationCheckboxes
-        {...baseProps}
-        taskBackend="agent"
-        maxCapability={false}
-        onMaxCapabilityChange={onMaxCapabilityChange}
-      />,
-    );
-    expect(maxCapCheckbox).not.toBeChecked();
   });
 });
 
