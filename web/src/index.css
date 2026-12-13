@@ -3437,6 +3437,58 @@ textarea {
   color: var(--blueprint-quiet-strong);
 }
 
+/* --- Effort (Claude Code rows); the chevron is drawn here, since bf-state-select's is a hex image --- */
+.ms-effort {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--blueprint-quiet-strong);
+}
+.ms-select {
+  position: relative;
+  display: inline-flex;
+}
+.ms-select select {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  padding: 5px 28px 5px 10px;
+  border: 1px solid var(--bg3);
+  border-radius: 6px;
+  background: var(--bg1);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.ms-select select:hover {
+  border-color: var(--bg5);
+}
+.ms-select select:focus {
+  outline: none;
+  border-color: var(--aqua);
+}
+.ms-select::after {
+  content: '';
+  position: absolute;
+  right: 11px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  margin-top: -4px;
+  border: solid var(--grey1);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.ms-select--unset select {
+  color: var(--blueprint-quiet-strong);
+}
+/* Native popups take the select's colour; the levels must not look disabled while the row is unset. */
+.ms-select--unset select option:not([value='']) {
+  color: var(--fg);
+}
+
 /* Playbook entry node - agent-active card pulses aqua to signal it's the
    entry currently being worked. */
 @keyframes pb-pulse-kf {

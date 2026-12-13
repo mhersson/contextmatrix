@@ -5,6 +5,7 @@ import { AdminModelSelectionPage } from './AdminModelSelectionPage';
 import { MODEL_ROW_DND_ACCESSIBILITY } from './modelRowDnd';
 import { resetChannelModelsCacheForTests } from '../../hooks/useChannelModels';
 import type { ChannelDrafts } from './useChannelDrafts';
+import { EFFORTS } from '../../types';
 import type { ChannelModel, ChannelModelList, LLMChannel, LLMChannelView, ModelBlacklistEntry, ModelRowsResponse } from '../../types';
 
 const mocks = vi.hoisted(() => ({
@@ -660,13 +661,6 @@ describe('AdminModelSelectionPage - adding a model', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('the Claude Code orchestrator slot has no Add button', async () => {
-    channel.view = channelView('claude_code');
-    await renderLoaded();
-    expect(within(region('Orchestrator')).queryByRole('button', { name: /^Add a model/ })).not.toBeInTheDocument();
-    expect(addButton('Reviewer')).toBeInTheDocument();
-  });
-
   it('keeps one picker open at a time, and a tab switch closes it', async () => {
     await renderLoaded();
     await openPicker('Coder');
@@ -691,6 +685,189 @@ describe('AdminModelSelectionPage - adding a model', () => {
     fireEvent.click(addButton('Coder'));
     fireEvent.mouseDown(region('Orchestrator'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+describe('AdminModelSelectionPage - the Claude Code orchestrator slot', () => {
+  const slotButton = (verb: 'Choose' | 'Change') => within(region('Orchestrator')).queryByRole('button', { name: `${verb} the Orchestrator model` });
+  const pickerInput = () => screen.getByRole('combobox', { name: 'Search models' });
+  const highlighted = () => document.getElementById(pickerInput().getAttribute('aria-activedescendant') ?? '');
+  const slotModels = () => drafts.current!.rowsFor('claude_code').orchestrator?.models ?? [];
+
+  function typeAndEnter(text: string) {
+    fireEvent.change(pickerInput(), { target: { value: text } });
+    fireEvent.keyDown(pickerInput(), { key: 'Enter' });
+  }
+
+  beforeEach(() => {
+    channel.view = channelView('claude_code');
+  });
+
+  it('offers Change while the slot holds its model and Choose once it is empty, never Add', async () => {
+    await renderLoaded();
+    expect(slotButton('Change')).toHaveClass('bf-btn-ghost', 'bf-btn-sm');
+    expect(slotButton('Choose')).toBeNull();
+    expect(within(region('Orchestrator')).queryByRole('button', { name: /^Add a model/ })).toBeNull();
+
+    edit('claude_code', 'orchestrator', []);
+
+    expect(slotButton('Choose')).toHaveClass('bf-btn-ghost', 'bf-btn-sm');
+    expect(slotButton('Change')).toBeNull();
+  });
+
+  it('a pick replaces the one model, closes the picker, focuses the button and announces; Save sends one model', async () => {
+    mocks.putModelRows.mockResolvedValue(rowsResponse());
+    await renderLoaded();
+    fireEvent.click(slotButton('Change')!);
+    expect(slotButton('Change')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('dialog', { name: 'Change the Orchestrator model' })).toBeInTheDocument();
+
+    expectAnnounced(() => typeAndEnter('sonnet'));
+
+    expect(slotModels()).toEqual(['sonnet']);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(slotButton('Change')).toHaveFocus();
+    expect(within(region('Orchestrator')).getAllByRole('listitem').map((li) => cell(li, '.ms-id'))).toEqual(['sonnet']);
+    expect(status()).toHaveAttribute('data-state', 'unsaved');
+
+    // A typed exact version replaces it too, in its stored form.
+    fireEvent.click(slotButton('Change')!);
+    typeAndEnter('claude-opus-5.5');
+    expect(slotModels()).toEqual(['claude-opus-5-5']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Claude Code rows' }));
+    await waitFor(() => expect(mocks.putModelRows).toHaveBeenCalledOnce());
+    expect(mocks.putModelRows.mock.calls[0][1].orchestrator).toEqual({ models: ['claude-opus-5-5'], effort: 'high' });
+  });
+
+  it('Choose fills an empty slot with one model and becomes Change', async () => {
+    const res = rowsResponse();
+    delete res.rows.claude_code.orchestrator;
+    mocks.getModelRows.mockResolvedValue(res);
+    await renderLoaded();
+    expect(region('Orchestrator').querySelector('.ms-empty')).not.toBeNull();
+
+    fireEvent.click(slotButton('Choose')!);
+    typeAndEnter('opus');
+
+    expect(slotModels()).toEqual(['opus']);
+    expect(slotButton('Change')).toHaveFocus();
+    expect(region('Orchestrator').querySelector('.ms-empty')).toBeNull();
+  });
+
+  it('lists the current model as disabled: Enter on it changes nothing and says why', async () => {
+    await renderLoaded();
+    fireEvent.click(slotButton('Change')!);
+
+    expectAnnounced(() => typeAndEnter('opus'));
+
+    expect(highlighted()).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(slotModels()).toEqual(['opus']);
+    expect(status()).toHaveAttribute('data-state', 'saved');
+  });
+});
+
+describe('AdminModelSelectionPage - Claude Code effort', () => {
+  const effortSelect = (role: string) => within(region(role)).queryByRole<HTMLSelectElement>('combobox', { name: `${role} effort` });
+  const saveClaudeCode = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save Claude Code rows' }));
+    await waitFor(() => expect(mocks.putModelRows).toHaveBeenCalledOnce());
+    expect(mocks.putModelRows.mock.calls[0][0]).toBe('claude_code');
+    return mocks.putModelRows.mock.calls[0][1] as Record<string, Record<string, unknown>>;
+  };
+
+  beforeEach(() => {
+    channel.view = channelView('claude_code');
+    mocks.putModelRows.mockResolvedValue(rowsResponse());
+  });
+
+  it("shows each row's effort, unset where the row has none", async () => {
+    await renderLoaded();
+    expect(effortSelect('Orchestrator')).toHaveValue('high');
+    expect(effortSelect('Orchestrator')!.parentElement).not.toHaveClass('ms-select--unset');
+    expect(effortSelect('Coder')).toHaveValue('');
+    expect(effortSelect('Coder')!.parentElement).toHaveClass('ms-select--unset');
+    expect([...effortSelect('Coder')!.options].map((o) => o.value)).toEqual(['', 'low', 'medium', 'high', 'xhigh', 'max']);
+  });
+
+  it("an effort change dirties the tab, Discard puts the select back, and Save sends that role's effort", async () => {
+    await renderLoaded();
+
+    fireEvent.change(effortSelect('Coder')!, { target: { value: 'max' } });
+
+    expect(drafts.current!.rowsFor('claude_code').coder?.effort).toBe('max');
+    expect(effortSelect('Coder')).toHaveValue('max');
+    expect(effortSelect('Coder')!.parentElement).not.toHaveClass('ms-select--unset');
+    expect(tab('Claude Code').querySelector('.ps-tab-dot')).not.toBeNull();
+    expect(status()).toHaveAttribute('data-state', 'unsaved');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+
+    expect(effortSelect('Coder')).toHaveValue('');
+    expect(effortSelect('Coder')!.parentElement).toHaveClass('ms-select--unset');
+    expect(Object.keys(drafts.current!.rowsFor('claude_code').coder!)).toEqual(['models']);
+    expect(status()).toHaveAttribute('data-state', 'saved');
+
+    fireEvent.change(effortSelect('Coder')!, { target: { value: 'max' } });
+    expect(await saveClaudeCode()).toEqual({
+      orchestrator: { models: ['opus'], effort: 'high' },
+      coder: { models: ['sonnet', 'claude-opus-5-5'], effort: 'max' },
+    });
+  });
+
+  it('the unset option sends no effort key', async () => {
+    await renderLoaded();
+
+    fireEvent.change(effortSelect('Orchestrator')!, { target: { value: '' } });
+
+    expect(effortSelect('Orchestrator')!.parentElement).toHaveClass('ms-select--unset');
+    expect(status()).toHaveAttribute('data-state', 'unsaved');
+    const body = await saveClaudeCode();
+    expect(Object.keys(body.orchestrator)).toEqual(['models']);
+    expect(Object.keys(body.coder)).toEqual(['models']);
+  });
+
+  it('shows no effort select on an empty row or on the endpoint tab', async () => {
+    await renderLoaded();
+    expect(effortSelect('Reviewer')).toBeNull();
+    expect(effortSelect('Coder')).not.toBeNull();
+
+    edit('claude_code', 'coder', []);
+    expect(effortSelect('Coder')).toBeNull();
+
+    fireEvent.click(tab('OpenRouter'));
+    expect(screen.getByRole('tabpanel').querySelector('select')).toBeNull();
+  });
+
+  it('the unset option names the channel effort when one is set, and no level when none is', async () => {
+    const defaults = rowsResponse().defaults;
+    mocks.getModelRows.mockResolvedValue(rowsResponse({ defaults: { ...defaults, claude_code: { ...defaults.claude_code, effort: 'medium' } } }));
+    const { unmount } = await renderLoaded();
+    let unset = effortSelect('Coder')!.selectedOptions[0];
+    expect(unset.value).toBe('');
+    expect(unset.textContent).toContain('medium');
+    unmount();
+
+    mocks.getModelRows.mockResolvedValue(rowsResponse());
+    await renderLoaded();
+    unset = effortSelect('Coder')!.selectedOptions[0];
+    expect(unset.value).toBe('');
+    expect(EFFORTS.some((level) => unset.textContent?.includes(level))).toBe(false);
+  });
+
+  it('a row emptied and filled again starts with its effort unset', async () => {
+    await renderLoaded();
+    fireEvent.click(region('Orchestrator').querySelector<HTMLButtonElement>('button.ms-icon-btn--remove')!);
+    expect(effortSelect('Orchestrator')).toBeNull();
+
+    fireEvent.click(within(region('Orchestrator')).getByRole('button', { name: 'Choose the Orchestrator model' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search models' }), { target: { value: 'opus' } });
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search models' }), { key: 'Enter' });
+
+    expect(drafts.current!.rowsFor('claude_code').orchestrator).toEqual({ models: ['opus'] });
+    expect(effortSelect('Orchestrator')).toHaveValue('');
+    expect(status()).toHaveAttribute('data-state', 'unsaved');
   });
 });
 
@@ -945,7 +1122,7 @@ describe('AdminModelSelectionPage - removing', () => {
     expect(region('Orchestrator').contains(document.activeElement)).toBe(true);
   });
 
-  it('empties the Claude Code orchestrator slot', async () => {
+  it('empties the Claude Code orchestrator slot, leaving the empty text and focus on Choose', async () => {
     channel.view = channelView('claude_code');
     await renderLoaded();
 
@@ -953,7 +1130,7 @@ describe('AdminModelSelectionPage - removing', () => {
 
     expect(draftModels('claude_code', 'orchestrator')).toEqual([]);
     expect(region('Orchestrator').querySelector('.ms-empty')).not.toBeNull();
-    expect(region('Orchestrator').contains(document.activeElement)).toBe(true);
+    expect(within(region('Orchestrator')).getByRole('button', { name: 'Choose the Orchestrator model' })).toHaveFocus();
     expect(status()).toHaveAttribute('data-state', 'unsaved');
   });
 });

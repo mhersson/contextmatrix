@@ -17,7 +17,7 @@ export interface ChannelDrafts {
   rowsFor: (channel: LLMChannel) => ChannelRows;
   /** The channel's draft saves differently from its saved rows. */
   isDirty: (channel: LLMChannel) => boolean;
-  /** Replaces a role's models, in order. */
+  /** Replaces a role's models, in order; emptying the row drops its effort. */
   setModels: (channel: LLMChannel, role: ModelRole, models: string[]) => void;
   /** Sets a role's effort; "" leaves the row without one. */
   setEffort: (channel: LLMChannel, role: ModelRole, effort: Effort | '') => void;
@@ -68,7 +68,8 @@ export function useChannelDrafts(saved: ModelRowsResponse | null, onSaved: (resp
   );
 
   const setModels = useCallback(
-    (channel: LLMChannel, role: ModelRole, models: string[]) => edit(channel, role, (row) => ({ ...row, models: [...models] })),
+    // An empty role has no row to keep an effort on, so a row added again starts unset.
+    (channel: LLMChannel, role: ModelRole, models: string[]) => edit(channel, role, (row) => (models.length === 0 ? { models: [] } : { ...row, models: [...models] })),
     [edit],
   );
 

@@ -1073,10 +1073,24 @@ describes how a run's models are picked.
   price per 1M tokens from the gateway's model list
   (`GET /api/models?channel=endpoint`): "no price" when the gateway publishes
   none, `-` when the list does not hold the model. On the Claude Code tab each
-  model is marked `alias` or `exact version`, and the orchestrator holds one
-  model, shown without a position. A role without models names the channel
-  default (`backends.agent.default_model` or `claude_code.default_model`), or
-  says none is set.
+  model is marked `alias` or `exact version`. A role without models names the
+  channel default (`backends.agent.default_model` or
+  `claude_code.default_model`), or says none is set.
+- **Claude Code tab.** Each role with a model has an **Effort** select in its
+  head: `low`, `medium`, `high`, `xhigh`, `max`, or the unset option, which
+  leaves the row to the channel-wide `claude_code.effort` and names that
+  value ("Channel default (medium)"), or Claude Code's own when it is unset.
+  A change is an unsaved edit, and Save sends `effort` only for the rows
+  where it is set. A role without models has no select, since there is no
+  row to keep an effort on; emptying a row drops its effort, so the row filled
+  again starts unset. The orchestrator row holds one model: Claude Code
+  reports no incapable models, so a second one would never run. It has no
+  grip and no position, and instead of **+ Add model** it has **+ Choose
+  model** while empty and **Change model** while set. Both open the picker;
+  under **Change model** the slot's model is listed as `current` and cannot
+  be picked. A pick replaces the model and keeps the row's effort, so the row
+  never holds two.
+  The endpoint orchestrator row stays an ordered list.
 - **Adding a model.** **+ Add model** under a role opens a searchable picker
   (one at a time on the page). Typing filters it and the arrow keys move the
   highlight; Enter adds the highlighted model and a click the clicked one, at
@@ -1092,8 +1106,7 @@ describes how a run's models are picked.
   Claude Code. Models already in the row, and on the endpoint tab models on
   the blacklist (with its reason), are listed but cannot be added: the
   highlight still reaches them, and Enter says why. The endpoint tab's Add
-  buttons wait for the gateway's model list and the blacklist to load. The
-  Claude Code orchestrator slot has no Add button.
+  buttons wait for the gateway's model list and the blacklist to load.
 - **Reordering.** Each entry of a row has a grip; the Claude Code
   orchestrator slot, which holds one model, has none. Drag the grip with the
   pointer (a 5 px move starts the drag; on a touch screen, press and hold),
@@ -1113,7 +1126,8 @@ describes how a run's models are picked.
   slot's included, removes it as an unsaved edit and the positions
   renumber. Focus moves to the remove button now at that position (the last
   one when the last entry went), or, once the row is empty, to the role's Add
-  button, or to the role's title when no Add button can take focus.
+  button (**+ Choose model** in the Claude Code orchestrator slot), or to the
+  role's title when no Add button can take focus.
 - **Flags.** On the endpoint tab two kinds of entry are flagged, both
   "Skipped at run time.": an entry on the blacklist, tinted red with the
   `blacklisted` chip and the blacklist reason, and an entry missing from the

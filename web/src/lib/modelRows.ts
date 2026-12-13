@@ -12,6 +12,11 @@ export function channelDefaultModel(defaults: ModelRowsDefaults, channel: LLMCha
   return channel === 'endpoint' ? defaults.endpoint.model : defaults.claude_code.model;
 }
 
+/** The label of a Claude Code row's unset effort, which names what runs instead. */
+export function effortDefaultLabel(defaults: ModelRowsDefaults): string {
+  return defaults.claude_code.effort ? `Channel default (${defaults.claude_code.effort})` : "Channel default (Claude Code's own)";
+}
+
 /** The Claude Code orchestrator row holds exactly one model. */
 export function isSingleModelRow(channel: LLMChannel, role: ModelRole): boolean {
   return channel === 'claude_code' && role === 'orchestrator';

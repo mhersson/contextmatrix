@@ -1,8 +1,9 @@
 import { useRef } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { channelDefaultModel, isSingleModelRow, ROLE_TITLES } from '../../lib/modelRows';
-import type { ChannelModel, LLMChannel, ModelRole, ModelRowsDefaults } from '../../types';
+import { channelDefaultModel, effortDefaultLabel, isSingleModelRow, ROLE_TITLES } from '../../lib/modelRows';
+import { EFFORTS } from '../../types';
+import type { ChannelModel, Effort, LLMChannel, ModelRole, ModelRowsDefaults } from '../../types';
 import { ModelRowList } from './ModelRowList';
 
 interface RoleCopy {
@@ -43,10 +44,47 @@ const DEFAULT_KEY: Record<LLMChannel, string> = {
   claude_code: 'claude_code.default_model',
 };
 
+const toEffort = (value: string): Effort | '' => EFFORTS.find((e) => e === value) ?? '';
+
+interface EffortSelectProps {
+  id: string;
+  title: string;
+  effort: Effort | '';
+  defaults: ModelRowsDefaults;
+  onChange: (effort: Effort | '') => void;
+}
+
+/** A Claude Code row's effort; unset leaves it to claude_code.effort. */
+function EffortSelect({ id, title, effort, defaults, onChange }: EffortSelectProps) {
+  return (
+    <label className="ms-effort" htmlFor={id}>
+      Effort
+      <span className={`ms-select${effort === '' ? ' ms-select--unset' : ''}`}>
+        <select
+          id={id}
+          aria-label={`${title} effort`}
+          title="Unset uses the channel-wide effort, claude_code.effort"
+          value={effort}
+          onChange={(e) => onChange(toEffort(e.target.value))}
+        >
+          <option value="">{effortDefaultLabel(defaults)}</option>
+          {EFFORTS.map((e) => (
+            <option key={e} value={e}>
+              {e}
+            </option>
+          ))}
+        </select>
+      </span>
+    </label>
+  );
+}
+
 interface ModelRolePanelProps {
   channel: LLMChannel;
   role: ModelRole;
   models: string[];
+  /** The row's own effort, "" when unset; read on Claude Code only. */
+  effort: Effort | '';
   defaults: ModelRowsDefaults;
   /** The endpoint's model list by ID; null while it loads or when it is unavailable. */
   endpointModels: ReadonlyMap<string, ChannelModel> | null;
@@ -54,10 +92,11 @@ interface ModelRolePanelProps {
   blacklist: ReadonlyMap<string, string>;
   /** Takes the row's models in their new order, or without a removed one. */
   onModelsChange: (models: string[]) => void;
+  onEffortChange: (effort: Effort | '') => void;
   /** The page's live region. */
   announce: (text: string) => void;
-  /** The panel's last line: its Add control, when the row has one. */
-  addControl?: ReactNode;
+  /** The panel's last line: its Add control, or the one-model slot's Choose or Change control. */
+  addControl: ReactNode;
 }
 
 /** After a remove: the remove button now at that position, else the last one, else the Add button, else the title. */
@@ -71,7 +110,19 @@ function focusAfterRemove(section: HTMLElement, index: number) {
 }
 
 /** One role's row on one channel: what it drives, its models in order, or what runs without them. */
-export function ModelRolePanel({ channel, role, models, defaults, endpointModels, blacklist, onModelsChange, announce, addControl }: ModelRolePanelProps) {
+export function ModelRolePanel({
+  channel,
+  role,
+  models,
+  effort,
+  defaults,
+  endpointModels,
+  blacklist,
+  onModelsChange,
+  onEffortChange,
+  announce,
+  addControl,
+}: ModelRolePanelProps) {
   const sectionRef = useRef<HTMLElement>(null);
   const copy = ROLE_COPY[role];
   const title = ROLE_TITLES[role];
@@ -147,7 +198,12 @@ export function ModelRolePanel({ channel, role, models, defaults, endpointModels
           </div>
           <p className="ms-role-order">{copy.order[channel]}</p>
         </div>
-        <div className="ms-role-tools" />
+        <div className="ms-role-tools">
+          {/* An empty role has no row to keep an effort on. */}
+          {channel === 'claude_code' && n > 0 && (
+            <EffortSelect id={`ms-effort-${channel}-${role}`} title={title} effort={effort} defaults={defaults} onChange={onEffortChange} />
+          )}
+        </div>
       </div>
       <p className="ms-role-uses">
         <b>Used for</b>
@@ -158,7 +214,7 @@ export function ModelRolePanel({ channel, role, models, defaults, endpointModels
         <p className="ms-hint">Seats prefer a model that did not write the code under review. When the list has no such model, it is used anyway.</p>
       )}
       {role === 'coder' && n === 1 && <p className="ms-hint">With one model, a retry runs the same model.</p>}
-      {addControl ?? <div className="h-2.5" aria-hidden="true" />}
+      {addControl}
     </section>
   );
 }

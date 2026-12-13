@@ -94,35 +94,39 @@ export function AdminModelSelectionPage() {
     tabRefs.current.get(channel)?.focus();
   };
 
-  const addModel = (channel: LLMChannel, role: ModelRole, id: string) => {
+  // The one-model slot's pick replaces its model, so its row never holds two.
+  const pickModel = (channel: LLMChannel, role: ModelRole, id: string) => {
     const models = drafts.rowsFor(channel)[role]?.models ?? [];
     setOpenPicker(null);
-    if (!models.includes(id)) drafts.setModels(channel, role, [...models, id]);
+    if (models.includes(id)) return;
+    drafts.setModels(channel, role, isSingleModelRow(channel, role) ? [id] : [...models, id]);
   };
 
   const addControl = (channel: LLMChannel, role: ModelRole) => {
-    if (isSingleModelRow(channel, role)) return undefined;
     const key = `${channel}:${role}`;
     const title = ROLE_TITLES[role];
+    const models = drafts.rowsFor(channel)[role]?.models ?? [];
+    const single = isSingleModelRow(channel, role);
+    const verb = models.length > 0 ? 'Change' : 'Choose';
     // Claude Code needs no list: its options are the aliases and the typed ID.
     // Until the blacklist answers, a blacklisted model would look addable.
     const notReady = channel === 'endpoint' && (endpointList?.available !== true || blacklist.loading);
     return (
       <ModelPickerControl
         channel={channel}
-        mode="add"
+        mode={single ? 'replace' : 'add'}
         title={title}
-        taken={new Set(drafts.rowsFor(channel)[role]?.models ?? [])}
+        taken={new Set(models)}
         models={endpointList?.available ? endpointList.models : []}
         blacklist={blacklistReasons}
-        label="+ Add model"
-        buttonLabel={`Add a model to ${title}`}
+        label={single ? (models.length > 0 ? 'Change model' : '+ Choose model') : '+ Add model'}
+        buttonLabel={single ? `${verb} the ${title} model` : `Add a model to ${title}`}
         disabled={notReady}
         disabledReason={channel === 'endpoint' && endpointList?.available === false ? "Needs the gateway's model list." : undefined}
         open={openPicker === key}
         onOpen={() => setOpenPicker(key)}
         onClose={() => setOpenPicker((k) => (k === key ? null : k))}
-        onPick={(id) => addModel(channel, role, id)}
+        onPick={(id) => pickModel(channel, role, id)}
         announce={announce}
       />
     );
@@ -261,10 +265,12 @@ export function AdminModelSelectionPage() {
                       channel={selected}
                       role={role}
                       models={drafts.rowsFor(selected)[role]?.models ?? []}
+                      effort={drafts.rowsFor(selected)[role]?.effort ?? ''}
                       defaults={response.defaults}
                       endpointModels={endpointModels}
                       blacklist={blacklistReasons}
                       onModelsChange={(models) => drafts.setModels(selected, role, models)}
+                      onEffortChange={(effort) => drafts.setEffort(selected, role, effort)}
                       announce={announce}
                       addControl={addControl(selected, role)}
                     />

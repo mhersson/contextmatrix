@@ -73,6 +73,18 @@ describe('useChannelDrafts', () => {
     expect(result.current.drafts.rowsFor('claude_code').orchestrator).toEqual({ models: ['opus'] });
   });
 
+  it('emptying a row drops its effort, so the row added again starts unset; a model change keeps it', () => {
+    const { result } = renderHook(() => useHarness(response()));
+    act(() => result.current.drafts.setModels('claude_code', 'orchestrator', ['sonnet']));
+    expect(result.current.drafts.rowsFor('claude_code').orchestrator).toEqual({ models: ['sonnet'], effort: 'high' });
+
+    act(() => result.current.drafts.setModels('claude_code', 'orchestrator', []));
+    act(() => result.current.drafts.setModels('claude_code', 'orchestrator', ['opus']));
+
+    expect(result.current.drafts.rowsFor('claude_code').orchestrator).toEqual({ models: ['opus'] });
+    expect(result.current.drafts.isDirty('claude_code')).toBe(true);
+  });
+
   it('ignores edits before the rows have loaded', () => {
     const { result } = renderHook(() => useHarness(null));
     act(() => result.current.drafts.setModels('endpoint', 'coder', ['a/one']));
