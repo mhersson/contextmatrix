@@ -1,22 +1,23 @@
-import { useMemo, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { api } from '../../api/client';
 import { useAdminResource } from '../../hooks/useAdminResource';
 import { useAnnouncer } from '../../hooks/useAnnouncer';
-import { useChannelModels } from '../../hooks/useChannelModels';
 import { useLLMChannel } from '../../hooks/useLLMChannel';
 import { useModelRows } from '../../hooks/useModelRows';
 import { errorMessage } from '../../lib/errors';
 import { channelLabel } from '../../lib/llmChannel';
-import { channelDefaultModel, hasNoRows, isSingleModelRow, MAX_ROW_MODELS, ROLE_TITLES, roleTitleId } from '../../lib/modelRows';
-import { MODEL_ROLES } from '../../types';
-import type { ChannelModel, LLMChannel, LLMChannelView, ModelBlacklist, ModelRole } from '../../types';
+import { activeChannel, channelDefaultModel, hasNoRows, rowsToSave, sameRows, shownChannel } from '../../lib/modelRows';
+import { LLM_CHANNELS, MODEL_ROLES } from '../../types';
+import type { LLMChannel, LLMChannelView, ModelBlacklist, ModelRole } from '../../types';
 import { ConfirmModal } from '../ConfirmModal/ConfirmModal';
 import { ModelPickerControl } from '../ModelPicker';
+import { ModelRolePanel } from '../ModelRows/ModelRolePanel';
+import { RowAddControl } from '../ModelRows/RowAddControl';
+import { useChannelDrafts } from '../ModelRows/useChannelDrafts';
+import type { RowsByChannel } from '../ModelRows/useChannelDrafts';
+import { useEndpointModels } from '../ModelRows/useEndpointModels';
 import { ModelBlacklistTable } from './ModelBlacklistTable';
-import { ModelRolePanel } from './ModelRolePanel';
-import { useChannelDrafts } from './useChannelDrafts';
 
 const EMPTY_BLACKLIST: ModelBlacklist = { models: [] };
 
@@ -24,8 +25,6 @@ const fetchBlacklist = () => api.adminModelBlacklist();
 
 const BLACKLIST_PICKER = 'endpoint:blacklist';
 const BLACKLIST_TITLE_ID = 'ms-blacklist-title';
-
-const ROW_FULL_REASON = `A row holds at most ${MAX_ROW_MODELS} models.`;
 
 type StatusState = 'unavailable' | 'unsaved' | 'empty-default' | 'empty-agent-default' | 'saved';
 
@@ -54,7 +53,18 @@ function viewChannels(view: LLMChannelView | null): LLMChannel[] {
  * Open in none mode (see AdminGuard), admin-gated in multi mode. */
 export function AdminModelSelectionPage() {
   const rows = useModelRows();
-  const drafts = useChannelDrafts(rows.response, rows.replace);
+  const { replace } = rows;
+  // Each save carries one channel, which has a PUT of its own.
+  const putRows = useCallback(
+    async (sent: RowsByChannel) => {
+      for (const channel of LLM_CHANNELS) {
+        const channelRows = sent[channel];
+        if (channelRows) replace(await api.putModelRows(channel, rowsToSave(channel, channelRows)));
+      }
+    },
+    [replace],
+  );
+  const drafts = useChannelDrafts({ saved: rows.response?.rows ?? null, same: sameRows, put: putRows });
   const { view } = useLLMChannel();
   const blacklist = useAdminResource(fetchBlacklist, EMPTY_BLACKLIST, 'Failed to load model blacklist.');
   const [picked, setPicked] = useState<LLMChannel | null>(null);
@@ -71,12 +81,11 @@ export function AdminModelSelectionPage() {
   // this page edits. The view, which may know of a channel the agent cannot
   // use, fills in only when the answer names none or the rows failed to load.
   const channels = response ? (response.channels.length > 0 ? response.channels : viewChannels(view)) : rows.listError ? viewChannels(view) : [];
-  // A lone tab is active whatever the mode, which can name a channel only chats and blueprints use: from the rows it
-  // is the channel the agent runs on, from the view the only one configured. With more, it is unknown until the view answers.
-  const active = channels.length === 1 ? channels[0] : (view?.mode ?? null);
+  // A lone tab taken from the rows is the channel the agent runs on; taken from the view, the only one configured.
+  const active = activeChannel(channels, view);
   // False while the active channel is unknown: no tab reads as inactive then.
   const isInactive = (channel: LLMChannel) => active !== null && channel !== active;
-  const selected = picked !== null && channels.includes(picked) ? picked : active !== null && channels.includes(active) ? active : (channels[0] ?? null);
+  const selected = shownChannel(channels, picked, active);
 
   // Any change of the shown channel closes the picker, not only a tab click:
   // the view can move the page to the active channel before a tab is picked.
@@ -86,21 +95,17 @@ export function AdminModelSelectionPage() {
     setOpenPicker(null);
   }
 
-  const { list: endpointList, refresh: refreshEndpointModels } = useChannelModels(channels.includes('endpoint') ? 'endpoint' : null);
-  const endpointModels = useMemo(
-    () => (endpointList?.available ? new Map<string, ChannelModel>(endpointList.models.map((m) => [m.id, m])) : null),
-    [endpointList],
-  );
+  const endpoint = useEndpointModels(channels.includes('endpoint'));
+  const endpointList = endpoint.list;
   // From the blacklist the table shows, so the picker, the row flags and the table agree, also while the gateway's list is down.
   const blacklistReasons = useMemo(() => new Map(blacklist.items.models.map((m) => [m.slug, m.reason])), [blacklist.items]);
   // A slug still being written counts as blacklisted, so the picker never offers it twice.
   const blacklistTaken = useMemo(() => new Set([...blacklistReasons.keys(), ...posting]), [blacklistReasons, posting]);
   // Until the blacklist answers, a blacklisted model would look addable.
   const endpointNotReady = endpointList?.available !== true || blacklist.loading;
-  const endpointDownReason = endpointList?.available === false ? "Needs the gateway's model list." : undefined;
-  const endpointPickable = endpointList?.available ? endpointList.models : [];
+  const endpointPicking = { models: endpoint.pickable, notReady: endpointNotReady, downReason: endpoint.downReason };
 
-  const label = (channel: LLMChannel) => (view ? channelLabel(view, channel) : channel === 'claude_code' ? 'Claude Code' : 'Endpoint');
+  const label = (channel: LLMChannel) => channelLabel(view, channel);
 
   const statusOf = (channel: LLMChannel): StatusState => {
     if (!response) return 'unavailable';
@@ -122,7 +127,7 @@ export function AdminModelSelectionPage() {
 
   // Save is disabled while its PUT runs and once the channel is clean, and Discard unmounts: the tab takes focus.
   const saveChannel = async (channel: LLMChannel) => {
-    await drafts.save(channel);
+    await drafts.save([channel]);
     // Only when the Save button's focus went nowhere: focus moved during the PUT stays where the operator put it.
     const active = document.activeElement;
     if (active === null || active === document.body || active.closest('.ms-save')) focusTab(channel);
@@ -133,49 +138,19 @@ export function AdminModelSelectionPage() {
     focusTab(channel);
   };
 
-  // The one-model slot's pick replaces its model, so its row never holds two.
-  const pickModel = (channel: LLMChannel, role: ModelRole, id: string) => {
-    const models = drafts.rowsFor(channel)[role]?.models ?? [];
-    setOpenPicker(null);
-    if (models.includes(id)) return;
-    const next = isSingleModelRow(channel, role) ? [id] : [...models, id];
-    if (next.length < MAX_ROW_MODELS) {
-      drafts.setModels(channel, role, next);
-      return;
-    }
-    // The pick disables the Add button that has focus, so the new entry's remove button takes it.
-    flushSync(() => drafts.setModels(channel, role, next));
-    const removes = document.getElementById(roleTitleId(channel, role))?.closest('section')?.querySelectorAll<HTMLButtonElement>('.ms-icon-btn--remove');
-    removes?.[removes.length - 1]?.focus();
-  };
-
   const addControl = (channel: LLMChannel, role: ModelRole) => {
     const key = `${channel}:${role}`;
-    const title = ROLE_TITLES[role];
-    const models = drafts.rowsFor(channel)[role]?.models ?? [];
-    const single = isSingleModelRow(channel, role);
-    const verb = models.length > 0 ? 'Change' : 'Choose';
-    // Claude Code needs no list: its options are the aliases and the typed ID.
-    const endpoint = channel === 'endpoint';
-    const full = models.length >= MAX_ROW_MODELS;
-    // The list reason wins: until the list loads, freeing a place adds nothing.
-    const reason = (endpoint ? endpointDownReason : undefined) ?? (full ? ROW_FULL_REASON : undefined);
     return (
-      <ModelPickerControl
+      <RowAddControl
         channel={channel}
-        mode={single ? 'replace' : 'add'}
-        title={title}
-        taken={new Set(models)}
-        models={endpointPickable}
+        role={role}
+        models={drafts.rowsFor(channel)[role]?.models ?? []}
+        endpoint={endpointPicking}
         blacklist={blacklistReasons}
-        label={single ? (models.length > 0 ? 'Change model' : '+ Choose model') : '+ Add model'}
-        buttonLabel={single ? `${verb} the ${title} model` : `Add a model to ${title}`}
-        disabled={(endpoint && endpointNotReady) || full}
-        disabledReason={reason}
         open={openPicker === key}
         onOpen={() => setOpenPicker(key)}
         onClose={() => setOpenPicker((k) => (k === key ? null : k))}
-        onPick={(id) => pickModel(channel, role, id)}
+        onModelsChange={(models) => drafts.setModels(channel, role, models)}
         announce={announce}
       />
     );
@@ -196,7 +171,7 @@ export function AdminModelSelectionPage() {
     if (posted) {
       announce(`Blacklisted ${id}.`);
       // The endpoint list carries the blacklist flags.
-      refreshEndpointModels();
+      endpoint.refresh();
       // Held as taken until the refetched blacklist holds it.
       await blacklist.refetch();
     }
@@ -213,12 +188,12 @@ export function AdminModelSelectionPage() {
       mode="blacklist"
       title="Blacklist"
       taken={blacklistTaken}
-      models={endpointPickable}
+      models={endpoint.pickable}
       blacklist={blacklistReasons}
       label="+ Blacklist a model"
       buttonLabel="Blacklist a model"
       disabled={endpointNotReady}
-      disabledReason={endpointDownReason}
+      disabledReason={endpoint.downReason}
       open={openPicker === BLACKLIST_PICKER}
       onOpen={() => setOpenPicker(BLACKLIST_PICKER)}
       onClose={() => setOpenPicker((k) => (k === BLACKLIST_PICKER ? null : k))}
@@ -254,7 +229,7 @@ export function AdminModelSelectionPage() {
     const title = document.getElementById(BLACKLIST_TITLE_ID);
     (title?.closest('section')?.querySelector<HTMLButtonElement>('.ms-add button:not(:disabled)') ?? title)?.focus();
     // The endpoint list carries the blacklist flags.
-    refreshEndpointModels();
+    endpoint.refresh();
     await blacklist.refetch();
   };
 
@@ -349,7 +324,7 @@ export function AdminModelSelectionPage() {
                   status={statusOf(selected)}
                   inactive={isInactive(selected)}
                   dirty={drafts.isDirty(selected)}
-                  saving={drafts.saving}
+                  saving={drafts.saving[0] ?? null}
                   channel={selected}
                   label={label(selected)}
                   error={drafts.saveErrors[selected] ?? null}
@@ -374,7 +349,7 @@ export function AdminModelSelectionPage() {
                       models={drafts.rowsFor(selected)[role]?.models ?? []}
                       effort={drafts.rowsFor(selected)[role]?.effort ?? ''}
                       defaults={response.defaults}
-                      endpointModels={endpointModels}
+                      endpointModels={endpoint.byId}
                       blacklist={blacklistReasons}
                       onModelsChange={(models) => drafts.setModels(selected, role, models)}
                       onEffortChange={(effort) => drafts.setEffort(selected, role, effort)}

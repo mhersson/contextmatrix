@@ -793,6 +793,8 @@ export interface ModelBlacklist {
 /** Global LLM channel: the configured endpoint, or the Claude Code subscription. */
 export type LLMChannel = 'endpoint' | 'claude_code';
 
+export const LLM_CHANNELS: readonly LLMChannel[] = ['endpoint', 'claude_code'];
+
 export interface LLMChannelCounts {
   cards: number;
   chats: number;

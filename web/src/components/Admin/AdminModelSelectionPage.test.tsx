@@ -2,10 +2,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import type { Active } from '@dnd-kit/core';
 import { AdminModelSelectionPage } from './AdminModelSelectionPage';
-import { MODEL_ROW_DND_ACCESSIBILITY } from './modelRowDnd';
+import { MODEL_ROW_DND_ACCESSIBILITY } from '../ModelRows/modelRowDnd';
 import { MAX_ROW_MODELS } from '../../lib/modelRows';
 import { resetChannelModelsCacheForTests } from '../../hooks/useChannelModels';
-import type { ChannelDrafts } from './useChannelDrafts';
+import type { ChannelDrafts } from '../ModelRows/useChannelDrafts';
 import { EFFORTS } from '../../types';
 import type { ChannelModel, ChannelModelList, LLMChannel, LLMChannelView, ModelBlacklistEntry, ModelRowsResponse } from '../../types';
 
@@ -27,8 +27,8 @@ vi.mock('../../hooks/useLLMChannel', () => ({
   useLLMChannel: () => ({ view: channel.view, setMode: async () => {}, error: null, clearError: () => {} }),
 }));
 
-vi.mock('./useChannelDrafts', async (importOriginal) => {
-  const orig = await importOriginal<typeof import('./useChannelDrafts')>();
+vi.mock('../ModelRows/useChannelDrafts', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../ModelRows/useChannelDrafts')>();
   return {
     ...orig,
     useChannelDrafts: (...args: Parameters<typeof orig.useChannelDrafts>) => {

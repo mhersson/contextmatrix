@@ -96,7 +96,15 @@ interface ModelRolePanelProps {
   /** The page's live region. */
   announce: (text: string) => void;
   /** The panel's last line: its Add control, or the one-model slot's Choose or Change control. */
-  addControl: ReactNode;
+  addControl?: ReactNode;
+  /** False for a row shown but not edited here: no grips, no remove buttons and no effort select. */
+  editable?: boolean;
+  /** For read-only viewers: the grips cannot lift an entry. */
+  disabled?: boolean;
+  /** Replaces the text a row without models shows. */
+  emptyText?: ReactNode;
+  /** The role title's heading level, under the page's own headings; the look stays the same. */
+  headingLevel?: 2 | 3 | 4;
 }
 
 /** After a remove: the remove button now at that position, else the last one, else the Add button, else the title. */
@@ -122,7 +130,12 @@ export function ModelRolePanel({
   onEffortChange,
   announce,
   addControl,
+  editable = true,
+  disabled = false,
+  emptyText,
+  headingLevel = 2,
 }: ModelRolePanelProps) {
+  const Title = `h${headingLevel}` as const;
   const sectionRef = useRef<HTMLElement>(null);
   const copy = ROLE_COPY[role];
   const title = ROLE_TITLES[role];
@@ -142,17 +155,14 @@ export function ModelRolePanel({
 
   let body;
   if (n === 0) {
-    body = (
-      <div className="ms-empty">
-        {defaultModel ? (
-          <>
-            {noun}. The channel default runs instead: <code title={`Set by ${DEFAULT_KEY[channel]}`}>{defaultModel}</code>.
-          </>
-        ) : (
-          `${noun}, and no channel default is set, so the agent's own default model runs.`
-        )}
-      </div>
+    const fallback = defaultModel ? (
+      <>
+        {noun}. The channel default runs instead: <code title={`Set by ${DEFAULT_KEY[channel]}`}>{defaultModel}</code>.
+      </>
+    ) : (
+      `${noun}, and no channel default is set, so the agent's own default model runs.`
     );
+    body = <div className="ms-empty">{emptyText ?? fallback}</div>;
   } else {
     body = (
       <>
@@ -171,6 +181,8 @@ export function ModelRolePanel({
           title={title}
           models={models}
           single={single}
+          editable={editable}
+          disabled={disabled}
           endpointModels={endpointModels}
           blacklist={blacklist}
           onReorder={onModelsChange}
@@ -183,7 +195,7 @@ export function ModelRolePanel({
   return (
     <section
       ref={sectionRef}
-      className={`apd-panel ms-role${channel === 'claude_code' ? ' ms-role--cc' : ''}`}
+      className={`apd-panel ms-role${channel === 'claude_code' ? ' ms-role--cc' : ''}${editable ? '' : ' ms-role--readonly'}`}
       style={{ '--apd-acc': copy.tone } as CSSProperties}
       aria-labelledby={titleId}
       data-channel={channel}
@@ -192,15 +204,15 @@ export function ModelRolePanel({
       <div className="ms-role-head">
         <div className="ms-role-titles">
           <div className="ms-role-title-row">
-            <h2 className="apd-panel-title" id={titleId} tabIndex={-1}>
+            <Title className="apd-panel-title" id={titleId} tabIndex={-1}>
               {title}
-            </h2>
+            </Title>
           </div>
           <p className="ms-role-order">{copy.order[channel]}</p>
         </div>
         <div className="ms-role-tools">
           {/* An empty role has no row to keep an effort on. */}
-          {channel === 'claude_code' && n > 0 && (
+          {editable && channel === 'claude_code' && n > 0 && (
             <EffortSelect id={`ms-effort-${channel}-${role}`} title={title} effort={effort} defaults={defaults} onChange={onEffortChange} />
           )}
         </div>

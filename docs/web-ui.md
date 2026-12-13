@@ -967,25 +967,49 @@ opens. The server caches backend answers for 2 seconds and bounds each probe at
   display name), card prefix (derived, uppercase) and code repo URL. It creates
   the board with the default states, types, priorities and transitions from
   [boards](boards.md).
-- **Project Settings** (`s`) edits everything in `.board.yaml`, grouped into
-  five tabs under a header that carries the project's name, prefix and card
-  count. **Source** holds the code repo URL, GitHub issue import, the
-  knowledge provider and scope (a dropdown of the configured provider names; a
-  name the server no longer configures stays selectable with a warning; see
-  [knowledge providers](knowledge.md)) and, in
+- **Project Settings** (`s`) edits everything in `.board.yaml`, and the
+  project's model rows, grouped into six tabs under a header that carries the
+  project's name, prefix and card count. **Source** holds the code repo URL,
+  GitHub issue import, the knowledge provider and scope (a dropdown of the
+  configured provider names; a name the server no longer configures stays
+  selectable with a warning; see [knowledge providers](knowledge.md)) and, in
   `multi` mode, the GitHub credential binding. **Workflow** holds states,
   types and priorities (`stalled` and `not_planned` cannot be removed) and the
   transition matrix: rows are where a card is, columns where it may go.
   **Automation** holds card defaults (what a new card's Automation rail starts
-  with) and default skills. **Execution** holds the proof-of-concept switch,
-  the remote-execution worker images and the verify gate. The switch has its
-  explanation printed beside it: cards get one generic code review instead of
-  three specialists, tests cover the main behaviour, there is no dedicated
-  security review and maintainability findings do not block, while real bugs
-  and vulnerabilities still do. It applies to runs started after the
-  save. **Danger** deletes the project. A tab with unsaved edits shows a dot
-  until Save changes or Discard. In `multi` mode the wizard is admin-only and
-  the settings page is read-only for non-admins.
+  with) and default skills. **Models** holds the project's model rows (below).
+  **Execution** holds the proof-of-concept switch, the remote-execution worker
+  images and the verify gate. The switch has its explanation printed beside
+  it: cards get one generic code review instead of three specialists, tests
+  cover the main behaviour, there is no dedicated security review and
+  maintainability findings do not block, while real bugs and vulnerabilities
+  still do. It applies to runs started after the save. **Danger** deletes the
+  project. A tab with unsaved edits shows a dot until Save changes or Discard.
+  In `multi` mode the wizard is admin-only and the settings page is read-only
+  for non-admins.
+- **Models tab.** Per LLM channel the agent backend can run on, which models
+  run this project's cards, role by role
+  (`GET /api/projects/{project}/model-rows`). A role with a project row shows
+  it in the [Model selection](#model-selection) page's row editor: reorder by
+  the grip, remove, add from the picker, at most 20 models, and on Claude Code
+  the effort select and the one-model orchestrator slot. A blacklisted model
+  cannot be added; the reasons come from the gateway's model list. A role
+  without a project row shows the global row it uses, read-only, without grip,
+  remove or add. With two channels a switch picks the one shown: it opens on
+  the active LLM channel, a channel with unsaved project edits carries a dot,
+  and a note names the active channel. One channel shows no switch. Models
+  edits join Save changes and Discard: the save sends
+  `PUT /api/projects/{project}/model-rows` first, carrying both channels'
+  rows, and only then the project's other changes; a refused rows save shows
+  the server's details and saves nothing else. Edits made while the save runs
+  stay unsaved when it answers, unless they end at the rows it sent. A project
+  row saved empty is removed, so the role falls back as a role without one
+  does: to the global row, else the channel default, else the agent's own
+  default model. The rows live in this instance's `ops.db`, not in
+  `.board.yaml`: on a shared board each instance keeps its own (see
+  [shared boards](shared-boards.md#model-rows)). When the rows cannot be
+  loaded the tab says so, and the other tabs work as before. Read-only viewers
+  can switch the channel but not edit.
 - A proof-of-concept project shows a small POC label next to its name in the
   sidebar; its tooltip gives the short form of the same explanation.
 

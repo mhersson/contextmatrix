@@ -21,15 +21,17 @@ alias or ID when it starts on Claude Code (see
 | I want to...                                  | Knob                                                                             | Where                                                                                     |
 | --------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Run a role's models in my order on every card | A global [model row](#model-rows)                                                | The Model selection page, `PUT /api/admin/model-rows/{channel}`                           |
-| Use other models in one project               | A project model row                                                              | `PUT /api/projects/{project}/model-rows`                                                  |
+| Use other models in one project               | A project model row                                                              | Project settings, Models tab; `PUT /api/projects/{project}/model-rows`                    |
 | Force one model for one card                  | A card pin: `model_orchestrator`, `model_coder`, `model_reviewer`                | Card panel, `PATCH` card                                                                  |
 | Set what runs when a role has no row          | The channel default: `backends.agent.default_model`, `claude_code.default_model` | `config.yaml`                                                                             |
-| Set Claude Code's effort for one role         | `effort` on that role's `claude_code` row                                        | The Model selection page (global rows), the model-rows routes                             |
+| Set Claude Code's effort for one role         | `effort` on that role's `claude_code` row                                        | The Model selection page, the project Models tab, the model-rows routes                   |
 | Skip a model in every endpoint row walk       | The [blacklist](#the-blacklist)                                                  | The Model selection page's blacklist panel, `POST /api/admin/model-blacklist`             |
 | Let a blacklisted model run again             | Delist it                                                                        | The Model selection page's blacklist panel, `DELETE /api/admin/model-blacklist/{slug...}` |
 
 The web UI's Model selection page, which edits the global rows and the
-blacklist, is described in [web UI](web-ui.md#model-selection).
+blacklist, is described in [web UI](web-ui.md#model-selection), and the
+project settings Models tab, which edits a project's rows, in
+[web UI](web-ui.md#projects).
 
 ## Who computes what
 
