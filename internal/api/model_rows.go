@@ -70,7 +70,7 @@ type modelRowsClaudeCodeDefaults struct {
 	Effort string `json:"effort"`
 }
 
-// modelRowsDefaults is what runs on each channel for a role with no row.
+// modelRowsDefaults holds each channel's configured default model settings.
 type modelRowsDefaults struct {
 	Endpoint   modelRowsEndpointDefaults   `json:"endpoint"`
 	ClaudeCode modelRowsClaudeCodeDefaults `json:"claude_code"`
@@ -277,7 +277,7 @@ func (h *modelRowsHandlers) writeProject(w http.ResponseWriter, r *http.Request,
 
 // putProject handles PUT /api/projects/{project}/model-rows: the body, keyed
 // by channel, replaces all of the project's rows. A role with no row there
-// inherits the global row.
+// resolves to the global row.
 func (h *modelRowsHandlers) putProject(w http.ResponseWriter, r *http.Request) {
 	if !h.gate(w, r) {
 		return

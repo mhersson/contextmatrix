@@ -833,14 +833,15 @@ URL-encoding. Returns **200 OK** with the deleted slug:
 
 Same registration and gating as the model-blacklist routes. Returns the
 global model rows: per channel and role, the ordered models the operator
-chose. `rows` always carries both
-channel keys, `{}` for a channel with no rows, and a role key only for a role
-that has a row. `effort` appears only on a `claude_code` row that sets one.
+chose. `rows` always carries both channel keys, `{}` for a channel with no
+rows, and a role key only for a role that has a row. `effort` appears only on
+a `claude_code` row that sets one. Card triggers do not carry these rows;
+[model selection](model-selection.md) describes how a run's models are picked.
 
-`defaults` is what runs for a role with no row: `endpoint.model` is
-`backends.agent.default_model` (empty without an agent backend or when unset),
-and `claude_code` carries `claude_code.default_model` and
-`claude_code.effort`. Empty values are sent as `""`.
+`defaults` holds each channel's default model settings from the config:
+`endpoint.model` is `backends.agent.default_model` (empty without an agent
+backend or when unset), and `claude_code` carries `claude_code.default_model`
+and `claude_code.effort`. Empty values are sent as `""`.
 
 `channels` lists the channels the agent backend can run on, from the config,
 in this order: `endpoint` when `llm_endpoint.type` is set, `claude_code` when
@@ -889,8 +890,8 @@ A row is stored as checked, entries trimmed. Nothing is stored when any row
 is rejected:
 
 - At least one model, none listed twice. `effort` is allowed on `claude_code`
-  only, as one of `low`, `medium`, `high`, `xhigh`, `max`; empty uses
-  `claude_code.effort`.
+  only, as one of `low`, `medium`, `high`, `xhigh`, `max`; empty leaves the
+  row without its own effort.
 - A `claude_code` entry is an alias (`opus`, `sonnet`, `haiku`, `fable`) or a
   Claude Code model ID, stored in the form Claude Code runs:
   `claude-opus-5.5` and `anthropic/claude-opus-5.5` are stored as
@@ -915,7 +916,7 @@ Readable like `GET /api/projects/{project}`: open in none mode, any session
 in multi mode. Returns the project's model rows beside the global ones.
 `project` and `global` have the shape of `rows` in `GET /api/admin/model-rows`:
 both channel keys always, a role key only for a role that has a row. A role
-with no project row inherits the global row. `defaults` and `channels` are as
+with no project row resolves to the global row. `defaults` and `channels` are as
 in `GET /api/admin/model-rows`. `updated_at` (RFC 3339) and `updated_by`
 describe the latest row the project holds; both are omitted while the project
 has no rows.
@@ -950,7 +951,7 @@ Replaces all of the project's rows, on both channels, in one transaction. The
 body is keyed by channel; each channel holds a row per role, as in the body
 of `PUT /api/admin/model-rows/{channel}`. Both channels are accepted whatever
 `channels` lists. A missing channel, a missing role or an empty `models` list
-leaves no project row for it, so the role inherits the global row; `{}`
+leaves no project row for it, so the role resolves to the global row; `{}`
 removes every project row. Returns **200 OK** with the `GET` body.
 `updated_by` is set as on the global put.
 

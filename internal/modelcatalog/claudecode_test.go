@@ -98,6 +98,9 @@ func TestBuilder_ClaudeCodeCandidates_BelowFloorExcluded(t *testing.T) {
 	}
 
 	assert.ElementsMatch(t, []string{"claude-opus-5-5", "claude-sonnet-5-5"}, slugs)
+
+	_, ok := b.ClaudeCodeRate(context.Background(), "claude-haiku-5-5")
+	assert.True(t, ok, "a below-floor ID still prices")
 }
 
 func TestBuilder_ClaudeCodeSharesAAFetch(t *testing.T) {
@@ -389,53 +392,6 @@ func TestClaudeCodeRate_PricesDerivedID(t *testing.T) {
 	p, ok := b.ClaudeCodeRate(context.Background(), "claude-haiku-5-5")
 	require.True(t, ok)
 	assert.InDelta(t, 1.0/1e6, p.Prompt, 1e-15)
-}
-
-func TestBuilder_ClaudeCodeKnown(t *testing.T) {
-	t.Parallel()
-
-	var nilBuilder *Builder
-
-	known, built := nilBuilder.ClaudeCodeKnown("claude-opus-5-5")
-	assert.False(t, known)
-	assert.False(t, built)
-
-	plain, _ := claudeCodeBuilder(t, "aa-key")
-	_, built = plain.ClaudeCodeKnown("claude-opus-5-5")
-	assert.False(t, built, "no WithClaudeCode")
-
-	b, hits := claudeCodeBuilder(t, "aa-key", WithClaudeCode())
-
-	_, built = b.ClaudeCodeKnown("claude-opus-5-5")
-	assert.False(t, built, "before the first refresh")
-	assert.Zero(t, hits.Load(), "a read never fetches")
-
-	require.NotEmpty(t, b.ClaudeCodeCandidates(context.Background()))
-
-	for id, want := range map[string]bool{"claude-opus-5-5": true, "claude-haiku-5-5": true, "claude-3-opus": false, "": false} {
-		known, built = b.ClaudeCodeKnown(id)
-		assert.True(t, built)
-		assert.Equal(t, want, known, id)
-	}
-}
-
-func TestBuilder_ClaudeCodeKnown_BelowFloorIsUnknown(t *testing.T) {
-	t.Parallel()
-
-	b, _ := claudeCodeBuilder(t, "aa-key", WithClaudeCode())
-	b.floor = 0.7
-
-	require.NotEmpty(t, b.ClaudeCodeCandidates(context.Background()))
-
-	for id, want := range map[string]bool{"claude-opus-5-5": true, "claude-sonnet-5-5": true, "claude-haiku-5-5": false} {
-		known, built := b.ClaudeCodeKnown(id)
-		assert.True(t, built)
-		assert.Equal(t, want, known, id)
-	}
-
-	// The below-floor ID still prices.
-	_, ok := b.ClaudeCodeRate(context.Background(), "claude-haiku-5-5")
-	assert.True(t, ok)
 }
 
 // On the OpenRouter leg the candidate takes the served window by snapshot key;

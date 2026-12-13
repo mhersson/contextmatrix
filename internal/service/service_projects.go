@@ -712,7 +712,7 @@ func (s *CardService) finishProjectDelete(ctx context.Context, name string) {
 	}
 
 	// Best-effort: the project is already gone, and the model-row sweep drops
-	// whatever this leaves behind.
+	// whatever this leaves behind once any project is listed.
 	if err := s.modelRowCleaner.DeleteProjectModelRows(ctx, name); err != nil {
 		ctxlog.Logger(ctx).Warn("drop deleted project's model rows failed", "project", name, "error", err)
 	}

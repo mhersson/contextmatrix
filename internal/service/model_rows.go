@@ -71,7 +71,7 @@ func StartModelRowSweeper(ctx context.Context, bus *events.Bus, projects Project
 
 // sweepModelRows deletes the rows of every project that is neither loaded nor
 // a directory holding a .board.yaml, so a broken config never costs a project
-// its rows. When a listing fails it deletes nothing.
+// its rows. When a listing fails, or both come back empty, it deletes nothing.
 func sweepModelRows(ctx context.Context, projects ProjectDirLister, rows ModelRowSweepStore) error {
 	// Rows are read before the projects, so rows saved for a project created
 	// during the sweep are never taken for an orphan's.
@@ -92,6 +92,15 @@ func sweepModelRows(ctx context.Context, projects ProjectDirLister, rows ModelRo
 	dirs, err := projects.ProjectDirNames(ctx)
 	if err != nil {
 		return fmt.Errorf("list project directories: %w", err)
+	}
+
+	// A mistyped boards.dir or an unmounted volume lists no projects at all;
+	// sweeping then would wipe every project's overrides.
+	if len(loaded) == 0 && len(dirs) == 0 {
+		ctxlog.Logger(ctx).Warn("model row sweep skipped: no projects found while rows exist",
+			"projects_with_rows", len(withRows))
+
+		return nil
 	}
 
 	keep := make(map[string]bool, len(loaded)+len(dirs))

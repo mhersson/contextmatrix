@@ -223,7 +223,7 @@ func TestSweepModelRows_SkipsTheRunWhenAListingFails(t *testing.T) {
 
 func TestSweepModelRows_KeepsRowsSavedForAProjectCreatedDuringTheSweep(t *testing.T) {
 	rows := newFakeRowStore("orphan")
-	lister := &fakeProjectLister{}
+	lister := &fakeProjectLister{dirs: []string{"kept"}}
 	lister.afterDirs = func() {
 		lister.projects = append(lister.projects, "fresh")
 
@@ -239,9 +239,17 @@ func TestSweepModelRows_OneFailedDeleteDoesNotStopTheOthers(t *testing.T) {
 	rows := newFakeRowStore("first", "second")
 	rows.deleteErr["first"] = boom
 
-	err := sweepModelRows(context.Background(), &fakeProjectLister{}, rows)
+	err := sweepModelRows(context.Background(), &fakeProjectLister{projects: []string{"kept"}}, rows)
 	require.ErrorIs(t, err, boom)
 	assert.Equal(t, []string{"second"}, rows.deleted)
+}
+
+func TestSweepModelRows_DeletesNothingWhenNoProjectIsListed(t *testing.T) {
+	rows := newFakeRowStore("alpha", "beta")
+
+	require.NoError(t, sweepModelRows(context.Background(), &fakeProjectLister{}, rows))
+	assert.Empty(t, rows.deleted)
+	assert.Equal(t, []string{"alpha", "beta"}, rows.remaining())
 }
 
 func TestStartModelRowSweeper_SweepsAtStartupAndAfterEachSync(t *testing.T) {
@@ -259,7 +267,7 @@ func TestStartModelRowSweeper_SweepsAtStartupAndAfterEachSync(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	StartModelRowSweeper(ctx, bus, &fakeProjectLister{}, rows)
+	StartModelRowSweeper(ctx, bus, &fakeProjectLister{projects: []string{"kept"}}, rows)
 
 	require.Eventually(t, func() bool { return len(rows.remaining()) == 0 }, time.Second, 5*time.Millisecond,
 		"the startup sweep drops the orphan")

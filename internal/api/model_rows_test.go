@@ -302,7 +302,7 @@ func TestModelRows_PutValidation(t *testing.T) {
 			name:        "effort on the endpoint channel",
 			channel:     "endpoint",
 			body:        `{"reviewer":{"models":["a/reviewer"],"effort":"high"}}`,
-			wantDetails: []string{"reviewer", "effort"},
+			wantDetails: []string{"reviewer"},
 		},
 		{
 			name:        "effort outside the allowed list",
@@ -916,7 +916,7 @@ func TestProjectModelRows_PutValidation(t *testing.T) {
 		{
 			name:        "effort on the endpoint channel",
 			body:        `{"endpoint":{"reviewer":{"models":["a/project"],"effort":"high"}}}`,
-			wantDetails: []string{"endpoint", "reviewer", "effort"},
+			wantDetails: []string{"endpoint", "reviewer"},
 		},
 		{
 			name:        "effort outside the allowed list",

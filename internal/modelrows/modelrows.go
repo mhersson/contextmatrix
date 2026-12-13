@@ -65,7 +65,7 @@ func ParseRole(s string) (Role, error) {
 
 // Row is the ordered models for one role on one channel at one scope. A row
 // with no models is no row. Effort is set on the claude_code channel only;
-// empty means the channel-wide default.
+// empty leaves the row without its own effort.
 type Row struct {
 	Models []string `json:"models"`
 	Effort string   `json:"effort,omitempty"`
