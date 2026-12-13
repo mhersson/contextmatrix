@@ -13,8 +13,8 @@ repository) is the **algorithm**: it makes every pick. Nothing in this
 repository selects a model for a card run.
 
 Chat sessions are out of scope: a chat receives a single model choice
-validated against the served catalog (by form alone, as a Claude Code alias or
-ID, when it starts on Claude Code), never a selection payload.
+validated against the gateway's tool-capable list (by form alone, as a Claude
+Code alias or ID, when it starts on Claude Code), never a selection payload.
 
 ## Steering the selector
 
@@ -328,14 +328,13 @@ intelligence index, the gateway models with tool use joined to a scored row
 counted), and the best AA score (prior 1.00).
 
 The Builder also serves adjacent read paths from the same cache: token pricing
-for cost tracking (every served model, including below-floor ones), the model
-pickers in the UI, card-pin validation, and the endpoint channel's model list
-(`GET /api/models?channel=endpoint`: every tool-capable model, unscreened). On
-the OpenRouter leg the picker and validation set is vendor-screened by the
-allowlist, with two exceptions that stay pickable: `openrouter/auto` and every
-operator favorite, even one outside the allowlist. A favorite outside the
-allowlist is still not a selection candidate. Pin validation fails open: a
-catalog outage never blocks card writes.
+for cost tracking (every served model, including below-floor ones) and the
+endpoint channel's model list (`Builder.Models`: every tool-capable model the
+gateway lists, unscreened), which backs `GET /api/models`, the chat and
+blueprint pickers, the chat start check and card-pin validation. Neither the
+allowlist nor the favorites screen that list; a model without tool support is
+not on it. Pin and chat validation fail open: a catalog outage never blocks a
+card write or a new chat.
 
 ### Builder modes
 
@@ -346,7 +345,7 @@ What the Builder produces depends on configuration
 | ------------------------------------------------------------------------ | ------------------------- | -------------------------------------------------------------- |
 | agent backend enabled and `aa_api_key` set                               | `aa+candidates`           | full catalog: candidates, pricing, pickers, validation         |
 | no AA key, `llm_endpoint.type: openai`                                   | `endpoint-pricing-only`   | pricing and pickers only, no candidates                        |
-| no AA key, agent or architect enabled, or chat enabled with an `api_key` | `openrouter-catalog-only` | served set and pricing only, no candidates                     |
+| no AA key, agent or architect enabled, or chat enabled with an `api_key` | `openrouter-catalog-only` | model list and pricing only, no candidates                     |
 | none of the above                                                        | no Builder                | no pricing, no pickers, no pin validation                      |
 
 The startup log line `model catalog builder initialized` names the mode.
@@ -388,15 +387,14 @@ is no Claude Code catalog.
   and it is blacklisted.
 
 Catalog membership is the candidates that clear the quality floor. It feeds
-the chat picker, never a model check. Without a catalog (no
-`backends.agent.aa_api_key`, or before the first refresh) the chat picker
-offers `claude_code.default_model` alone; with one, the picker lists
-`claude_code.default_model` when the catalog lacks it. A chat start or run
-model is checked by its form only, catalog or not: an alias (`opus`, `sonnet`,
-`haiku`, `fable`) passes as is, and a slug that maps to a well-formed ID runs as
-mapped. The chat picker and the architect start size an alias at 1,000,000
-tokens. A model that maps to neither is
-refused at chat start.
+no picker and no model check: the chat and blueprint pickers and
+`GET /api/models?channel=claude_code` offer the four aliases (`opus`,
+`sonnet`, `haiku`, `fable`), then `claude_code.default_model` when it is not
+one of them. A chat start or run model is checked by its form only: an alias
+passes as is, and a slug that maps to a well-formed ID runs as mapped. A card
+pin passes as an alias or a canonical Claude Code ID, whatever the channel.
+The chat picker and the architect start size an alias at 1,000,000 tokens. A
+model that maps to neither is refused at chat start.
 
 A trigger whose agent runs in `claude_code` mode (see
 [remote execution](remote-execution.md#claude-code-subscription-mode))
@@ -705,7 +703,8 @@ slug is an upsert: reason, sample card, reporter, and `last_seen` update,
 was delisted and fails again.
 
 The model pickers in the UI carry the flag too: `GET /api/models` and
-`GET /api/chats/models` mark blacklisted entries, and every picker surfaces
+`GET /api/chats/models` mark blacklisted entries on the endpoint channel's
+list, and every picker surfaces
 the marker at pick time - a "blacklisted" chip next to the combobox input and
 on the flagged entry in its dropdown, on favorites chips, and in the option
 text of plain dropdowns (where the text also states the meaning, since a
@@ -758,7 +757,7 @@ endpoints, and the equal prompt+completion price weighting.
 | Every phase runs on a default model            | No model row is set for the run's channel, or a stored row could not be read (logged at error level) | Each role without a row runs its card pin, else the trigger's `model`, the channel default |
 | A run is refused with `422` and the model selection is too large to send | The rows' models, the card's pins and the blacklist together would not fit the agent's 131,072-byte environment string | Shorten the blacklist or the pins; `details` gives the size and the limit |
 | Candidates gone after a restart during an AA outage | The cache is in-memory only - a restart loses the last-good catalog | While CM stays up, a failed refresh keeps serving the last-good catalog (60s retry cooldown); after a restart, candidates return on the first successful refresh |
-| A pinned model is ignored                      | The run's channel does not serve the pin: on `endpoint` a non-empty `selection.models` lacks it; on `claude_code` it has no Claude Code form | All resolution paths warn on the card and fall back: orchestrator resolution on each call, coder and reviewer picks once per run per pin type. CM validates pins against the wider served set, so the write was accepted |
+| A pinned model is ignored                      | The run's channel does not serve the pin: on `endpoint` a non-empty `selection.models` lacks it; on `claude_code` it has no Claude Code form | All resolution paths warn on the card and fall back: orchestrator resolution on each call, coder and reviewer picks once per run per pin type. CM accepts a pin on the endpoint list or with a Claude Code alias or ID form whatever the channel, so the write was accepted |
 | A favorite is never picked                     | Card triggers do not carry favorites                                  | Put the model in the role's model row instead                                     |
 | Endpoint models served but never selected      | No AA family matches the id or its aliases, the family has no scored row, the creator is outside the allowlist, below floor, or the gateway reports the model cannot use tools and a model_priors entry names it | One WARN per excluded model at refresh time, naming the slug, the reason, and the keys tried or the family's rows; for the no-tools exclusion remove or correct the `model_priors` entry, for the other reasons add a `model_priors` entry as the workaround and report the keys |
 | Every OpenAI model on an `openai` gateway rates too high or too low | The gateway pins one reasoning effort and serves bare ids, so the join scores from the family base row | Set `llm_endpoint.reasoning_effort` to the pinned effort. Other creators' models are unaffected by the setting |

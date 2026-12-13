@@ -28,6 +28,7 @@ import (
 	"github.com/mhersson/contextmatrix/internal/events"
 	"github.com/mhersson/contextmatrix/internal/llmchannel"
 	"github.com/mhersson/contextmatrix/internal/llmchannel/llmchanneltest"
+	"github.com/mhersson/contextmatrix/internal/modelcatalog"
 	"github.com/mhersson/contextmatrix/internal/opstore/sqlite"
 )
 
@@ -78,16 +79,12 @@ type fixtureOpts struct {
 	// Set an enabled+keyed entry with a DefaultModel to exercise OpenRouter
 	// mode.
 	chatBackendCfg *config.ChatBackendConfig
-	// endpointModels, when non-nil, is the raw (uncached) endpoint model
-	// fetcher. The fixture wraps it with a TTL cache before wiring into
-	// the handler, matching the production path in NewRouter.
-	endpointModels func(ctx context.Context) ([]chatModelEntry, error)
-	// servedModels, when non-nil, is wired directly into chatHandlers.servedModels
-	// (no caching wrapper - the catalog builder handles its own caching).
-	servedModels func(ctx context.Context) []chatModelEntry
-	// validateModel, when non-nil, is wired directly into chatHandlers.validateModel
-	// (no caching wrapper - the catalog builder handles its own caching).
-	validateModel func(ctx context.Context, slug string) bool
+	// models is the handlers' model lister; nil is no catalog, so the
+	// endpoint list cannot be loaded.
+	models modelLister
+	// modelSource "endpoint" puts the picker and the create-time check on the
+	// endpoint list without a chat backend, as llm_endpoint.type "openai" does.
+	modelSource string
 	// architectBackendCfg, when non-nil, wires an architect stub backend and
 	// its default model into the manager, so kind=architect creates succeed.
 	architectBackendCfg *config.ArchitectBackendConfig
@@ -113,8 +110,6 @@ type fixtureOpts struct {
 	// list and create-time check; unset is an endpoint-only channel with no
 	// endpoint.
 	llmChannel LLMChannelResolver
-	// claudeCatalog, when non-nil, is wired as the handlers' Claude Code catalog.
-	claudeCatalog ClaudeCodeCatalog
 }
 
 // defaultFixtureOpts is the no-backend topology: no chat backend configured
@@ -217,19 +212,8 @@ func newChatFixtureWithBackend(t *testing.T, opts fixtureOpts) (*http.ServeMux, 
 	chh := newChatHandlers(mgr, hub, opts.chatBackendCfg)
 	chh.architectDefault = archDefault
 	chh.llmChannel = opts.llmChannel
-	chh.claudeCatalog = opts.claudeCatalog
-
-	if opts.endpointModels != nil {
-		chh.endpointModels = newCachedEndpointFetcher(opts.endpointModels, endpointModelCacheTTL)
-	}
-
-	if opts.servedModels != nil {
-		chh.servedModels = opts.servedModels
-	}
-
-	if opts.validateModel != nil {
-		chh.validateModel = opts.validateModel
-	}
+	chh.models = opts.models
+	chh.modelSource = opts.modelSource
 
 	if opts.architectBackendCfg != nil && opts.architectBackendCfg.URL != "" {
 		chh.architect = newArchitectUpstream(opts.architectBackendCfg.URL, opts.architectBackendCfg.APIKey)
@@ -1038,63 +1022,90 @@ func TestListModels_NoBackendFallsBackToEndpointSource(t *testing.T) {
 	require.Empty(t, body.Models)
 }
 
-func TestListModels_OpenRouterSource(t *testing.T) {
-	t.Parallel()
-	mux, _ := newChatFixture(t, openRouterFixtureOpts())
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/chats/models", nil))
-	require.Equal(t, 200, rec.Code)
+// openRouterListBody is an OpenRouter /models answer: a model the old vendor
+// screen dropped (qwen), the openrouter/auto router at OpenRouter's -1 price,
+// and a model without tool support.
+const openRouterListBody = `{"data":[
+	{"id":"qwen/qwen3-coder","context_length":262144,
+	 "pricing":{"prompt":"0.0000002","completion":"0.0000008"},"supported_parameters":["tools","temperature"]},
+	{"id":"openrouter/auto","context_length":2000000,
+	 "pricing":{"prompt":"-1","completion":"-1"},"supported_parameters":["tools"]},
+	{"id":"anthropic/claude-sonnet-5.5","context_length":1000000,
+	 "pricing":{"prompt":"0.000003","completion":"0.000015"},"supported_parameters":["tools"]},
+	{"id":"openai/gpt-image-2","context_length":32000,
+	 "pricing":{"prompt":"0.00001","completion":"0.00004"},"supported_parameters":["temperature"]}
+]}`
 
-	var body struct {
-		Source  string            `json:"source"`
-		Models  []json.RawMessage `json:"models"`
-		Default string            `json:"default"`
-	}
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	require.Equal(t, "openrouter", body.Source)
-	require.Empty(t, body.Models, "openrouter mode returns an empty list when no catalog builder is wired")
-	require.Equal(t, "anthropic/claude-sonnet-4", body.Default)
+// openRouterBuilder is a catalog Builder on a stub OpenRouter /models that
+// answers body, or 502 when body is empty.
+func openRouterBuilder(t *testing.T, body string) *modelcatalog.Builder {
+	t.Helper()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if body == "" {
+			w.WriteHeader(http.StatusBadGateway)
+
+			return
+		}
+
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+
+	return modelcatalog.NewBuilder("", 0, nil, time.Hour, modelcatalog.WithCatalogURLs("", srv.URL))
 }
 
-func TestListModels_OpenRouter_ServesScreenedCatalog(t *testing.T) {
+// The picker offers every tool-capable model the gateway serves, unscreened,
+// and the create-time check accepts exactly those.
+func TestListModels_OpenRouterServesTheToolCapableList(t *testing.T) {
 	t.Parallel()
 
 	opts := openRouterFixtureOpts()
-	opts.servedModels = func(_ context.Context) []chatModelEntry {
-		return []chatModelEntry{{ID: "anthropic/claude-sonnet-4.5", Label: "anthropic/claude-sonnet-4.5", MaxTokens: 200000}}
-	}
+	opts.models = openRouterBuilder(t, openRouterListBody)
 	mux, _ := newChatFixture(t, opts)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/chats/models", nil)
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, req)
-	require.Equal(t, http.StatusOK, w.Code)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/chats/models", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
 
 	var resp struct {
-		Source  string           `json:"source"`
-		Models  []chatModelEntry `json:"models"`
-		Default string           `json:"default"`
+		Source     string           `json:"source"`
+		Models     []chatModelEntry `json:"models"`
+		Default    string           `json:"default"`
+		FetchError string           `json:"fetch_error"`
 	}
-	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+	require.NoError(t, json.NewDecoder(rec.Body).Decode(&resp))
 	assert.Equal(t, "openrouter", resp.Source)
-	require.Len(t, resp.Models, 1)
-	assert.Equal(t, "anthropic/claude-sonnet-4.5", resp.Models[0].ID)
-	assert.Equal(t, int64(200000), resp.Models[0].MaxTokens)
-}
+	assert.Equal(t, "anthropic/claude-sonnet-4", resp.Default)
+	assert.Empty(t, resp.FetchError)
+	assert.Equal(t, []chatModelEntry{
+		{ID: "anthropic/claude-sonnet-5.5", Label: "anthropic/claude-sonnet-5.5", MaxTokens: 1_000_000},
+		{ID: "openrouter/auto", Label: "openrouter/auto", MaxTokens: 2_000_000},
+		{ID: "qwen/qwen3-coder", Label: "qwen/qwen3-coder", MaxTokens: 262144},
+	}, resp.Models)
 
-func TestCreateChat_OpenRouter_SkipsAllowlist(t *testing.T) {
-	t.Parallel()
-	mux, _ := newChatFixture(t, openRouterFixtureOpts())
-	// No validateModel is wired, so openrouter mode fails open and accepts
-	// any slug as-is.
-	body := `{"title":"x","project":"p","model":"openai/gpt-5"}`
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, jsonReq(t, "POST", "/api/chats", body))
-	require.Equal(t, 201, rec.Code, "body=%s", rec.Body.String())
+	tests := []struct {
+		model    string
+		wantCode int
+	}{
+		{"qwen/qwen3-coder", http.StatusCreated},
+		{"openrouter/auto", http.StatusCreated},
+		{"openai/gpt-image-2", http.StatusBadRequest},
+		{"anthropic/claude-sonet-4.5", http.StatusBadRequest},
+	}
 
-	var sess chat.Session
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &sess))
-	require.Equal(t, "openai/gpt-5", sess.Model)
+	for _, tt := range tests {
+		t.Run(tt.model, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, jsonReq(t, http.MethodPost, "/api/chats",
+				`{"title":"t","project":"alpha","model":"`+tt.model+`"}`))
+			require.Equal(t, tt.wantCode, rec.Code, rec.Body.String())
+
+			if tt.wantCode != http.StatusCreated {
+				assert.Contains(t, rec.Body.String(), ErrCodeInvalidModel)
+			}
+		})
+	}
 }
 
 func TestCreateChat_OpenRouter_EmptyModelFallsBackToBackendDefault(t *testing.T) {
@@ -1110,64 +1121,72 @@ func TestCreateChat_OpenRouter_EmptyModelFallsBackToBackendDefault(t *testing.T)
 	require.Equal(t, "anthropic/claude-sonnet-4", sess.Model)
 }
 
-func TestCreateChat_OpenRouter_RejectsUnknownModel(t *testing.T) {
-	t.Parallel()
-
-	opts := openRouterFixtureOpts()
-	opts.validateModel = func(_ context.Context, slug string) bool {
-		return slug == "anthropic/claude-sonnet-4.5"
+// endpointList is a stub endpoint list holding the given models.
+func endpointList(ids ...string) *stubModelLister {
+	models := make([]modelcatalog.Model, len(ids))
+	for i, id := range ids {
+		models[i] = modelcatalog.Model{ID: id, Priced: true}
 	}
-	mux, _ := newChatFixture(t, opts)
 
-	body := `{"title":"t","project":"alpha","model":"anthropic/claude-sonet-4.5"}` // typo
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, jsonReq(t, "POST", "/api/chats", body))
-
-	assert.Equal(t, http.StatusBadRequest, rec.Code)
-	assert.Contains(t, rec.Body.String(), "INVALID_MODEL")
-	assert.Contains(t, rec.Body.String(), "anthropic/claude-sonet-4.5")
+	return &stubModelLister{models: models}
 }
 
-func TestCreateChat_OpenRouter_AcceptsKnownModel(t *testing.T) {
+// Both endpoint-side sources check a new chat's model against the list.
+func TestCreateChat_ChecksTheEndpointList(t *testing.T) {
 	t.Parallel()
 
-	opts := openRouterFixtureOpts()
-	opts.validateModel = func(_ context.Context, slug string) bool {
-		return slug == "anthropic/claude-sonnet-4.5"
+	sources := []struct {
+		name string
+		opts func() fixtureOpts
+	}{
+		{"openrouter", openRouterFixtureOpts},
+		{"endpoint", func() fixtureOpts { return fixtureOpts{modelSource: "endpoint"} }},
 	}
-	mux, _ := newChatFixture(t, opts)
 
-	body := `{"title":"t","project":"alpha","model":"anthropic/claude-sonnet-4.5"}`
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, jsonReq(t, "POST", "/api/chats", body))
-
-	assert.Equal(t, http.StatusCreated, rec.Code, "body=%s", rec.Body.String())
-}
-
-func TestCreateChat_Endpoint_RejectsUnknownModel(t *testing.T) {
-	t.Parallel()
-
-	opts := defaultFixtureOpts()
-	opts.endpointModels = func(_ context.Context) ([]chatModelEntry, error) {
-		return []chatModelEntry{{ID: "model-a", Label: "Model A", MaxTokens: 100000}}, nil
+	tests := []struct {
+		name     string
+		model    string
+		wantCode int
+	}{
+		{"listed model", "model-a", http.StatusCreated},
+		{"unlisted model", "model-b", http.StatusBadRequest},
 	}
-	mux, _ := newChatFixture(t, opts)
 
-	body := `{"title":"t","project":"alpha","model":"model-b"}`
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, jsonReq(t, "POST", "/api/chats", body))
+	for _, src := range sources {
+		for _, tt := range tests {
+			t.Run(src.name+"/"+tt.name, func(t *testing.T) {
+				t.Parallel()
 
-	assert.Equal(t, http.StatusBadRequest, rec.Code)
-	assert.Contains(t, rec.Body.String(), "INVALID_MODEL")
+				opts := src.opts()
+				opts.models = endpointList("model-a")
+				mux, _ := newChatFixture(t, opts)
+
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, jsonReq(t, http.MethodPost, "/api/chats",
+					`{"title":"t","project":"alpha","model":"`+tt.model+`"}`))
+				require.Equal(t, tt.wantCode, rec.Code, rec.Body.String())
+
+				if tt.wantCode != http.StatusCreated {
+					assert.Contains(t, rec.Body.String(), ErrCodeInvalidModel)
+					assert.Contains(t, rec.Body.String(), tt.model)
+
+					return
+				}
+
+				var sess chat.Session
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &sess))
+				assert.Equal(t, tt.model, sess.Model)
+			})
+		}
+	}
 }
 
 func TestCreateChat_ArchitectDefaultSkipsCatalogValidation(t *testing.T) {
 	t.Parallel()
 
 	opts := architectFixtureOpts()
-	opts.endpointModels = func(context.Context) ([]chatModelEntry, error) {
-		return []chatModelEntry{{ID: "model-a"}}, nil
-	}
+	opts.modelSource = "endpoint"
+	opts.models = endpointList("model-a")
 
 	tests := []struct {
 		name     string
@@ -1202,23 +1221,74 @@ func TestCreateChat_ArchitectDefaultSkipsCatalogValidation(t *testing.T) {
 	})
 }
 
-func TestCreateChat_Endpoint_EmptyCatalogFailsOpen(t *testing.T) {
+// An install without a chat backend still lists and checks the catalog for
+// blueprints, on either gateway.
+func TestChatsModels_ArchitectOnlyInstallUsesTheCatalog(t *testing.T) {
 	t.Parallel()
 
-	// The builder-backed production wrapper returns an empty list with a nil
-	// error when the endpoint is unreachable and no last-good snapshot exists
-	// (cold start). Validation must fail open, matching the OpenRouter path.
-	opts := defaultFixtureOpts()
-	opts.endpointModels = func(_ context.Context) ([]chatModelEntry, error) {
-		return nil, nil
+	for _, source := range []string{"openrouter", "endpoint"} {
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
+
+			opts := architectFixtureOpts()
+			opts.modelSource = source
+			opts.models = endpointList("model-a")
+			mux, _ := newChatFixture(t, opts)
+
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/chats/models?kind=architect", nil))
+			require.Equal(t, http.StatusOK, rec.Code)
+
+			var body modelsBody
+			require.NoError(t, json.NewDecoder(rec.Body).Decode(&body))
+			assert.Equal(t, source, body.Source)
+			assert.Equal(t, "arch/default", body.ArchitectDefault)
+			assert.Equal(t, []chatModelEntry{{ID: "model-a", Label: "model-a"}}, body.Models)
+
+			for model, wantCode := range map[string]int{"model-a": http.StatusCreated, "arch/other": http.StatusBadRequest} {
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, jsonReq(t, http.MethodPost, "/api/chats",
+					`{"kind":"architect","projects":["alpha"],"model":"`+model+`"}`))
+				assert.Equal(t, wantCode, rec.Code, "%s: %s", model, rec.Body.String())
+			}
+		})
 	}
-	mux, _ := newChatFixture(t, opts)
+}
 
-	body := `{"title":"t","project":"alpha","model":"model-b"}`
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, jsonReq(t, "POST", "/api/chats", body))
+// A list that is empty or cannot be loaded (cold start, gateway outage, no
+// catalog) never blocks a new chat.
+func TestCreateChat_NoListFailsOpen(t *testing.T) {
+	t.Parallel()
 
-	assert.Equal(t, http.StatusCreated, rec.Code, "body=%s", rec.Body.String())
+	tests := []struct {
+		name   string
+		source string
+		models modelLister
+	}{
+		{"endpoint: empty list", "endpoint", &stubModelLister{models: []modelcatalog.Model{}}},
+		{"endpoint: list cannot be loaded", "endpoint", &stubModelLister{err: errors.New("endpoint unexpected status 502")}},
+		{"openrouter: list cannot be loaded", "", openRouterBuilder(t, "")},
+		{"openrouter: no catalog", "", nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			opts := openRouterFixtureOpts()
+			opts.modelSource = tt.source
+			opts.models = tt.models
+			mux, _ := newChatFixture(t, opts)
+
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, jsonReq(t, http.MethodPost, "/api/chats", `{"title":"t","project":"alpha","model":"model-b"}`))
+			require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+
+			var sess chat.Session
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &sess))
+			assert.Equal(t, "model-b", sess.Model)
+		})
+	}
 }
 
 func TestClearChat_Success(t *testing.T) {
@@ -1367,11 +1437,10 @@ func TestListModelsEndpointSource(t *testing.T) {
 	t.Parallel()
 
 	h := &chatHandlers{
-		endpointModels: func(_ context.Context) ([]chatModelEntry, error) {
-			return []chatModelEntry{{ID: "model-a", Label: "model-a", MaxTokens: 200000}}, nil
-		},
-		orDefault:  "model-a",
-		llmChannel: llmchanneltest.EndpointOnly(nil),
+		modelSource: "endpoint",
+		models:      &stubModelLister{models: []modelcatalog.Model{{ID: "model-a", ContextWindow: 200000, Priced: true}}},
+		orDefault:   "model-a",
+		llmChannel:  llmchanneltest.EndpointOnly(nil),
 	}
 
 	rec := httptest.NewRecorder()
@@ -1384,85 +1453,53 @@ func TestListModelsEndpointSource(t *testing.T) {
 	}
 	require.NoError(t, json.NewDecoder(rec.Body).Decode(&resp))
 	assert.Equal(t, "endpoint", resp.Source)
-	require.Len(t, resp.Models, 1)
-	assert.Equal(t, "model-a", resp.Models[0].ID)
+	assert.Equal(t, "model-a", resp.Default)
+	assert.Equal(t, []chatModelEntry{{ID: "model-a", Label: "model-a", MaxTokens: 200000}}, resp.Models)
 }
 
-// TestListModelsServesCachedEndpoint verifies that the endpoint model fetch is
-// cached: two consecutive GET /api/chats/models requests must only trigger one
-// upstream call.
-func TestListModelsServesCachedEndpoint(t *testing.T) {
-	t.Parallel()
-
-	var calls atomic.Int64
-
-	mux, _ := newChatFixture(t, fixtureOpts{
-		endpointModels: func(_ context.Context) ([]chatModelEntry, error) {
-			calls.Add(1)
-
-			return []chatModelEntry{{ID: "ep-model", Label: "EP Model", MaxTokens: 8192}}, nil
-		},
-	})
-
-	for range 2 {
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/chats/models", nil))
-		require.Equal(t, 200, rec.Code)
-	}
-
-	require.Equal(t, int64(1), calls.Load(),
-		"upstream endpoint model fetch must be cached - two requests should trigger only one call")
-}
-
-// TestListModelsSurfacesFetchError verifies that when the endpoint model fetch
-// fails, listModels returns a response that distinguishes the error from "no
-// models" (i.e. the fetch_error field is populated, not a bare empty 200).
+// A list that cannot be loaded is reported in fetch_error, not as a bare
+// empty list.
 func TestListModelsSurfacesFetchError(t *testing.T) {
 	t.Parallel()
 
-	mux, _ := newChatFixture(t, fixtureOpts{
-		endpointModels: func(_ context.Context) ([]chatModelEntry, error) {
-			return nil, fmt.Errorf("upstream unavailable")
-		},
-	})
-
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/chats/models", nil))
-	require.Equal(t, 200, rec.Code)
-
-	var body struct {
-		Source     string `json:"source"`
-		FetchError string `json:"fetch_error"`
+	tests := []struct {
+		name       string
+		source     string
+		models     modelLister
+		wantSource string
+	}{
+		{"endpoint", "endpoint", &stubModelLister{err: errors.New("upstream unavailable")}, "endpoint"},
+		{"openrouter", "", openRouterBuilder(t, ""), "openrouter"},
+		{"openrouter without a catalog", "", nil, "openrouter"},
 	}
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	require.Equal(t, "endpoint", body.Source)
-	require.NotEmpty(t, body.FetchError,
-		"fetch error must be surfaced in fetch_error field, not silently dropped as an empty model list")
-}
 
-// TestCreateChatAcceptsEndpointModel verifies that when the endpoint picker is
-// active, createChat accepts a model that is in the endpoint catalog and
-// stores it verbatim.
-func TestCreateChatAcceptsEndpointModel(t *testing.T) {
-	t.Parallel()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	mux, _ := newChatFixture(t, fixtureOpts{
-		endpointModels: func(_ context.Context) ([]chatModelEntry, error) {
-			return []chatModelEntry{
-				{ID: "ep-model-a", Label: "EP Model A", MaxTokens: 32768},
-			}, nil
-		},
-	})
+			opts := openRouterFixtureOpts()
+			opts.modelSource = tt.source
+			opts.models = tt.models
+			mux, _ := newChatFixture(t, opts)
 
-	body := `{"title":"x","project":"p","model":"ep-model-a"}`
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, jsonReq(t, "POST", "/api/chats", body))
-	require.Equal(t, 201, rec.Code,
-		"endpoint picker model must be accepted without allowlist check: body=%s", rec.Body.String())
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/chats/models", nil))
+			require.Equal(t, 200, rec.Code)
 
-	var sess chat.Session
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &sess))
-	require.Equal(t, "ep-model-a", sess.Model)
+			var body struct {
+				Source     string            `json:"source"`
+				Models     []json.RawMessage `json:"models"`
+				Default    string            `json:"default"`
+				FetchError string            `json:"fetch_error"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			assert.Equal(t, tt.wantSource, body.Source)
+			assert.Equal(t, "anthropic/claude-sonnet-4", body.Default)
+			assert.NotEmpty(t, body.FetchError)
+			assert.NotNil(t, body.Models, "models must be [] not null")
+			assert.Empty(t, body.Models)
+		})
+	}
 }
 
 func architectFixtureOpts() fixtureOpts {
@@ -2008,17 +2045,18 @@ func getModels(t *testing.T, h *chatHandlers) modelsBody {
 func TestListModels_ArchitectDefaultOnEveryBranch(t *testing.T) {
 	t.Parallel()
 
-	ok := func(context.Context) ([]chatModelEntry, error) { return []chatModelEntry{{ID: "m"}}, nil }
-	fail := func(context.Context) ([]chatModelEntry, error) { return nil, fmt.Errorf("down") }
+	ok := endpointList("m")
+	fail := &stubModelLister{err: fmt.Errorf("down")}
 	ch := llmchanneltest.EndpointOnly(nil)
 
 	tests := []struct {
 		name string
 		h    *chatHandlers
 	}{
-		{"endpoint", &chatHandlers{endpointModels: ok, llmChannel: ch}},
-		{"endpoint fetch error", &chatHandlers{endpointModels: fail, llmChannel: ch}},
-		{"openrouter", &chatHandlers{openRouter: true, llmChannel: ch}},
+		{"endpoint", &chatHandlers{modelSource: "endpoint", models: ok, llmChannel: ch}},
+		{"endpoint fetch error", &chatHandlers{modelSource: "endpoint", models: fail, llmChannel: ch}},
+		{"openrouter", &chatHandlers{openRouter: true, models: ok, llmChannel: ch}},
+		{"openrouter fetch error", &chatHandlers{openRouter: true, models: fail, llmChannel: ch}},
 		{"no backend", &chatHandlers{llmChannel: ch}},
 	}
 
@@ -2035,21 +2073,20 @@ func TestListModels_ArchitectDefaultOnEveryBranch(t *testing.T) {
 	}
 }
 
-func TestListModels_FlagsUnpricedWithoutMutatingCache(t *testing.T) {
+func TestListModels_FlagsUnpriced(t *testing.T) {
 	t.Parallel()
 
-	cached := []chatModelEntry{{ID: "priced"}, {ID: "free"}}
 	h := &chatHandlers{
-		endpointModels: func(context.Context) ([]chatModelEntry, error) { return cached, nil },
-		priced:         func(m string) bool { return m == "priced" },
-		llmChannel:     llmchanneltest.EndpointOnly(nil),
+		modelSource: "endpoint",
+		models:      endpointList("priced", "free"),
+		priced:      func(m string) bool { return m == "priced" },
+		llmChannel:  llmchanneltest.EndpointOnly(nil),
 	}
 
 	body := getModels(t, h)
 	require.Len(t, body.Models, 2)
 	assert.False(t, body.Models[0].Unpriced)
 	assert.True(t, body.Models[1].Unpriced)
-	assert.False(t, cached[1].Unpriced, "the shared slice must stay unflagged")
 
 	h.priced = nil
 	for _, m := range getModels(t, h).Models {
@@ -2059,9 +2096,8 @@ func TestListModels_FlagsUnpricedWithoutMutatingCache(t *testing.T) {
 	// Claude Code caps a run itself, so its entries are never unpriced, for
 	// chats and blueprints alike, whatever the predicate says.
 	cc := &chatHandlers{
-		llmChannel:    chatChannel(t, llmchannel.ModeClaudeCode, config.BackendNameChat, config.BackendNameArchitect),
-		claudeCatalog: fableCatalog,
-		priced:        func(string) bool { return false },
+		llmChannel: chatChannel(t, llmchannel.ModeClaudeCode, config.BackendNameChat, config.BackendNameArchitect),
+		priced:     func(string) bool { return false },
 	}
 
 	for _, kind := range []string{"chat", "architect"} {
@@ -2080,14 +2116,35 @@ func TestListModels_FlagsUnpricedWithoutMutatingCache(t *testing.T) {
 	}
 }
 
+// The blacklist is endpoint-only: a blacklisted alias or default stays
+// unflagged on the Claude Code list.
+func TestListModels_ClaudeCodeIgnoresTheBlacklist(t *testing.T) {
+	t.Parallel()
+
+	h := &chatHandlers{
+		blacklist:  &stubBlacklist{slugs: []string{"opus", "claude-sonnet-5-5"}},
+		llmChannel: chatChannel(t, llmchannel.ModeClaudeCode, config.BackendNameChat),
+	}
+
+	rec := httptest.NewRecorder()
+	h.listModels(rec, httptest.NewRequest(http.MethodGet, "/api/chats/models", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var body modelsBody
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Equal(t, "claude_code", body.Source)
+	require.Contains(t, body.Models, claudeCodeEntry("opus"))
+	assert.NotContains(t, rec.Body.String(), "blacklisted")
+}
+
 func TestListModels_UnpricedAbsentFromWireWhenPriced(t *testing.T) {
 	t.Parallel()
 
 	h := &chatHandlers{
-		openRouter:   true,
-		servedModels: func(context.Context) []chatModelEntry { return []chatModelEntry{{ID: "a"}} },
-		priced:       func(string) bool { return true },
-		llmChannel:   llmchanneltest.EndpointOnly(nil),
+		openRouter: true,
+		models:     endpointList("a"),
+		priced:     func(string) bool { return true },
+		llmChannel: llmchanneltest.EndpointOnly(nil),
 	}
 
 	rec := httptest.NewRecorder()
@@ -2372,15 +2429,23 @@ func TestCreateChat_Unattended(t *testing.T) {
 }
 
 // chatChannel builds an LLM channel with both sides configured, switched to
-// mode, that runs claude_code for the supported backend kinds.
+// mode, that runs claude_code for the supported backend kinds. Its Claude
+// Code default is claude-sonnet-5-5.
 func chatChannel(t *testing.T, mode llmchannel.Mode, supported ...string) *llmchannel.Holder {
+	t.Helper()
+
+	return chatChannelWithDefault(t, "claude-sonnet-5-5", mode, supported...)
+}
+
+// chatChannelWithDefault is chatChannel with def as claude_code.default_model.
+func chatChannelWithDefault(t *testing.T, def string, mode llmchannel.Mode, supported ...string) *llmchannel.Holder {
 	t.Helper()
 
 	h, err := llmchannel.New(context.Background(), llmchannel.Config{
 		Endpoint:     gatewayEndpoint(),
 		OAuthToken:   "tok",
 		Supported:    supported,
-		DefaultModel: "claude-sonnet-5-5",
+		DefaultModel: def,
 	}, llmchanneltest.Store{}, events.NewBus())
 	require.NoError(t, err)
 	require.NoError(t, h.Set(context.Background(), mode, "human:test"))
@@ -2388,49 +2453,11 @@ func chatChannel(t *testing.T, mode llmchannel.Mode, supported ...string) *llmch
 	return h
 }
 
-// stubClaudeCatalog is a Claude Code catalog over fixed windows; built false
-// models a deployment with no catalog.
-type stubClaudeCatalog struct {
-	built   bool
-	windows map[string]int
+// claudeCodeEntry is a Claude Code picker entry: no catalog sizes it, so its
+// window is the Claude Code default.
+func claudeCodeEntry(id string) chatModelEntry {
+	return chatModelEntry{ID: id, Label: id, MaxTokens: modelcatalog.DefaultClaudeCodeWindow}
 }
-
-func (c stubClaudeCatalog) ClaudeCodeCandidates(context.Context) []protocol.CandidateModel {
-	if !c.built {
-		return nil
-	}
-
-	ids := make([]string, 0, len(c.windows))
-	for id := range c.windows {
-		ids = append(ids, id)
-	}
-
-	slices.Sort(ids)
-
-	out := make([]protocol.CandidateModel, len(ids))
-	for i, id := range ids {
-		out[i] = protocol.CandidateModel{Slug: id, ContextWindow: c.windows[id]}
-	}
-
-	return out
-}
-
-func (c stubClaudeCatalog) ContextWindow(_ context.Context, name string) int {
-	// Deliberately unlike the candidates' own windows: the picker must size a
-	// catalog entry from its candidate.
-	return 1_000_000
-}
-
-// noDefaultCatalog is built but lacks the configured default model.
-var noDefaultCatalog = stubClaudeCatalog{built: true, windows: map[string]int{
-	"claude-opus-5-5": 1_000_000,
-}}
-
-var fableCatalog = stubClaudeCatalog{built: true, windows: map[string]int{
-	"claude-opus-5-5":   1_000_000,
-	"claude-sonnet-5-5": 200_000,
-	"claude-fable-5-2":  400_000,
-}}
 
 func TestChatsModels_ClaudeCodeSource(t *testing.T) {
 	t.Parallel()
@@ -2464,11 +2491,8 @@ func TestChatsModels_ClaudeCodeSource(t *testing.T) {
 				openRouter:       true,
 				orDefault:        "anthropic/claude-opus-5.5",
 				architectDefault: "anthropic/claude-opus-5.5",
-				servedModels: func(context.Context) []chatModelEntry {
-					return []chatModelEntry{{ID: "deepseek/deepseek-v4-flash"}}
-				},
-				llmChannel:    chatChannel(t, llmchannel.ModeClaudeCode, tt.supported...),
-				claudeCatalog: fableCatalog,
+				models:           endpointList("deepseek/deepseek-v4-flash"),
+				llmChannel:       chatChannel(t, llmchannel.ModeClaudeCode, tt.supported...),
 			}
 
 			rec := httptest.NewRecorder()
@@ -2495,55 +2519,32 @@ func TestChatsModels_ClaudeCodeSource(t *testing.T) {
 			}
 
 			assert.Equal(t, []chatModelEntry{
-				{ID: "claude-fable-5-2", Label: "claude-fable-5-2", MaxTokens: 400_000},
-				{ID: "claude-opus-5-5", Label: "claude-opus-5-5", MaxTokens: 1_000_000},
-				{ID: "claude-sonnet-5-5", Label: "claude-sonnet-5-5", MaxTokens: 200_000},
+				claudeCodeEntry("opus"), claudeCodeEntry("sonnet"), claudeCodeEntry("haiku"), claudeCodeEntry("fable"),
+				claudeCodeEntry("claude-sonnet-5-5"),
 			}, body.Models)
 		})
 	}
 }
 
-// A built catalog that lacks the default still lists it, so the advertised
-// default is selectable.
-func TestChatsModels_ClaudeCodeListsDefaultOutsideCatalog(t *testing.T) {
+// The Claude Code picker is the four aliases, then the default when it is not
+// one of them, whatever the state of the endpoint list.
+func TestChatsModels_ClaudeCodeListsAliasesAndDefault(t *testing.T) {
 	t.Parallel()
 
-	h := &chatHandlers{
-		llmChannel:    chatChannel(t, llmchannel.ModeClaudeCode, config.BackendNameChat),
-		claudeCatalog: noDefaultCatalog,
-	}
-
-	rec := httptest.NewRecorder()
-	h.listModels(rec, httptest.NewRequest(http.MethodGet, "/api/chats/models", nil))
-	require.Equal(t, http.StatusOK, rec.Code)
-
-	var body struct {
-		Models  []chatModelEntry `json:"models"`
-		Default string           `json:"default"`
-	}
-	require.NoError(t, json.NewDecoder(rec.Body).Decode(&body))
-
-	ids := make([]string, len(body.Models))
-	for i, m := range body.Models {
-		ids[i] = m.ID
-	}
-
-	assert.Equal(t, "claude-sonnet-5-5", body.Default)
-	assert.Equal(t, []string{"claude-opus-5-5", "claude-sonnet-5-5"}, ids)
-}
-
-// Without a catalog the picker offers the default alone, sized by the window
-// lookup; a nil catalog sizes nothing.
-func TestChatsModels_ClaudeCodeWithoutCatalog(t *testing.T) {
-	t.Parallel()
+	aliases := []string{"opus", "sonnet", "haiku", "fable"}
 
 	tests := []struct {
 		name    string
-		catalog ClaudeCodeCatalog
-		want    []chatModelEntry
+		def     string
+		models  modelLister
+		wantIDs []string
 	}{
-		{"unbuilt catalog", stubClaudeCatalog{}, []chatModelEntry{{ID: "claude-sonnet-5-5", Label: "claude-sonnet-5-5", MaxTokens: 1_000_000}}},
-		{"nil catalog", nil, []chatModelEntry{{ID: "claude-sonnet-5-5", Label: "claude-sonnet-5-5"}}},
+		{"an ID default follows the aliases", "claude-opus-5-5", nil, append(slices.Clone(aliases), "claude-opus-5-5")},
+		{"an alias default is listed once", "sonnet", nil, aliases},
+		{
+			"the endpoint list is down", "claude-opus-5-5", &stubModelLister{err: errors.New("down")},
+			append(slices.Clone(aliases), "claude-opus-5-5"),
+		},
 	}
 
 	for _, tt := range tests {
@@ -2551,21 +2552,18 @@ func TestChatsModels_ClaudeCodeWithoutCatalog(t *testing.T) {
 			t.Parallel()
 
 			h := &chatHandlers{
-				llmChannel:    chatChannel(t, llmchannel.ModeClaudeCode, config.BackendNameChat),
-				claudeCatalog: tt.catalog,
+				models:     tt.models,
+				llmChannel: chatChannelWithDefault(t, tt.def, llmchannel.ModeClaudeCode, config.BackendNameChat),
 			}
 
-			rec := httptest.NewRecorder()
-			h.listModels(rec, httptest.NewRequest(http.MethodGet, "/api/chats/models", nil))
-			require.Equal(t, http.StatusOK, rec.Code)
+			body := getModels(t, h)
 
-			var body struct {
-				Models  []chatModelEntry `json:"models"`
-				Default string           `json:"default"`
+			want := make([]chatModelEntry, len(tt.wantIDs))
+			for i, id := range tt.wantIDs {
+				want[i] = claudeCodeEntry(id)
 			}
-			require.NoError(t, json.NewDecoder(rec.Body).Decode(&body))
-			assert.Equal(t, "claude-sonnet-5-5", body.Default)
-			assert.Equal(t, tt.want, body.Models)
+
+			assert.Equal(t, want, body.Models)
 		})
 	}
 }
@@ -2613,11 +2611,8 @@ func TestChatsModels_KindArchitect(t *testing.T) {
 				openRouter:       true,
 				orDefault:        "anthropic/claude-opus-5.5",
 				architectDefault: "anthropic/claude-opus-5.5",
-				servedModels: func(context.Context) []chatModelEntry {
-					return []chatModelEntry{{ID: "deepseek/deepseek-v4-flash"}}
-				},
-				llmChannel:    chatChannel(t, llmchannel.ModeClaudeCode, tt.supported...),
-				claudeCatalog: fableCatalog,
+				models:           endpointList("deepseek/deepseek-v4-flash"),
+				llmChannel:       chatChannel(t, llmchannel.ModeClaudeCode, tt.supported...),
 			}
 
 			rec := httptest.NewRecorder()
@@ -2646,7 +2641,7 @@ func TestChatsModels_KindArchitect(t *testing.T) {
 			}
 
 			if tt.wantSource == "claude_code" {
-				assert.Equal(t, []string{"claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"}, ids)
+				assert.Equal(t, []string{"opus", "sonnet", "haiku", "fable", "claude-sonnet-5-5"}, ids)
 			} else {
 				assert.Equal(t, []string{"deepseek/deepseek-v4-flash"}, ids)
 			}
@@ -2665,10 +2660,9 @@ func TestCreateChat_ValidatesClaudeCodeModelID(t *testing.T) {
 	}{
 		{name: "openrouter slug", model: "deepseek/deepseek-v4-flash", wantCode: http.StatusBadRequest},
 		{name: "empty model", model: "", wantCode: http.StatusCreated, wantModel: "claude-sonnet-5-5"},
-		{name: "catalog id", model: "claude-opus-5-5", wantCode: http.StatusCreated, wantModel: "claude-opus-5-5"},
-		{name: "catalog fable slug", model: "anthropic/claude-fable-5.2", wantCode: http.StatusCreated, wantModel: "claude-fable-5-2"},
-		{name: "slug outside the catalog", model: "anthropic/claude-haiku-5.5", wantCode: http.StatusCreated, wantModel: "claude-haiku-5-5"},
-		{name: "id outside the catalog", model: "claude-haiku-5-5", wantCode: http.StatusCreated, wantModel: "claude-haiku-5-5"},
+		{name: "canonical id", model: "claude-opus-5-5", wantCode: http.StatusCreated, wantModel: "claude-opus-5-5"},
+		{name: "anthropic slug", model: "anthropic/claude-fable-5.2", wantCode: http.StatusCreated, wantModel: "claude-fable-5-2"},
+		{name: "dotted id", model: "claude-haiku-5.5", wantCode: http.StatusCreated, wantModel: "claude-haiku-5-5"},
 		{name: "alias opus", model: "opus", wantCode: http.StatusCreated, wantModel: "opus"},
 		{name: "alias sonnet", model: "sonnet", wantCode: http.StatusCreated, wantModel: "sonnet"},
 		{name: "alias haiku", model: "haiku", wantCode: http.StatusCreated, wantModel: "haiku"},
@@ -2685,9 +2679,8 @@ func TestCreateChat_ValidatesClaudeCodeModelID(t *testing.T) {
 
 			opts := openRouterFixtureOpts()
 			opts.chatBackendCfg.DefaultModel = "anthropic/claude-opus-5.5"
-			opts.validateModel = func(_ context.Context, slug string) bool { return slug == "deepseek/deepseek-v4-flash" }
+			opts.models = endpointList("deepseek/deepseek-v4-flash")
 			opts.llmChannel = chatChannel(t, llmchannel.ModeClaudeCode, config.BackendNameChat)
-			opts.claudeCatalog = fableCatalog
 			mux, _ := newChatFixture(t, opts)
 
 			body, err := json.Marshal(map[string]string{"title": "t", "project": "alpha", "model": tt.model})
@@ -2719,7 +2712,7 @@ func TestCreateChat_ArchitectFollowsItsOwnMode(t *testing.T) {
 
 	opts := openRouterFixtureOpts()
 	opts.architectBackendCfg = &config.ArchitectBackendConfig{DefaultModel: "z-ai/glm-5.2"}
-	opts.validateModel = func(_ context.Context, slug string) bool { return slug == "deepseek/deepseek-v4-flash" }
+	opts.models = endpointList("deepseek/deepseek-v4-flash")
 	opts.llmChannel = chatChannel(t, llmchannel.ModeClaudeCode, config.BackendNameChat)
 	mux, _ := newChatFixture(t, opts)
 

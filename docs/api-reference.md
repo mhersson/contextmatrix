@@ -90,7 +90,7 @@ POST   /api/playbooks/{id}/stop                        # stop the run and kill e
 
 GET    /api/task-skills                                # list available task skill names
 GET    /api/app/config                                 # server-side app config (slim pre-login payload in multi mode)
-GET    /api/models                                     # model catalog for the card model-pin pickers (source: openrouter|endpoint|none); ?channel=endpoint|claude_code for one channel's list
+GET    /api/models                                     # ?channel=endpoint|claude_code: one LLM channel's model list; default: the channel card runs use
 GET    /api/jira/status                                # Jira connection status ({"configured":false} when jira.site_url is unset)
 GET    /api/jira/epics/{key}/preview                   # epic tree with import markers and defaults
 POST   /api/jira/epics/{key}/import                    # start a background import of selected issues (human-only); 202 {import_id}
@@ -1747,31 +1747,12 @@ curl -H 'X-Requested-With: contextmatrix' http://localhost:8080/api/about
 
 ### GET /api/models
 
-Model catalog for the card model-pin pickers, independent of the chat mode.
-`source` is `openrouter` (the vendor-screened OpenRouter list), `endpoint`
-(the LLM endpoint's served list), or `none` (no catalog builder configured;
-`models` is empty).
-
-```json
-{ "source": "openrouter", "models": [ { "id": "anthropic/claude-sonnet-4.5", "max_tokens": 200000 } ] }
-```
-
-Models on the blacklist (see `GET /api/admin/model-blacklist`) carry
-`"blacklisted": true`; the key is absent from every other entry. The join is
-best-effort: a failed blacklist read logs a warning and serves the list
-unflagged. The flag is informational - pinning a blacklisted model stays
-allowed by design ([model-selection.md](model-selection.md)).
-
-Card model pins (`model_orchestrator` / `model_coder` / `model_reviewer` on
-card create and PATCH) are validated against this same served set:
-a pin outside it returns 422 `VALIDATION_ERROR` ("model pin not in
-catalog"). Only changed values are checked, and an empty or unfetched catalog
-disables validation entirely (fail-open).
-
-**`?channel=endpoint|claude_code`** returns one LLM channel's model list
-instead, with prices and a signal for a list that could not be loaded. An
-empty value serves the default list above; any other value is 400
-`BAD_REQUEST`.
+One LLM channel's model list, for the card model-pin pickers, independent of
+the chat mode. `?channel=endpoint|claude_code` names the channel. Without it
+(or with an empty value) the list is the one of the channel card runs use:
+`claude_code` while the agent runs on Claude Code (the LLM channel is
+`claude_code` and `agent` is in `claude_code.backends`), else `endpoint`. Any
+other value is 400 `BAD_REQUEST`.
 
 ```json
 {
@@ -1792,25 +1773,42 @@ empty value serves the default list above; any other value is 400
 }
 ```
 
-| Field                                              | Meaning                                                                                                                                      |
-| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `source`                                           | `openrouter` or `endpoint` (as above) on the `endpoint` channel, `none` when no catalog builder is configured; `claude_code` on that channel |
-| `available`                                        | `false` when the endpoint list cannot be loaded: no catalog builder, or no gateway fetch has succeeded yet. Always `true` on `claude_code`   |
-| `error`                                            | Why the list is unavailable; present only when `available` is `false`                                                                        |
-| `models`                                           | Always an array, `[]` when unavailable                                                                                                       |
-| `max_tokens`                                       | Context window in tokens; 0 when the gateway publishes none                                                                                  |
-| `prompt_price_per_tok`, `completion_price_per_tok` | USD per token; 0 on `claude_code`                                                                                                            |
-| `priced`                                           | `false` when nothing prices the model (a price of 0 is priced); always `false` on `claude_code`                                              |
-| `blacklisted`, `blacklist_reason`                  | Endpoint channel only, present only on a blacklisted model; best-effort like the flag above                                                  |
-| `kind`                                             | `claude_code` only: `alias` for `opus`, `sonnet`, `haiku` and `fable`, `exact` for any other ID                                              |
+| Field                                              | Meaning                                                                                                                                                                                         |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source`                                           | On the `endpoint` channel `openrouter` (OpenRouter's list) or `endpoint` (the OpenAI-compatible endpoint's list), `none` when no catalog builder is configured; `claude_code` on that channel |
+| `channel`                                          | The channel listed: the one asked for, or without `channel` the one card runs use                                                                                                              |
+| `available`                                        | `false` when the endpoint list cannot be loaded: no catalog builder, or no gateway fetch has succeeded yet. Always `true` on `claude_code`                                                      |
+| `error`                                            | Why the list is unavailable; present only when `available` is `false`                                                                                                                           |
+| `models`                                           | Always an array, `[]` when unavailable                                                                                                                                                          |
+| `max_tokens`                                       | Context window in tokens; 0 when the gateway publishes none                                                                                                                                     |
+| `prompt_price_per_tok`, `completion_price_per_tok` | USD per token; 0 on `claude_code`                                                                                                                                                               |
+| `priced`                                           | `false` when nothing prices the model (a price of 0 is priced); always `false` on `claude_code`                                                                                                 |
+| `blacklisted`, `blacklist_reason`                  | Endpoint channel only, present only on a blacklisted model (see `GET /api/admin/model-blacklist`)                                                                                               |
+| `kind`                                             | `claude_code` only: `alias` for `opus`, `sonnet`, `haiku` and `fable`, `exact` for any other ID                                                                                                 |
 
 - `endpoint`: every tool-capable model the gateway lists, sorted by ID, with
-  no vendor screen (unlike the list above). After a gateway fetch has
-  succeeded once, a failed refresh serves the last list it loaded.
+  no vendor screen; a model without tool support is left out. After a gateway
+  fetch has succeeded once, a failed refresh serves the last list it loaded.
 - `claude_code`: the four aliases in that order, then
   `claude_code.default_model` when it is set and not an alias. A model the
   endpoint gateway also lists takes its context window; every other entry
   takes 1,000,000.
+
+The blacklist join is best-effort: a failed blacklist read logs a warning and
+serves the list unflagged. The flag is informational - pinning a blacklisted
+model stays allowed by design ([model-selection.md](model-selection.md)).
+
+Card model pins (`model_orchestrator` / `model_coder` / `model_reviewer` on
+card create and PATCH) are checked whatever channel card runs use. A pin is
+valid when it is a Claude Code alias or a Claude Code ID in canonical form
+(`claude-sonnet-5-5`, which the shared Claude Code ID check returns
+unchanged), or when it is on the `endpoint` list. A pin is stored as typed and
+never normalised: `anthropic/claude-sonnet-5.5` is an endpoint slug, valid
+when the endpoint list carries it, and `claude-sonnet-5.5` is not a canonical
+ID. Any other pin returns 422 `VALIDATION_ERROR` ("model pin not in
+catalog"). Only changed values are checked, and while the endpoint list is
+empty or cannot be loaded every pin passes (fail-open). Pins are checked on
+an install with an agent backend; without one they are stored unchecked.
 
 ## Project Endpoints
 
@@ -3040,14 +3038,12 @@ Code alias or ID then becomes the backend default.
 Model validation follows the mode the session's kind starts in. In
 `claude_code` mode `model` must be a Claude Code alias (`opus`, `sonnet`,
 `haiku`, `fable`, stored as is) or map to a well-formed Claude Code ID (stored
-as that ID), checked by form alone: a model outside the Claude Code catalog is
-accepted. Otherwise it
-follows the active source (see `GET /api/chats/models`): in `endpoint` mode
-`model` must be in the endpoint's served list, in `openrouter` mode in CM's
-vendor-screened catalog. An unknown model is 400 `INVALID_MODEL`, and an
-unfetched or failed list fails open. When both an
-OpenAI-compatible endpoint and an OpenRouter chat backend are configured,
-endpoint mode wins. With neither, the value is accepted unvalidated.
+as that ID), checked by form alone. Otherwise it follows the active source
+(see `GET /api/chats/models`): in `endpoint` and `openrouter` mode `model` must
+be on the gateway's tool-capable list, the one the picker offers. An unknown
+model is 400 `INVALID_MODEL`; a list that is empty or cannot be loaded passes
+every model, so a gateway outage never blocks a new chat. Without a model
+catalog the value is accepted unvalidated.
 
 A blueprint session on the architect backend takes its own fields:
 
@@ -3101,34 +3097,38 @@ other value is a 400.
 }
 ```
 
-- `"openrouter"`: `models` is the vendor-screened OpenRouter catalog (`id` =
-  `label` = slug, `max_tokens` = context window) from the server-side cache;
-  empty only when the catalog has not been fetched.
-- `"endpoint"`: `llm_endpoint.type: openai`. `models` is the endpoint's
-  served list, cached for 5 minutes with last-good fallback; when the
-  upstream fetch fails the response carries `fetch_error` with an empty
-  list. Also returned as
+- `"openrouter"`: the gateway is OpenRouter (`llm_endpoint.type: openrouter`).
+  `models` is every tool-capable model OpenRouter lists, sorted by ID, with no
+  vendor screen (`id` = `label` = slug, `max_tokens` = context window).
+- `"endpoint"`: `llm_endpoint.type: openai`. `models` is every tool-capable
+  model the endpoint lists, sorted by ID. Also returned as
   `{"source":"endpoint","models":[],"default":"","architect_default":""}` when
-  no chat backend is configured and the kind asked for does not start in
-  `claude_code` mode (`architect_default` is still the architect entry's
-  default when that backend is configured).
+  CM has no model catalog (see
+  [Builder modes](model-selection.md#builder-modes)) and the kind asked for
+  does not start in `claude_code` mode (`architect_default` is still the
+  architect entry's default when that backend is configured).
 - `"claude_code"`: new sessions of the kind asked for start in `claude_code`
   mode (the LLM channel is `claude_code` and the kind's backend is in
-  `claude_code.backends`). `models` is the
-  Claude Code catalog plus `claude_code.default_model` when the catalog lacks
-  it, or `claude_code.default_model` alone while there is no catalog (no
-  `backends.agent.aa_api_key`, or before the first refresh). `default` is
-  `claude_code.default_model`, as is `architect_default` when the architect
-  runs in `claude_code` mode too.
+  `claude_code.backends`). `models` is the four aliases (`opus`, `sonnet`,
+  `haiku`, `fable`), then `claude_code.default_model` when it is not one of
+  them; each takes the endpoint gateway's context window when that lists the
+  model, else 1,000,000. `default` is `claude_code.default_model`, as is
+  `architect_default` when the architect runs in `claude_code` mode too.
+
+Under `openrouter` and `endpoint` the list is the gateway's as CM last loaded
+it; after one successful load a failed refresh serves the last list. While no
+load has succeeded the response carries `fetch_error` with an empty list.
 
 `architect_default` is always present: `backends.architect.default_model` when
 the architect backend is configured (`claude_code.default_model` under the
 `claude_code` source when the architect runs in that mode too), else `""`.
 The New blueprint dialog seeds its model pick from it.
 
-Blacklisted models carry `"blacklisted": true` (absent otherwise, best-effort
-join, informational only - see `GET /api/models`). Under the `openrouter`
-and `endpoint` sources, models CM has no gateway price for carry
+Under the `openrouter` and `endpoint` sources, blacklisted models carry
+`"blacklisted": true` (absent otherwise, best-effort join, informational only -
+see `GET /api/models`); the blacklist does not apply to `claude_code`, so no
+entry there carries it. Under the same two sources, models CM has no gateway
+price for carry
 `"unpriced": true` (absent otherwise): a blueprint on one opens and runs, but
 its cost cap cannot stop a run while it works; the next run does not start
 once the spend the endpoint reports uses the cap up. Under `claude_code` no model carries

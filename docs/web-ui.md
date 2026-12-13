@@ -165,7 +165,11 @@ The card panel header shows one primary action: Stop while the worker is
 queued or running, otherwise a curated transition (Mark done, Unblock, Resume,
 Re-open) when the board allows it, otherwise Run Auto or Run HITL. Which run
 button appears follows the Autonomous mode switch in the Automation tab, which
-also holds the model and mob settings. What a run does is documented in
+also holds the model and mob settings. The model pin fields offer the model
+list of the channel card runs use: every tool-capable model the gateway lists,
+or the four Claude Code aliases and `claude_code.default_model` (see
+[`GET /api/models`](api-reference.md#get-apimodels) for the check a pin must
+pass). What a run does is documented in
 [running cards](running-cards.md). A card in a runnable playbook has its five
 playbook-owned settings locked on the Automation tab with a link to the
 playbook; while the run is active it also shows a yellow queued-in-playbook
@@ -457,9 +461,9 @@ once someone has.
 - The New chat dialog shows two tiles, **Chat** and **Blueprint**, when an
   architect backend is configured (`architect_enabled` in app config); without
   one it creates chats only. Both kinds take an optional title. A chat picks one
-  project from a list (or Across projects, with no checkout) and a model (the
-  Claude Code catalog while new chats start on Claude Code, or the default
-  model alone while there is none). A
+  project from a list (or Across projects, with no checkout) and a model (every
+  tool-capable model the gateway lists, or the four Claude Code aliases and
+  `claude_code.default_model` while new chats start on Claude Code). A
   blueprint picks one or more target projects, one of four described modes
   (default, auto, auto + emit, yolo), a Plain language switch, an Unattended switch, a model
   (from the list for the mode new blueprints start in, which can differ from

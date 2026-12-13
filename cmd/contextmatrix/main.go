@@ -541,35 +541,21 @@ func main() {
 	// Wire the catalog rate lookup into the service: every cost path
 	// (ReportUsage, RecalculateCosts, PriceTokens) prices through it. Without a
 	// catalog no model has a price.
-	var (
-		servedModelsFn      func(context.Context) []api.ServedModelView
-		validateChatModelFn func(context.Context, string) bool
-		servedModelsSource  string
-	)
+	var modelListSource string
 
 	if catalogBuilder != nil {
 		svc.SetCatalogRateLookup(catalogRateLookup(ctx, catalogBuilder))
 
-		svc.SetModelValidator(catalogBuilder.Validate)
-
-		routerServedModels := func(ctx context.Context) []api.ServedModelView {
-			served := catalogBuilder.Served(ctx)
-			views := make([]api.ServedModelView, len(served))
-
-			for i, m := range served {
-				views[i] = api.ServedModelView{ID: m.Slug, ContextWindow: m.ContextWindow}
-			}
-
-			return views
-		}
-
-		servedModelsFn = routerServedModels
-		validateChatModelFn = catalogBuilder.Validate
-		servedModelsSource = "openrouter"
-
+		modelListSource = "openrouter"
 		if cfg.LLMEndpoint.Type == config.LLMEndpointTypeOpenAI {
-			servedModelsSource = "endpoint"
+			modelListSource = "endpoint"
 		}
+	}
+
+	// Card pins are checked on every install that runs cards. A nil Builder
+	// is no list, which passes every endpoint pin.
+	if hasAgent {
+		svc.SetModelLister(catalogBuilder)
 	}
 
 	// Chat: manager + SSE hub + idle reaper + warm-idle grace timer. The chat
@@ -787,11 +773,8 @@ func main() {
 		ModelRows:              opStore,
 		RunModelRows:           opStore,
 		ModelRowsConfig:        modelRowsConfig(cfg),
-		ServedModels:           servedModelsFn,      // nil when catalogBuilder == nil
-		ServedModelsSource:     servedModelsSource,  // "" when catalogBuilder == nil
-		ValidateChatModel:      validateChatModelFn, // nil when catalogBuilder == nil
-		ClaudeCodeCatalog:      catalogBuilder,      // a nil builder is "no catalog"
-		ModelLister:            catalogBuilder,      // a nil builder is "no catalog"
+		ModelLister:            catalogBuilder,  // a nil builder is "no catalog"
+		ModelListSource:        modelListSource, // "" when catalogBuilder == nil
 		ModelBlacklistEntries:  opStore,
 		ClaudeCodeDefaultModel: cfg.ClaudeCode.DefaultModel,
 		ChatModelPriced:        modelPricedFor(architectPriceFor(svc)),
@@ -833,21 +816,6 @@ func main() {
 
 	if authSvc != nil {
 		routerCfg.CredentialExists = authSvc.CredentialExists
-	}
-
-	if cfg.LLMEndpoint.Type == config.LLMEndpointTypeOpenAI {
-		// Serve the picker from the Builder's cached catalog - the same
-		// /models fetch already shared by Rate and Candidates.
-		routerCfg.ChatEndpointModels = func(ctx context.Context) ([]api.EndpointModelView, error) {
-			eps := catalogBuilder.EndpointModels(ctx)
-			out := make([]api.EndpointModelView, len(eps))
-
-			for i, e := range eps {
-				out[i] = api.EndpointModelView{ID: e.ID, Label: e.Label, MaxTokens: e.MaxTokens}
-			}
-
-			return out, nil
-		}
 	}
 
 	mux := api.NewRouter(routerCfg)

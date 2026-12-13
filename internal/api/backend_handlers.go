@@ -44,13 +44,6 @@ type LLMChannelResolver interface {
 	ResolveModel(mode llmchannel.Mode, model, endpointDefault string) string
 }
 
-// ClaudeCodeCatalog is the Claude Code catalog the chat handlers read.
-// Implemented by *modelcatalog.Builder; a nil receiver is "no catalog".
-type ClaudeCodeCatalog interface {
-	ClaudeCodeCandidates(ctx context.Context) []protocol.CandidateModel
-	ContextWindow(ctx context.Context, name string) int
-}
-
 // CardRunRecorder stores each card run's start facts, reported status and human stop.
 // Implemented by opstore/sqlite.Store.
 type CardRunRecorder interface {

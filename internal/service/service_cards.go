@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mhersson/contextmatrix-protocol/selection"
+
 	"github.com/mhersson/contextmatrix/internal/board"
 	"github.com/mhersson/contextmatrix/internal/boardmerge"
 	"github.com/mhersson/contextmatrix/internal/ctxlog"
@@ -20,6 +22,7 @@ import (
 	"github.com/mhersson/contextmatrix/internal/gitops"
 	"github.com/mhersson/contextmatrix/internal/jira"
 	"github.com/mhersson/contextmatrix/internal/lock"
+	"github.com/mhersson/contextmatrix/internal/modelcatalog"
 	"github.com/mhersson/contextmatrix/internal/storage"
 )
 
@@ -56,8 +59,9 @@ type CreateCardInput struct {
 	BaseBranch         string
 	Vetted             bool
 	Skills             *[]string
-	// Model pins: human-set per-card OpenRouter slugs overriding the complexity
-	// selector. Excluded from the MCP agent surface; human-only via REST.
+	// Model pins: human-set per-card models, each an endpoint model or a
+	// Claude Code alias or ID, overriding the role's row. Excluded from the MCP
+	// agent surface; human-only via REST.
 	ModelOrchestrator string
 	ModelCoder        string
 	ModelReviewer     string
@@ -104,8 +108,9 @@ type PatchCardInput struct {
 	SkillsClear bool
 	Phase       *string
 	BaseBranch  *string
-	// Model pins: human-set per-card OpenRouter slugs overriding the complexity
-	// selector. Excluded from the MCP agent surface; human-only via REST.
+	// Model pins: human-set per-card models, each an endpoint model or a
+	// Claude Code alias or ID, overriding the role's row. Excluded from the MCP
+	// agent surface; human-only via REST.
 	// nil = untouched, pointer-to-empty-string = clear.
 	ModelOrchestrator *string
 	ModelCoder        *string
@@ -251,7 +256,8 @@ var ErrFieldTooLong = fmt.Errorf("field exceeds maximum length")
 // action that only the server writes.
 var ErrReservedLogAction = errors.New("log action is reserved for the server")
 
-// ErrInvalidModelPin indicates a model pin slug is not in the served catalog.
+// ErrInvalidModelPin indicates a model pin that is neither a Claude Code alias
+// or ID nor on the endpoint's model list.
 var ErrInvalidModelPin = fmt.Errorf("model pin not in catalog")
 
 // ErrInvalidSectionPatch indicates a PatchCard UpsertSection request is
@@ -2045,21 +2051,43 @@ type pinChange struct {
 	field, newVal, oldVal string
 }
 
-// validateModelPins rejects pin values that are not in the served model
-// catalog. Only non-empty values that differ from the stored value are
-// checked, so a pre-existing pin (delisted model, unlisted vendor) never
-// blocks an unrelated card update. No-op when no validator is wired.
+// validateModelPins accepts a pin that is a Claude Code alias or canonical ID
+// (selection.ClaudeCodeModelID returns it unchanged) or that the endpoint list
+// carries, whatever the channel; a pin is never normalised. A list that is
+// empty or cannot be loaded passes every pin. Only changed, non-empty values
+// are checked, so a delisted stored pin never blocks an unrelated update.
 func (s *CardService) validateModelPins(ctx context.Context, pins ...pinChange) error {
-	if s.modelValidator == nil {
+	if s.pinModels == nil {
 		return nil
 	}
+
+	var (
+		models []modelcatalog.Model
+		loaded bool
+	)
 
 	for _, p := range pins {
 		if p.newVal == "" || p.newVal == p.oldVal {
 			continue
 		}
 
-		if !s.modelValidator(ctx, p.newVal) {
+		if id, ok := selection.ClaudeCodeModelID(p.newVal); ok && id == p.newVal {
+			continue
+		}
+
+		if !loaded {
+			loaded = true
+
+			if list, err := s.pinModels.Models(ctx); err == nil {
+				models = list
+			}
+		}
+
+		if len(models) == 0 {
+			continue
+		}
+
+		if !slices.ContainsFunc(models, func(m modelcatalog.Model) bool { return m.ID == p.newVal }) {
 			return fmt.Errorf("validate card: %s %q: %w", p.field, p.newVal, ErrInvalidModelPin)
 		}
 	}

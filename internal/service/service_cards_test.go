@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/mhersson/contextmatrix/internal/board"
+	"github.com/mhersson/contextmatrix/internal/modelcatalog"
 	"github.com/mhersson/contextmatrix/internal/storage"
 )
 
@@ -539,31 +541,67 @@ func TestCreateCard_ModelPins(t *testing.T) {
 	assert.Equal(t, "openai/gpt-4o", reloaded.ModelReviewer)
 }
 
+// stubPinModels is the endpoint list card pins are checked against.
+type stubPinModels struct {
+	ids []string
+	err error
+}
+
+func (s *stubPinModels) Models(context.Context) ([]modelcatalog.Model, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+
+	out := make([]modelcatalog.Model, len(s.ids))
+	for i, id := range s.ids {
+		out[i] = modelcatalog.Model{ID: id}
+	}
+
+	return out, nil
+}
+
 func TestModelPinValidation(t *testing.T) {
 	svc, _, cleanup := setupTest(t)
 	defer cleanup()
 
 	ctx := context.Background()
-	valid := map[string]bool{"anthropic/claude-sonnet-4.5": true}
+	list := &stubPinModels{ids: []string{"anthropic/claude-sonnet-4.5", "anthropic/claude-sonnet-5.5"}}
 
-	svc.SetModelValidator(func(_ context.Context, slug string) bool { return valid[slug] })
+	svc.SetModelLister(list)
 
-	t.Run("create rejects unknown pin", func(t *testing.T) {
-		_, err := svc.CreateCard(ctx, "test-project", CreateCardInput{
-			Title: "t", Type: "task", Priority: "medium",
-			ModelCoder: "anthropic/claude-sonet-4.5", // typo
-		})
-		require.Error(t, err)
-		assert.ErrorIs(t, err, ErrInvalidModelPin)
-	})
+	t.Run("pin forms", func(t *testing.T) {
+		tests := []struct {
+			name  string
+			pin   string
+			valid bool
+		}{
+			{"listed endpoint slug", "anthropic/claude-sonnet-4.5", true},
+			{"listed slug of a Claude model, kept as typed", "anthropic/claude-sonnet-5.5", true},
+			{"unlisted endpoint slug", "anthropic/claude-sonet-4.5", false},
+			{"alias", "opus", true},
+			{"alias fable", "fable", true},
+			{"canonical Claude Code ID", "claude-sonnet-5-5", true},
+			{"canonical Claude Code ID outside the list", "claude-haiku-5-5", true},
+			{"non-canonical Claude Code ID", "claude-sonnet-5.5", false},
+			{"capitalised alias", "Opus", false},
+			{"slugged alias", "anthropic/opus", false},
+		}
 
-	t.Run("create accepts known pin", func(t *testing.T) {
-		card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{
-			Title: "t2", Type: "task", Priority: "medium",
-			ModelCoder: "anthropic/claude-sonnet-4.5",
-		})
-		require.NoError(t, err)
-		assert.Equal(t, "anthropic/claude-sonnet-4.5", card.ModelCoder)
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{
+					Title: tt.name, Type: "task", Priority: "medium", ModelCoder: tt.pin,
+				})
+				if !tt.valid {
+					assert.ErrorIs(t, err, ErrInvalidModelPin)
+
+					return
+				}
+
+				require.NoError(t, err)
+				assert.Equal(t, tt.pin, card.ModelCoder, "a pin is stored as typed")
+			})
+		}
 	})
 
 	t.Run("patch rejects changed-to-unknown pin", func(t *testing.T) {
@@ -574,19 +612,25 @@ func TestModelPinValidation(t *testing.T) {
 
 		bad := "vendor/none"
 		_, err = svc.PatchCard(ctx, "test-project", card.ID, PatchCardInput{ModelReviewer: &bad})
-		assert.ErrorIs(t, err, ErrInvalidModelPin)
+		require.ErrorIs(t, err, ErrInvalidModelPin)
+
+		alias := "haiku"
+		updated, err := svc.PatchCard(ctx, "test-project", card.ID, PatchCardInput{ModelReviewer: &alias})
+		require.NoError(t, err)
+		assert.Equal(t, "haiku", updated.ModelReviewer)
 	})
 
 	t.Run("unchanged legacy pin passes patch", func(t *testing.T) {
 		// Simulate a pre-validation pin: allow it during create, then shrink
-		// the valid set so it would fail if re-validated.
-		valid["legacy/old-model"] = true
+		// the list so it would fail if re-validated.
+		list.ids = append(list.ids, "legacy/old-model")
 		card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{
 			Title: "t4", Type: "task", Priority: "medium",
 			ModelOrchestrator: "legacy/old-model",
 		})
 		require.NoError(t, err)
-		delete(valid, "legacy/old-model")
+
+		list.ids = list.ids[:len(list.ids)-1]
 
 		// A patch carrying the same pin value must NOT be rejected.
 		updated, err := svc.PatchCard(ctx, "test-project", card.ID, PatchCardInput{
@@ -609,10 +653,37 @@ func TestModelPinValidation(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	t.Run("nil validator disables validation", func(t *testing.T) {
-		svc.SetModelValidator(nil)
+	// An outage or an install without a catalog never blocks a card edit.
+	t.Run("anything passes while there is no list", func(t *testing.T) {
+		tests := []struct {
+			name   string
+			lister ModelLister
+		}{
+			{"empty list", &stubPinModels{}},
+			{"list cannot be loaded", &stubPinModels{err: errors.New("gateway down")}},
+			{"nil Builder", (*modelcatalog.Builder)(nil)},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				svc.SetModelLister(tt.lister)
+				t.Cleanup(func() { svc.SetModelLister(list) })
+
+				for _, pin := range []string{"anything/goes", "claude-sonnet-5.5", "opus"} {
+					card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{
+						Title: "t6", Type: "task", Priority: "medium", ModelCoder: pin,
+					})
+					require.NoError(t, err, pin)
+					assert.Equal(t, pin, card.ModelCoder)
+				}
+			})
+		}
+	})
+
+	t.Run("nil lister disables validation", func(t *testing.T) {
+		svc.SetModelLister(nil)
 		_, err := svc.CreateCard(ctx, "test-project", CreateCardInput{
-			Title: "t6", Type: "task", Priority: "medium",
+			Title: "t7", Type: "task", Priority: "medium",
 			ModelCoder: "anything/goes",
 		})
 		require.NoError(t, err)

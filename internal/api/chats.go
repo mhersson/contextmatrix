@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	protocol "github.com/mhersson/contextmatrix-protocol"
@@ -21,6 +20,7 @@ import (
 	"github.com/mhersson/contextmatrix/internal/config"
 	"github.com/mhersson/contextmatrix/internal/ctxlog"
 	"github.com/mhersson/contextmatrix/internal/llmchannel"
+	"github.com/mhersson/contextmatrix/internal/modelcatalog"
 )
 
 const (
@@ -34,84 +34,28 @@ const (
 	ErrCodeInvalidModel        = "INVALID_MODEL"
 )
 
-// endpointModelCacheTTL is the lifetime of the cached endpoint model list.
-// The picker calls listModels on page load and on re-focus; a 5-minute window
-// absorbs repeated requests while remaining consistent with normal catalog churn.
-const endpointModelCacheTTL = 5 * time.Minute
-
-// cachedEndpointFetcher wraps a raw endpoint-model fetch function with a TTL
-// cache and a last-good fallback: when a refresh fails but a prior successful
-// fetch exists, the stale snapshot is returned rather than an error.
-// Thread-safe.
-type cachedEndpointFetcher struct {
-	mu        sync.Mutex
-	models    []chatModelEntry
-	fetchedAt time.Time
-	ttl       time.Duration
-	raw       func(ctx context.Context) ([]chatModelEntry, error)
-}
-
-// newCachedEndpointFetcher returns a func that wraps raw with a TTL cache.
-// The returned func is safe for concurrent calls and matches the type expected
-// by chatHandlers.endpointModels.
-func newCachedEndpointFetcher(
-	raw func(ctx context.Context) ([]chatModelEntry, error),
-	ttl time.Duration,
-) func(context.Context) ([]chatModelEntry, error) {
-	f := &cachedEndpointFetcher{raw: raw, ttl: ttl}
-
-	return f.get
-}
-
-func (f *cachedEndpointFetcher) get(ctx context.Context) ([]chatModelEntry, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	if f.models != nil && time.Since(f.fetchedAt) < f.ttl {
-		return f.models, nil
-	}
-
-	models, err := f.raw(ctx)
-	if err != nil {
-		// Last-good fallback: serve the stale snapshot rather than an error
-		// when a prior successful fetch exists.
-		if f.models != nil {
-			return f.models, nil
-		}
-
-		return nil, err
-	}
-
-	f.models = models
-	f.fetchedAt = time.Now()
-
-	return models, nil
-}
-
 type chatHandlers struct {
 	mgr *chat.Manager
 	hub *chat.SSEHub
 
-	// openRouter is true when a chat backend is configured; false means no
-	// chat backend. Without endpointModels, true selects the OpenRouter catalog
-	// for the picker and the create-time model check.
+	// openRouter is true when a chat backend is configured. Without a model
+	// catalog it still reports the "openrouter" source, whose list then cannot
+	// be loaded.
 	openRouter bool
 	// orDefault is the default OpenRouter slug (backends.chat.default_model),
 	// used to seed the picker and as the empty-model fallback in openRouter mode.
 	orDefault string
-	// endpointModels, when non-nil, retrieves the (cached) endpoint model list
-	// for the picker. Returns (nil, err) when the upstream fetch fails and no
-	// last-good snapshot exists. Set when llm_endpoint.type == "openai".
-	endpointModels func(ctx context.Context) ([]chatModelEntry, error)
-	// servedModels, when non-nil, returns the vendor-screened OpenRouter
-	// catalog from CM's cached copy for the openrouter-mode picker.
-	servedModels func(ctx context.Context) []chatModelEntry
-	// validateModel, when non-nil, reports whether a slug is in the served
-	// set. Fail-open on an empty catalog. Used by createChat in openrouter mode.
-	validateModel func(ctx context.Context, slug string) bool
-	// blacklist, when non-nil, marks picker entries reported incapable by
-	// the agent backend (best-effort: a read failure serves the list
-	// without flags). nil omits the field entirely.
+	// modelSource labels the catalog's list: "openrouter", or "endpoint" when
+	// llm_endpoint.type is "openai"; "" without a catalog. While set, the picker
+	// and the create-time check read that list whatever backends are configured.
+	modelSource string
+	// models serves the endpoint channel's list (tool-capable, unscreened) and
+	// the Claude Code list. nil is a nil *modelcatalog.Builder: the endpoint
+	// list cannot be loaded.
+	models modelLister
+	// blacklist, when non-nil, marks endpoint-side picker entries reported
+	// incapable by the agent backend (best-effort: a read failure serves the
+	// list without flags). The Claude Code list never reads it.
 	blacklist blacklistReader
 	// priced, when non-nil, reports whether CM can price a model; picker
 	// entries it rejects are flagged unpriced. nil flags nothing (fail-open).
@@ -125,13 +69,10 @@ type chatHandlers struct {
 	// live multiplexes the architect's live blueprint stream onto the chat
 	// SSE of architect sessions; nil when no architect is configured.
 	live *blueprintLive
-	// llmChannel puts the picker on the Claude Code catalog while new chats
+	// llmChannel puts the picker on the Claude Code list while new chats
 	// start in claude_code mode, and maps a new session's model to a Claude
 	// Code alias or ID while its kind starts there. Required.
 	llmChannel LLMChannelResolver
-	// claudeCatalog lists and sizes the Claude Code picker; nil or unbuilt
-	// offers claude_code.default_model alone.
-	claudeCatalog ClaudeCodeCatalog
 }
 
 func newChatHandlers(mgr *chat.Manager, hub *chat.SSEHub, chatBackendCfg *config.ChatBackendConfig) *chatHandlers {
@@ -321,28 +262,12 @@ func (h *chatHandlers) createChat(w http.ResponseWriter, r *http.Request) {
 
 			model = h.llmChannel.ResolveModel(llmchannel.ModeClaudeCode, model, "")
 		}
-	case h.endpointModels != nil:
+	case h.listSource() != "":
 		if model == "" && applyDefault {
 			model = h.orDefault
 		}
-		// Validate against the same cached list that feeds the picker; a
-		// fetch error or an empty catalog (cold start, endpoint outage -
-		// the builder-backed fetcher reports both as an empty list with a
-		// nil error) fails open so an upstream outage never blocks chat.
-		if model != "" && !h.isArchitectDefault(kind, model) {
-			if models, err := h.endpointModels(r.Context()); err == nil && len(models) > 0 && !containsModelID(models, model) {
-				writeError(w, http.StatusBadRequest, ErrCodeInvalidModel, "model not in catalog", model)
 
-				return
-			}
-		}
-	case h.openRouter:
-		if model == "" && applyDefault {
-			model = h.orDefault
-		}
-		// Validate against CM's vendor-screened catalog copy. validateModel
-		// fails open on an empty catalog (cold start, OpenRouter outage).
-		if model != "" && !h.isArchitectDefault(kind, model) && h.validateModel != nil && !h.validateModel(r.Context(), model) {
+		if model != "" && !h.isArchitectDefault(kind, model) && !h.listed(r.Context(), model) {
 			writeError(w, http.StatusBadRequest, ErrCodeInvalidModel, "model not in catalog", model)
 
 			return
@@ -391,31 +316,44 @@ type chatModelEntry struct {
 	Unpriced bool `json:"unpriced,omitempty"`
 }
 
-// containsModelID reports whether id is present in the picker model list.
-func containsModelID(models []chatModelEntry, id string) bool {
-	for _, m := range models {
-		if m.ID == id {
-			return true
-		}
+// listSource is the source the endpoint-side picker reports: the catalog's
+// label, else "openrouter" while a chat backend is configured, else "" when
+// there is no list to offer or check against.
+func (h *chatHandlers) listSource() string {
+	switch {
+	case h.modelSource != "":
+		return h.modelSource
+	case h.openRouter:
+		return "openrouter"
+	default:
+		return ""
+	}
+}
+
+// listed reports whether model is on the endpoint channel's list. A list that
+// is empty or cannot be loaded (cold start, gateway outage) passes every model,
+// so an upstream outage never blocks chat.
+func (h *chatHandlers) listed(ctx context.Context, model string) bool {
+	models, err := orNoCatalog(h.models).Models(ctx)
+	if err != nil || len(models) == 0 {
+		return true
 	}
 
-	return false
+	return slices.ContainsFunc(models, func(m modelcatalog.Model) bool { return m.ID == model })
 }
 
 // listModels exposes the chat model picker source for the frontend. The
 // `source` field tells the picker which mode to render:
-//   - "openrouter": the chat backend serves chat over OpenRouter; Models is
-//     the vendor-screened OpenRouter catalog from CM's cached copy (empty
-//     only when the catalog has not been fetched) and Default seeds it with
-//     backends.chat.default_model.
-//   - "endpoint": llm_endpoint.type is "openai"; Models comes from the
-//     endpoint's /v1/models response and Default is
-//     backends.chat.default_model. Also returned (with an empty list) when
-//     no chat backend is configured - the picker renders nothing and new
-//     chats fall back to the server default.
-//   - "claude_code": new chats start in claude_code mode; Models is the
-//     Claude Code catalog and Default is claude_code.default_model.
+//   - "openrouter": the gateway is OpenRouter; Models is OpenRouter's
+//     tool-capable list and Default seeds it with backends.chat.default_model.
+//   - "endpoint": llm_endpoint.type is "openai"; Models is the endpoint's
+//     tool-capable list and Default is backends.chat.default_model. Also
+//     returned (with an empty list) when there is no model catalog - the
+//     picker renders nothing and new chats fall back to the server default.
+//   - "claude_code": new chats start in claude_code mode; Models is the four
+//     aliases plus claude_code.default_model, which is Default.
 //
+// A list that cannot be loaded is an empty Models with FetchError set.
 // ?kind=architect answers for the mode new blueprints start in instead, so
 // the blueprint picker offers what createChat accepts for that kind.
 func (h *chatHandlers) listModels(w http.ResponseWriter, r *http.Request) {
@@ -439,9 +377,10 @@ func (h *chatHandlers) listModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx := r.Context()
+
 	if h.startMode(kind) == llmchannel.ModeClaudeCode {
 		def := h.llmChannel.ResolveModel(llmchannel.ModeClaudeCode, "", "")
-		models := h.claudeCodeModels(r.Context(), def)
 
 		// A blueprint with no model of its own starts on the default of the
 		// mode its architect runs in.
@@ -452,7 +391,7 @@ func (h *chatHandlers) listModels(w http.ResponseWriter, r *http.Request) {
 
 		writeJSON(w, http.StatusOK, response{
 			Source:           string(llmchannel.ModeClaudeCode),
-			Models:           h.annotateModels(r.Context(), models, nil),
+			Models:           pickerEntries(orNoCatalog(h.models).ClaudeCodeModels(ctx, def), nil, nil),
 			Default:          def,
 			ArchitectDefault: archDefault,
 		})
@@ -460,45 +399,23 @@ func (h *chatHandlers) listModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.endpointModels != nil {
-		models, err := h.endpointModels(r.Context())
-		if err != nil {
-			writeJSON(w, http.StatusOK, response{
-				Source:     "endpoint",
-				FetchError: err.Error(),
-				Models:     []chatModelEntry{},
-				Default:    h.orDefault,
-
-				ArchitectDefault: h.architectDefault,
-			})
-
-			return
-		}
-
-		if models == nil {
-			models = []chatModelEntry{}
-		}
-
-		models = h.annotateModels(r.Context(), models, h.priced)
-
+	source := h.listSource()
+	if source == "" {
+		// No model catalog: an empty endpoint-mode list renders nothing in the
+		// picker.
 		writeJSON(w, http.StatusOK, response{
-			Source: "endpoint", Models: models, Default: h.orDefault, ArchitectDefault: h.architectDefault,
+			Source: "endpoint", Models: []chatModelEntry{}, Default: "", ArchitectDefault: h.architectDefault,
 		})
 
 		return
 	}
 
-	if h.openRouter {
-		models := []chatModelEntry{}
-		if h.servedModels != nil {
-			models = h.servedModels(r.Context())
-		}
-
-		models = h.annotateModels(r.Context(), models, h.priced)
-
+	models, err := orNoCatalog(h.models).Models(ctx)
+	if err != nil {
 		writeJSON(w, http.StatusOK, response{
-			Source:           "openrouter",
-			Models:           models,
+			Source:           source,
+			FetchError:       err.Error(),
+			Models:           []chatModelEntry{},
 			Default:          h.orDefault,
 			ArchitectDefault: h.architectDefault,
 		})
@@ -506,50 +423,27 @@ func (h *chatHandlers) listModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// No chat backend configured: an empty endpoint-mode list renders
-	// nothing in the picker.
 	writeJSON(w, http.StatusOK, response{
-		Source: "endpoint", Models: []chatModelEntry{}, Default: "", ArchitectDefault: h.architectDefault,
+		Source:           source,
+		Models:           pickerEntries(models, blacklistedSet(ctx, h.blacklist), h.priced),
+		Default:          h.orDefault,
+		ArchitectDefault: h.architectDefault,
 	})
 }
 
-// claudeCodeModels is the claude_code picker: the catalog plus def, or def
-// alone while there is no catalog.
-func (h *chatHandlers) claudeCodeModels(ctx context.Context, def string) []chatModelEntry {
-	var models []chatModelEntry
-
-	if h.claudeCatalog != nil {
-		for _, c := range h.claudeCatalog.ClaudeCodeCandidates(ctx) {
-			models = append(models, chatModelEntry{ID: c.Slug, Label: c.Slug, MaxTokens: int64(c.ContextWindow)})
-		}
-	}
-
-	if !slices.ContainsFunc(models, func(m chatModelEntry) bool { return m.ID == def }) {
-		entry := chatModelEntry{ID: def, Label: def}
-		if h.claudeCatalog != nil {
-			entry.MaxTokens = int64(h.claudeCatalog.ContextWindow(ctx, def))
-		}
-
-		models = append(models, entry)
-	}
-
-	return models
-}
-
-// annotateModels returns the picker list with Blacklisted set on entries in
-// the opstore blacklist and Unpriced set on entries priced rejects; the
-// Claude Code list passes nil. Best-effort: a failed blacklist read (or a nil
-// reader or predicate) leaves that flag off; only the flag read is swallowed,
-// never the model fetch. The input may be a shared cached slice, so the
-// output is always a fresh slice - the cache is never mutated.
-func (h *chatHandlers) annotateModels(ctx context.Context, models []chatModelEntry, priced func(string) bool) []chatModelEntry {
-	flagged := blacklistedSet(ctx, h.blacklist)
-
+// pickerEntries is the picker list for models, with Blacklisted set on the
+// entries flagged holds and Unpriced on the entries priced rejects. The Claude
+// Code list passes nil for both: the blacklist and prices are endpoint-only.
+func pickerEntries(models []modelcatalog.Model, flagged map[string]bool, priced func(string) bool) []chatModelEntry {
 	out := make([]chatModelEntry, len(models))
 	for i, m := range models {
-		m.Blacklisted = flagged[m.ID]
-		m.Unpriced = priced != nil && !priced(m.ID)
-		out[i] = m
+		out[i] = chatModelEntry{
+			ID:          m.ID,
+			Label:       m.ID,
+			MaxTokens:   int64(m.ContextWindow),
+			Blacklisted: flagged[m.ID],
+			Unpriced:    priced != nil && !priced(m.ID),
+		}
 	}
 
 	return out

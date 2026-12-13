@@ -46,9 +46,10 @@ type Card struct {
 	// Human-only via the API.
 	Assignee   string `yaml:"assignee,omitempty"       json:"assignee,omitempty"`
 	Autonomous bool   `yaml:"autonomous,omitempty"           json:"autonomous"`
-	// Model pins (agent backend): explicit per-card OpenRouter slugs overriding
-	// the complexity selector. Human-set only - never writable via the MCP
-	// agent surface. Empty = selector/default applies.
+	// Model pins (agent backend): explicit per-card models, each an endpoint
+	// model or a Claude Code alias or ID, overriding the role's row. Human-set
+	// only - never writable via the MCP agent surface. Empty = the role's row
+	// or the channel default applies.
 	ModelOrchestrator string `yaml:"model_orchestrator,omitempty" json:"model_orchestrator,omitempty"`
 	ModelCoder        string `yaml:"model_coder,omitempty"        json:"model_coder,omitempty"`
 	ModelReviewer     string `yaml:"model_reviewer,omitempty"     json:"model_reviewer,omitempty"`

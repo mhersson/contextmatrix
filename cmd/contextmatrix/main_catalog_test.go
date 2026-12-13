@@ -194,7 +194,7 @@ func TestCatalogRateLookup_ClaudeCodeUnpriced(t *testing.T) {
 
 	b := modelcatalog.NewBuilder("aa-key", 0.5, nil, time.Hour, modelcatalog.WithClaudeCode(),
 		modelcatalog.WithCatalogURLs(aaSrv.URL, orSrv.URL))
-	require.Len(t, b.ClaudeCodeCandidates(t.Context()), 1)
+	require.False(t, b.LastRefreshed(t.Context()).IsZero(), "the AA rows loaded")
 
 	_, ok := catalogRateLookup(t.Context(), b)("claude-sonnet-5-5")
 	assert.False(t, ok)

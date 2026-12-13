@@ -217,8 +217,8 @@ type RouterConfig struct {
 
 	// Blacklist is the endpoint blacklist every card trigger and model run
 	// kind on the endpoint channel carries (a failed read sends none); it also
-	// marks blacklisted entries in the model pickers (best-effort: a failed
-	// read serves the list without flags).
+	// marks blacklisted entries in the chat and blueprint pickers' endpoint
+	// list (best-effort: a failed read serves the list without flags).
 	Blacklist blacklistReader
 	// BlacklistAdmin supplies the list, add and delist surface for the admin
 	// model-blacklist endpoints (GET and POST /api/admin/model-blacklist,
@@ -235,25 +235,15 @@ type RouterConfig struct {
 	ModelRows       modelRowsStore
 	ModelRowsConfig ModelRowsConfig
 
-	// ChatEndpointModels, when non-nil, is the raw (uncached) upstream fetch for
-	// the openai-endpoint model list. Set when llm_endpoint.type == "openai".
-	// NewRouter wraps it with a TTL cache via newCachedEndpointFetcher. The
-	// neutral EndpointModelView keeps modelcatalog independent of the api package.
-	ChatEndpointModels func(context.Context) ([]EndpointModelView, error)
-
-	// ServedModels, when non-nil, returns the picker/validation model set from
-	// the catalog builder: the vendor-screened OpenRouter list, or the
-	// endpoint's served list. Feeds the openrouter-mode chat picker and
-	// GET /api/models.
-	ServedModels func(context.Context) []ServedModelView
-	// ServedModelsSource labels ServedModels for GET /api/models: "openrouter"
-	// or "endpoint". Empty when ServedModels is nil.
-	ServedModelsSource string
-	// ModelLister backs GET /api/models?channel (the endpoint list and the
-	// Claude Code list) and the selection.models of every card trigger and
-	// model run kind. A nil value or a nil receiver means no catalog: the
-	// endpoint list is then unavailable.
+	// ModelLister backs GET /api/models (the endpoint list and the Claude Code
+	// list), the chat and blueprint pickers and their create-time model check,
+	// and the selection.models of every card trigger and model run kind. A nil
+	// value or a nil receiver means no catalog: the endpoint list is then
+	// unavailable.
 	ModelLister modelLister
+	// ModelListSource labels the endpoint list: "openrouter", or "endpoint"
+	// when llm_endpoint.type is "openai". Empty without a catalog.
+	ModelListSource string
 	// RunModelRows supplies the model rows every card trigger and model run
 	// kind carries, read so that an unreadable row runs the channel default
 	// instead of failing the run. nil sends no rows.
@@ -266,13 +256,6 @@ type RouterConfig struct {
 	// aliases on the Claude Code list when it is not one of them, and the
 	// model of a card trigger or model run kind on the claude_code channel.
 	ClaudeCodeDefaultModel string
-	// ValidateChatModel, when non-nil, reports whether a model slug is in the
-	// served set (fail-open on an empty catalog).
-	ValidateChatModel func(context.Context, string) bool
-	// ClaudeCodeCatalog, when non-nil, lists and sizes Claude Code models for
-	// the chat picker. A nil value or a nil receiver means no catalog: the
-	// picker offers claude_code.default_model alone.
-	ClaudeCodeCatalog ClaudeCodeCatalog
 	// ChatModelPriced, when non-nil, reports whether CM can price a model;
 	// GET /api/chats/models flags the endpoint channel's entries it rejects
 	// as unpriced, never a Claude Code entry.
@@ -350,22 +333,6 @@ type RouterConfig struct {
 	JiraImport JiraImporter
 	// Attention serves GET /api/attention; the route is registered only when set.
 	Attention AttentionLister
-}
-
-// EndpointModelView is the api-package projection of modelcatalog.EndpointModel
-// used to thread the endpoint model list from main.go through RouterConfig into
-// chatHandlers without introducing a modelcatalog→api import cycle.
-type EndpointModelView struct {
-	ID        string
-	Label     string
-	MaxTokens int
-}
-
-// ServedModelView is the api-package projection of modelcatalog.ServedModel
-// (same pattern as EndpointModelView - keeps modelcatalog independent of api).
-type ServedModelView struct {
-	ID            string
-	ContextWindow int
 }
 
 // NewRouter creates a new HTTP router with all API routes registered.
@@ -672,11 +639,12 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	// Task-skills (used by project default + per-card skill selectors in the UI)
 	mux.HandleFunc("GET /api/task-skills", tsh.listTaskSkills)
 
-	// Model catalog for the card pin pickers - available regardless of chat
-	// mode; returns source "none" when no catalog builder is configured.
+	// Model lists for the card pin pickers - available regardless of chat
+	// mode; the endpoint list reports source "none" when no catalog builder is
+	// configured.
 	mch := &modelCatalogHandlers{
-		served: cfg.ServedModels, source: cfg.ServedModelsSource, blacklist: cfg.Blacklist,
-		lister: cfg.ModelLister, entries: cfg.ModelBlacklistEntries, claudeCodeDefault: cfg.ClaudeCodeDefaultModel,
+		source: cfg.ModelListSource, lister: cfg.ModelLister, entries: cfg.ModelBlacklistEntries,
+		claudeCodeDefault: cfg.ClaudeCodeDefaultModel, llmChannel: cfg.LLMChannel,
 	}
 	mux.HandleFunc("GET /api/models", mch.listModels)
 
@@ -773,42 +741,8 @@ func NewRouter(cfg RouterConfig) http.Handler {
 		chh := newChatHandlers(cfg.ChatManager, cfg.ChatHub, cfg.ChatBackendCfg)
 		chh.blacklist = cfg.Blacklist
 		chh.llmChannel = cfg.LLMChannel
-
-		if cfg.ChatEndpointModels != nil {
-			emFn := cfg.ChatEndpointModels
-			raw := func(ctx context.Context) ([]chatModelEntry, error) {
-				views, err := emFn(ctx)
-				if err != nil {
-					return nil, err
-				}
-
-				models := make([]chatModelEntry, len(views))
-
-				for i, v := range views {
-					models[i] = chatModelEntry{ID: v.ID, Label: v.Label, MaxTokens: int64(v.MaxTokens)}
-				}
-
-				return models, nil
-			}
-			chh.endpointModels = newCachedEndpointFetcher(raw, endpointModelCacheTTL)
-		}
-
-		if cfg.ServedModels != nil {
-			smFn := cfg.ServedModels
-			chh.servedModels = func(ctx context.Context) []chatModelEntry {
-				views := smFn(ctx)
-				models := make([]chatModelEntry, len(views))
-
-				for i, v := range views {
-					models[i] = chatModelEntry{ID: v.ID, Label: v.ID, MaxTokens: int64(v.ContextWindow)}
-				}
-
-				return models
-			}
-		}
-
-		chh.validateModel = cfg.ValidateChatModel
-		chh.claudeCatalog = cfg.ClaudeCodeCatalog
+		chh.models = cfg.ModelLister
+		chh.modelSource = cfg.ModelListSource
 		chh.priced = cfg.ChatModelPriced
 
 		if architectBackendConfigured {

@@ -105,7 +105,7 @@ Copilot PR gates (`await_ci`, `await_copilot_review`) for new cards;
 | `await_ci`                                            | Stay in `review` until PR checks pass, up to 3 fix rounds, else park.                                                                        |
 | `await_copilot_review`                                | Request a Copilot review, triage, fix, up to 3 rounds; skipped when unavailable.                                                             |
 | `merge_pr`                                            | With `await_ci`: merge the PR (merge commit) into its base branch once the CI gate passes, else park. Agent backend only; skill-driven runs leave the PR open. |
-| `model_orchestrator`, `model_coder`, `model_reviewer` | Pin a model per role; a pin beats every selector rule.                                                                                       |
+| `model_orchestrator`, `model_coder`, `model_reviewer` | Pin a model per role: an endpoint model or a Claude Code alias or ID. A pin overrides the role's model row.                                  |
 | `skills`                                              | Task skills mounted in the container; absent inherits, `[]` mounts none.                                                                     |
 | `branch_name`, `base_branch`                          | Predicted feature branch, reconciled by the first `report_push`; optional PR target.                                                          |
 
@@ -158,12 +158,17 @@ subscription instead of calling the endpoint (see
 - **Sticky runs.** Switching the channel never moves a running card; a rerun
   takes the channel active at its own trigger (see
   [sticky runs](remote-execution.md#sticky-runs)).
-- **Pins.** `model_orchestrator`, `model_coder` and `model_reviewer` hold
-  endpoint slugs, and CM stores them unchanged. On Claude Code the agent runs
-  a pin with a Claude Code form under that form (`anthropic/claude-opus-5.5`
-  runs as `claude-opus-5-5`; CM lists such pins in the run's
-  `selection.models`) and clears any other pin for that run, with one
-  activity-log note per cleared pin. The note comes from the agent; CM writes none.
+- **Pins.** `model_orchestrator`, `model_coder` and `model_reviewer` each
+  hold an endpoint model or a Claude Code alias or ID, whatever channel is
+  active; the picker offers the list of the channel card runs use, and CM
+  stores a pin as typed (see
+  [`GET /api/models`](api-reference.md#get-apimodels) for the check). On
+  Claude Code the agent runs a pin with a Claude Code form under that form
+  (`opus` as is, `anthropic/claude-opus-5.5` as `claude-opus-5-5`; CM lists
+  such pins in the run's `selection.models`) and clears any other pin for that
+  run, with one activity-log note per cleared pin. On the endpoint channel a
+  pin the gateway's list lacks, a Claude Code alias or ID among them, is
+  cleared the same way. The note comes from the agent; CM writes none.
 - **Usage limit.** A run that hits the subscription's usage limit parks (see
   [Parked cards](#parked-cards)); Sentinel can rerun it after the reset (see
   [Sentinel reruns](#sentinel-reruns)).

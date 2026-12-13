@@ -14,6 +14,7 @@ import (
 	"github.com/mhersson/contextmatrix/internal/events"
 	"github.com/mhersson/contextmatrix/internal/lock"
 	"github.com/mhersson/contextmatrix/internal/metrics"
+	"github.com/mhersson/contextmatrix/internal/modelcatalog"
 	"github.com/mhersson/contextmatrix/internal/storage"
 )
 
@@ -66,11 +67,16 @@ func (s *CardService) SetCatalogRateLookup(fn func(model string) (ModelRate, boo
 	s.catalogRate = fn
 }
 
-// SetModelValidator wires catalog-backed model-pin validation. fn reports
-// whether a slug is in the served model set and must fail open (return true)
-// when the catalog is unavailable. Nil disables pin validation.
-func (s *CardService) SetModelValidator(fn func(ctx context.Context, slug string) bool) {
-	s.modelValidator = fn
+// ModelLister is the endpoint channel's model list a card pin is checked
+// against. Implemented by *modelcatalog.Builder.
+type ModelLister interface {
+	Models(ctx context.Context) ([]modelcatalog.Model, error)
+}
+
+// SetModelLister wires card-pin validation against the endpoint list. Nil
+// disables pin validation.
+func (s *CardService) SetModelLister(l ModelLister) {
+	s.pinModels = l
 }
 
 // rateFor resolves a model's per-token rate from the catalog lookup, else

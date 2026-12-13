@@ -189,10 +189,7 @@ func pickableModels(rows modelrows.ChannelRows, model string, card *board.Card) 
 // list, none when the list cannot be loaded. Claude Code: every alias or ID
 // selection.ClaudeCodeModelID accepts, keyed by its output, with no price.
 func (h *backendHandlers) selectionModels(ctx context.Context, mode llmchannel.Mode, slugs []string) []protocol.ModelInfo {
-	lister := h.models
-	if lister == nil {
-		lister = (*modelcatalog.Builder)(nil)
-	}
+	lister := orNoCatalog(h.models)
 
 	var out []protocol.ModelInfo
 
