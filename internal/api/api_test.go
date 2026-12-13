@@ -2610,6 +2610,16 @@ func TestCreateCard_CreatePRDefaultAndBaseBranch(t *testing.T) {
 func testSetupWithRemoteExecution(t *testing.T, boardConfigYAML string) (*service.CardService, *events.Bus, func()) {
 	t.Helper()
 
+	svc, bus, _ := testSetupWithRemoteExecutionStore(t, boardConfigYAML)
+
+	return svc, bus, func() {}
+}
+
+// testSetupWithRemoteExecutionStore also returns the store, so a test can
+// plant a card the service's save checks would refuse.
+func testSetupWithRemoteExecutionStore(t *testing.T, boardConfigYAML string) (*service.CardService, *events.Bus, storage.Store) {
+	t.Helper()
+
 	tmpDir := t.TempDir()
 	boardsDir := filepath.Join(tmpDir, "boards")
 	require.NoError(t, os.MkdirAll(boardsDir, 0o755))
@@ -2636,7 +2646,7 @@ func testSetupWithRemoteExecution(t *testing.T, boardConfigYAML string) (*servic
 	})
 	require.NoError(t, err)
 
-	return svc, bus, func() {}
+	return svc, bus, store
 }
 
 // TestProjectGETReturnsStoredRemoteExecution pins that GET /api/projects and

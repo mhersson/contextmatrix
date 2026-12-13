@@ -23,6 +23,7 @@ import (
 	"github.com/mhersson/contextmatrix/internal/jira"
 	"github.com/mhersson/contextmatrix/internal/lock"
 	"github.com/mhersson/contextmatrix/internal/modelcatalog"
+	"github.com/mhersson/contextmatrix/internal/modelrows"
 	"github.com/mhersson/contextmatrix/internal/storage"
 )
 
@@ -2051,16 +2052,14 @@ type pinChange struct {
 	field, newVal, oldVal string
 }
 
-// validateModelPins accepts a pin that is a Claude Code alias or canonical ID
-// (selection.ClaudeCodeModelID returns it unchanged) or that the endpoint list
-// carries, whatever the channel; a pin is never normalised. A list that is
-// empty or cannot be loaded passes every pin. Only changed, non-empty values
-// are checked, so a delisted stored pin never blocks an unrelated update.
+// validateModelPins accepts a pin of at most modelrows.MaxEntryBytes that is a
+// Claude Code alias or canonical ID (selection.ClaudeCodeModelID returns it
+// unchanged) or that the endpoint list carries, whatever the channel; a pin is
+// never normalised. A list that is empty or cannot be loaded passes every pin
+// within the cap.
+// Only changed, non-empty values are checked, so a delisted or over-long
+// stored pin never blocks an unrelated update.
 func (s *CardService) validateModelPins(ctx context.Context, pins ...pinChange) error {
-	if s.pinModels == nil {
-		return nil
-	}
-
 	var (
 		models []modelcatalog.Model
 		loaded bool
@@ -2068,6 +2067,15 @@ func (s *CardService) validateModelPins(ctx context.Context, pins ...pinChange) 
 
 	for _, p := range pins {
 		if p.newVal == "" || p.newVal == p.oldVal {
+			continue
+		}
+
+		if len(p.newVal) > modelrows.MaxEntryBytes {
+			return fmt.Errorf("validate card: %s length %d exceeds limit of %d: %w",
+				p.field, len(p.newVal), modelrows.MaxEntryBytes, ErrFieldTooLong)
+		}
+
+		if s.pinModels == nil {
 			continue
 		}
 

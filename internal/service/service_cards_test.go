@@ -15,6 +15,7 @@ import (
 
 	"github.com/mhersson/contextmatrix/internal/board"
 	"github.com/mhersson/contextmatrix/internal/modelcatalog"
+	"github.com/mhersson/contextmatrix/internal/modelrows"
 	"github.com/mhersson/contextmatrix/internal/storage"
 )
 
@@ -680,7 +681,53 @@ func TestModelPinValidation(t *testing.T) {
 		}
 	})
 
-	t.Run("nil lister disables validation", func(t *testing.T) {
+	t.Run("pin over the entry cap", func(t *testing.T) {
+		atCap := "claude-" + strings.Repeat("a", modelrows.MaxEntryBytes-len("claude-"))
+		overCap := atCap + "a"
+
+		for _, lister := range []ModelLister{list, nil} {
+			svc.SetModelLister(lister)
+			t.Cleanup(func() { svc.SetModelLister(list) })
+
+			_, err := svc.CreateCard(ctx, "test-project", CreateCardInput{
+				Title: "t8", Type: "task", Priority: "medium", ModelCoder: overCap,
+			})
+			require.ErrorIs(t, err, ErrFieldTooLong)
+
+			card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{
+				Title: "t8", Type: "task", Priority: "medium", ModelCoder: atCap,
+			})
+			require.NoError(t, err)
+
+			_, err = svc.PatchCard(ctx, "test-project", card.ID, PatchCardInput{ModelReviewer: &overCap})
+			require.ErrorIs(t, err, ErrFieldTooLong)
+		}
+	})
+
+	t.Run("stored pin over the entry cap does not block other updates", func(t *testing.T) {
+		long := "claude-" + strings.Repeat("a", modelrows.MaxEntryBytes)
+
+		card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{
+			Title: "t9", Type: "task", Priority: "medium",
+		})
+		require.NoError(t, err)
+
+		stored, err := svc.store.GetCard(ctx, "test-project", card.ID)
+		require.NoError(t, err)
+
+		stored.ModelCoder = long
+		require.NoError(t, svc.store.UpdateCard(ctx, "test-project", stored))
+
+		updated, err := svc.PatchCard(ctx, "test-project", card.ID, PatchCardInput{
+			Title:      new("t9 renamed"),
+			ModelCoder: &long,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "t9 renamed", updated.Title)
+		assert.Equal(t, long, updated.ModelCoder)
+	})
+
+	t.Run("nil lister skips the list and form checks", func(t *testing.T) {
 		svc.SetModelLister(nil)
 		_, err := svc.CreateCard(ctx, "test-project", CreateCardInput{
 			Title: "t7", Type: "task", Priority: "medium",

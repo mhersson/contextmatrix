@@ -394,10 +394,10 @@ backends: {}
 #    aa_api_key: ""
 #
 #    # Trusted creator vendor prefixes (as seen in model slugs, e.g. qwen,
-#    # z-ai, moonshotai); empty = built-in default allowlist. Screens the
-#    # OpenRouter catalog and, when llm_endpoint.type is "openai", the models
-#    # the automatic Artificial Analysis join produces. model_priors entries
-#    # below bypass it.
+#    # z-ai, moonshotai); empty = built-in default allowlist. Screens only the
+#    # rated candidate set and a vendor-screened model set, neither of which a
+#    # run, model list or pin check reads (see docs/model-selection.md).
+#    # model_priors entries below bypass it.
 #    # Env: CONTEXTMATRIX_BACKEND_AGENT_MODEL_ALLOWLIST (comma-separated)
 #    model_allowlist: []
 #

@@ -273,9 +273,8 @@ func (h *chatHandlers) createChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	default:
-		// No chat backend configured: accept the model untouched - sends
-		// fail at open time via the disabled-backend stub, so there is no
-		// catalog to validate against.
+		// Neither a catalog nor a chat backend is configured, so there is no
+		// list to check against: accept the model untouched.
 	}
 
 	sess, err := h.mgr.CreateSession(r.Context(), chat.CreateInput{

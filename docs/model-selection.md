@@ -178,8 +178,8 @@ agent drives every phase through tool calls.
 CM builds the list (`modelcatalog.Builder`) when `llm_endpoint.type` is
 `openai`, or when an agent backend, a chat backend with an `api_key`, or an
 architect backend is configured. Without one there is no list: the endpoint
-pickers are empty, pins and new chats are not checked, no endpoint row entry
-can be added, and no usage has a price.
+pickers are empty, pins are checked only for length, new chats are not
+checked, no endpoint row entry can be added, and no usage has a price.
 
 The list is cached in memory for 6 hours and refreshed lazily: the first read
 after it expires fetches it again, synchronously. A failed refresh keeps
@@ -251,14 +251,15 @@ Code entry has a price: a Claude Code run reports Claude Code's own figure
 | [`GET /api/models`](api-reference.md#get-apimodels), the card pin pickers                      | The list with prices and blacklist reasons; `available: false` when it cannot be loaded | The aliases and the default, each `alias` or `exact` |
 | [`GET /api/chats/models`](api-reference.md#get-apichatsmodels), the chat and blueprint pickers | The list with blacklist flags; `fetch_error` when it cannot be loaded                   | The aliases and the default                          |
 | A new chat or blueprint                                                                        | Its model must be on the list; an empty or unloadable list passes any model             | Form only                                            |
-| A card pin, on create and `PATCH`                                                              | On the list passes; an empty or unloadable list passes any pin                          | An alias or a canonical ID passes                    |
+| A card pin, on create and `PATCH`                                                              | On the list passes; an empty or unloadable list passes any pin within the cap           | An alias or a canonical ID passes                    |
 | A model row, on save                                                                           | A new entry must be on the list and not blacklisted                                     | Form only, stored canonical                          |
 | A run's `selection.models`                                                                     | The run's subset, with windows and prices                                               | The run's subset, keyed by Claude Code ID            |
 
-A card pin passes when either column accepts it, whatever channel card runs
-use, and is stored as typed: `anthropic/claude-sonnet-5.5` is an endpoint
-slug, valid when the endpoint list carries it. Pins are checked only on an
-install with an agent backend, and only when they change.
+A card pin passes when it is at most 256 bytes, like a row entry, and either
+column accepts it, whatever channel card runs use. It is stored as typed:
+`anthropic/claude-sonnet-5.5` is an endpoint slug, valid when the endpoint
+list carries it. Pins are checked only when they change, and the columns only
+on an install with an agent backend.
 `GET /api/models` without `?channel` lists the channel card runs use.
 
 ## What the trigger carries
@@ -308,8 +309,8 @@ Card pins never travel in the trigger: the agent reads them through
   selection would not fit: the run endpoint answers `422 VALIDATION_ERROR`
   ("model selection is too large to send", with the size and the limit in
   `details`) before the card is queued, and a Sentinel run kind is not sent.
-  With rows capped at 20 entries of 256 bytes, only the pins and the
-  blacklist can reach the limit.
+  With rows capped at 20 entries of 256 bytes and pins at 256 bytes, only
+  the blacklist, or a longer pin the card already holds, can reach the limit.
 
 An `investigate` run kind also carries `stronger_coder`: `true` when the
 stop cause is `verify_parked` or `review_parked` (the failures that move the
@@ -559,7 +560,7 @@ each:
 | `backends.agent.model_allowlist`       | Only the unused candidate set and an unused vendor screen                                                                                                               |
 | `backends.agent.model_priors`          | On the `openai` leg with an Artificial Analysis key, only the unused candidate set                                                                                      |
 | `backends.agent.catalog_quality_floor` | Validated at startup (in `[0, 1)`), logged on the startup line, applied to the unused candidate set                                                                     |
-| `backends.agent.favorites`             | Each tier's bare list reaches `GET /api/app-config` as `favorites`, which the card pin and chat pickers offer as chips; runs never carry them                           |
+| `backends.agent.favorites`             | Each tier's bare list reaches `GET /api/app/config` as `favorites`, which the card pin and chat pickers offer as chips; runs never carry them                           |
 | `favorites` in a project `.board.yaml` | Parsed, and merged on a shared board; nothing else reads it                                                                                                             |
 | `llm_endpoint.reasoning_effort`        | Validated at startup, an error unless `llm_endpoint.type` is `openai`; there, with an Artificial Analysis key, it picks the rows the unused candidate set is rated from |
 
@@ -579,7 +580,7 @@ With `backends.agent.aa_api_key` set and an agent backend:
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Every role runs the channel default                            | No row is set for the run's channel, or a stored row cannot be read (logged at error level)                                                                                                                                                                                                       | A role without a row runs its pin, else the channel default. An unreadable row also makes every model-rows route that reads its scope answer `500` until the record in `ops.db` is repaired                                                                                                                                                         |
 | A run is refused: `422` "model selection is too large to send" | The selection would not fit the agent's 131,072-byte environment string                                                                                                                                                                                                                           | Shorten the blacklist or the card's pins; `details` gives the size and the limit. A Sentinel run kind is not sent                                                                                                                                                                                                                                   |
-| The endpoint list is unavailable                               | No list source is configured, or no gateway fetch has succeeded since startup                                                                                                                                                                                                                     | `GET /api/models` answers `available: false`; no endpoint row entry can be added, while reorders and removals save; runs carry an empty `models`, so the agent treats every row entry as served; pins and new chats are not checked; usage without a gateway cost has no price. With a list source configured, the refresh retries every 60 seconds |
+| The endpoint list is unavailable                               | No list source is configured, or no gateway fetch has succeeded since startup                                                                                                                                                                                                                     | `GET /api/models` answers `available: false`; no endpoint row entry can be added, while reorders and removals save; runs carry an empty `models`, so the agent treats every row entry as served; pins are checked only for length and new chats are not checked; usage without a gateway cost has no price. With a list source configured, the refresh retries every 60 seconds |
 | An unserved row entry runs                                     | The gateway's list loaded but serves none of the models the run can pick (its rows' entries, `model`, its pins), so `models` is empty, as when the list cannot be loaded                                                                                                                          | The agent treats every row entry as served. Put a served model in the row, or set `backends.agent.default_model` to one, so `models` is not empty                                                                                                                                                                                                   |
 | A row entry never runs                                         | It is blacklisted, the gateway does not serve it with tool support, it was found incapable in the run, or its window is too small for the work                                                                                                                                                    | The agent skips it and walks on; the row keeps it in place                                                                                                                                                                                                                                                                                          |
 | A card parks with `no_model`                                   | No entry of the role's row is usable and the channel default is barred (found incapable in the run, or blacklisted); or the card's `model_coder` pin applies and a fix round failed                                                                                                               | The card log says which seat refused. Add a usable model to the row or delist one; for the pin, change or clear it                                                                                                                                                                                                                                  |

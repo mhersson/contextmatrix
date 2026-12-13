@@ -63,7 +63,8 @@ type createCardInput struct {
 // for the same reason: they express human intent about which model to use and
 // must not be overridden by the agent that is itself subject to the pin.
 // Assignee names a responsible human, which only a human can decide.
-// MaxCapability controls cost vs. capability steering, also a human decision.
+// MaxCapability is a human-set flag, stored and shown only: triggers do not
+// carry it.
 type updateCardInput struct {
 	Project   string    `json:"project,omitempty" jsonschema:"project name (resolved from card ID if omitted)"`
 	CardID    string    `json:"card_id" jsonschema:"required,card ID"`

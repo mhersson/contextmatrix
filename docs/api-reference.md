@@ -1802,16 +1802,19 @@ serves the list unflagged. The flag is informational - pinning a blacklisted
 model stays allowed by design ([model-selection.md](model-selection.md)).
 
 Card model pins (`model_orchestrator` / `model_coder` / `model_reviewer` on
-card create and PATCH) are checked whatever channel card runs use. A pin is
-valid when it is a Claude Code alias or a Claude Code ID in canonical form
-(`claude-sonnet-5-5`, which the shared Claude Code ID check returns
-unchanged), or when it is on the `endpoint` list. A pin is stored as typed and
-never normalised: `anthropic/claude-sonnet-5.5` is an endpoint slug, valid
-when the endpoint list carries it, and `claude-sonnet-5.5` is not a canonical
-ID. Any other pin returns 422 `VALIDATION_ERROR` ("model pin not in
-catalog"). Only changed values are checked, and while the endpoint list is
-empty or cannot be loaded every pin passes (fail-open). Pins are checked on
-an install with an agent backend; without one they are stored unchecked.
+card create and PATCH) are checked whatever channel card runs use. A pin
+longer than 256 bytes, the model row entry cap, returns 422
+`VALIDATION_ERROR` ("field exceeds maximum length") on every install. A pin
+within it is valid when it is a Claude Code alias or a Claude Code ID in
+canonical form (`claude-sonnet-5-5`, which the shared Claude Code ID check
+returns unchanged), or when it is on the `endpoint` list. A pin is stored as
+typed and never normalised: `anthropic/claude-sonnet-5.5` is an endpoint
+slug, valid when the endpoint list carries it, and `claude-sonnet-5.5` is not
+a canonical ID. Any other pin returns 422 `VALIDATION_ERROR` ("model pin not
+in catalog"). Only changed values are checked, and while the endpoint list is
+empty or cannot be loaded every pin within the cap passes (fail-open). These
+checks run on an install with an agent backend; without one a pin within the
+cap is stored unchecked.
 
 ## Project Endpoints
 

@@ -159,9 +159,9 @@ subscription instead of calling the endpoint (see
   takes the channel active at its own trigger (see
   [sticky runs](remote-execution.md#sticky-runs)).
 - **Pins.** `model_orchestrator`, `model_coder` and `model_reviewer` each
-  hold an endpoint model or a Claude Code alias or ID, whatever channel is
-  active; the picker offers the list of the channel card runs use, and CM
-  stores a pin as typed (see
+  hold, in at most 256 bytes, an endpoint model or a Claude Code alias or ID,
+  whatever channel is active; the picker offers the list of the channel card
+  runs use, and CM stores a pin as typed (see
   [`GET /api/models`](api-reference.md#get-apimodels) for the check). On
   Claude Code the agent runs a pin with a Claude Code form under that form
   (`opus` as is, `anthropic/claude-opus-5.5` as `claude-opus-5-5`; CM lists

@@ -68,7 +68,7 @@ type CardService struct {
 	store       storage.Store
 	bus         *events.Bus
 	catalogRate func(model string) (ModelRate, bool) // optional catalog price lookup; nil prices nothing
-	pinModels   ModelLister                          // the list endpoint pins are checked against; nil checks no pin
+	pinModels   ModelLister                          // the list endpoint pins are checked against; nil checks only the length cap
 
 	// repos are the boards repositories in config order; repoIndex maps a
 	// name to its bundle. Every git, queue, directory, flag, runner, lease

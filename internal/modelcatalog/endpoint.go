@@ -10,40 +10,6 @@ import (
 	"time"
 )
 
-// EndpointModel is a picker-facing projection of a served, tool-capable model.
-type EndpointModel struct {
-	ID        string
-	Label     string
-	MaxTokens int
-}
-
-// EndpointModels projects the Builder's cached catalog to the picker's
-// tool-capable model list, reusing the single cached /models fetch that Rate
-// and Candidates already share instead of a second independent fetch. Nil
-// receiver yields nil (same footgun guard as Candidates/Rate).
-func (b *Builder) EndpointModels(ctx context.Context) []EndpointModel {
-	if b == nil {
-		return nil
-	}
-
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	b.refreshIfStaleLocked(ctx)
-
-	out := make([]EndpointModel, 0, len(b.lastCatalog))
-
-	for id, e := range b.lastCatalog {
-		if !e.Tools {
-			continue
-		}
-
-		out = append(out, EndpointModel{ID: id, Label: id, MaxTokens: e.ContextWindow})
-	}
-
-	return out
-}
-
 // endpointPricing is the pricing block of an OpenAI-compatible /models entry.
 // Two dialects are in the wild and the key sets do not overlap, so both are
 // decoded and whichever one the gateway populated is used:

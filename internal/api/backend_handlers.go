@@ -37,7 +37,8 @@ const (
 )
 
 // LLMChannelResolver is the slice of the LLM channel holder that card
-// triggers and the chat handlers use. Implemented by *llmchannel.Holder.
+// triggers, the chat handlers and GET /api/models use. Implemented by
+// *llmchannel.Holder.
 type LLMChannelResolver interface {
 	Effective(kind llmchannel.Kind) llmchannel.Mode
 	EndpointFor(kind llmchannel.Kind, recorded llmchannel.Mode) (*protocol.LLMEndpoint, llmchannel.Mode)
@@ -52,8 +53,9 @@ type CardRunRecorder interface {
 	MarkHumanStop(ctx context.Context, project, cardID string) error
 }
 
-// blacklistReader returns the set of OpenRouter slugs that must never be
-// auto-selected. Implemented by opstore/sqlite.Store.
+// blacklistReader reads the endpoint model blacklist: the agent skips these
+// slugs in its row walks, though a pin still runs one. Implemented by
+// opstore/sqlite.Store.
 type blacklistReader interface {
 	BlacklistedSlugs(ctx context.Context) ([]string, error)
 }

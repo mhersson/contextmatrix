@@ -28,6 +28,7 @@ import (
 	"github.com/mhersson/contextmatrix/internal/sentinel/state"
 	"github.com/mhersson/contextmatrix/internal/service"
 	"github.com/mhersson/contextmatrix/internal/sqliteutil"
+	"github.com/mhersson/contextmatrix/internal/storage"
 )
 
 func gatewayEndpoint() *protocol.LLMEndpoint {
@@ -38,8 +39,16 @@ func gatewayEndpoint() *protocol.LLMEndpoint {
 func channelLaunchHandlers(t *testing.T, mode llmchannel.Mode, supported []string) (*backendHandlers, *service.CardService, *captureBackend, *opsqlite.Store) {
 	t.Helper()
 
-	svc, _, cleanup := testSetupWithRemoteExecution(t, boardConfigRemoteExec)
-	t.Cleanup(cleanup)
+	h, svc, cb, ops, _ := channelLaunchHandlersStore(t, mode, supported)
+
+	return h, svc, cb, ops
+}
+
+// channelLaunchHandlersStore is channelLaunchHandlers plus the card store.
+func channelLaunchHandlersStore(t *testing.T, mode llmchannel.Mode, supported []string) (*backendHandlers, *service.CardService, *captureBackend, *opsqlite.Store, storage.Store) {
+	t.Helper()
+
+	svc, _, store := testSetupWithRemoteExecutionStore(t, boardConfigRemoteExec)
 
 	ops, err := opsqlite.Open(filepath.Join(t.TempDir(), "ops.db"))
 	require.NoError(t, err)
@@ -66,7 +75,7 @@ func channelLaunchHandlers(t *testing.T, mode llmchannel.Mode, supported []strin
 		{ID: "z-ai/glm-5.2", ContextWindow: 128_000, Priced: true, Price: modelcatalog.ModelPrice{Prompt: 1e-6, Completion: 2e-6}},
 	}}
 
-	return h, svc, cb, ops
+	return h, svc, cb, ops, store
 }
 
 func createRunnable(t *testing.T, svc *service.CardService, in service.CreateCardInput) *board.Card {
@@ -425,24 +434,28 @@ func TestLaunch_OversizedSelectionIsRefused(t *testing.T) {
 	tests := []struct {
 		name  string
 		mode  llmchannel.Mode
-		setup func(h *backendHandlers, in *service.CreateCardInput)
+		setup func(t *testing.T, h *backendHandlers, store storage.Store, card *board.Card)
 	}{
-		{"an oversized blacklist on the endpoint", llmchannel.ModeEndpoint, func(h *backendHandlers, _ *service.CreateCardInput) {
+		{"an oversized blacklist on the endpoint", llmchannel.ModeEndpoint, func(_ *testing.T, h *backendHandlers, _ storage.Store, _ *board.Card) {
 			h.blacklist = &stubBlacklist{slugs: longSlugs(700)}
 		}},
-		{"an oversized pin on claude_code", llmchannel.ModeClaudeCode, func(_ *backendHandlers, in *service.CreateCardInput) {
-			in.ModelCoder = "claude-" + strings.Repeat("a", maxSelectionEnvBytes)
+		// Save refuses a pin this long, so it is written to the card file
+		// directly, as an edit outside the API would.
+		{"an oversized pin on claude_code", llmchannel.ModeClaudeCode, func(t *testing.T, _ *backendHandlers, store storage.Store, card *board.Card) {
+			stored, err := store.GetCard(context.Background(), "test-project", card.ID)
+			require.NoError(t, err)
+
+			stored.ModelCoder = "claude-" + strings.Repeat("a", maxSelectionEnvBytes)
+			require.NoError(t, store.UpdateCard(context.Background(), "test-project", stored))
 		}},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h, svc, cb, ops := channelLaunchHandlers(t, tt.mode, []string{config.BackendNameAgent})
+			h, svc, cb, ops, store := channelLaunchHandlersStore(t, tt.mode, []string{config.BackendNameAgent})
+			card := createRunnable(t, svc, service.CreateCardInput{})
 
-			var in service.CreateCardInput
-
-			tt.setup(h, &in)
-			card := createRunnable(t, svc, in)
+			tt.setup(t, h, store, card)
 
 			_, err := h.launch(context.Background(), "test-project", card.ID, launchOptions{})
 

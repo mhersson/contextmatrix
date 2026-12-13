@@ -74,7 +74,7 @@ type ModelLister interface {
 }
 
 // SetModelLister wires card-pin validation against the endpoint list. Nil
-// disables pin validation.
+// skips the list and form checks; the length cap still applies.
 func (s *CardService) SetModelLister(l ModelLister) {
 	s.pinModels = l
 }

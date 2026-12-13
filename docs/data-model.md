@@ -1190,7 +1190,8 @@ instance).
 ## Server-side field-length limits
 
 Enforced in the service layer; violations are 422 `VALIDATION_ERROR` with
-`field` set. Constants live in `internal/service/service.go`.
+`field` set. Constants live in `internal/service/service.go` unless the row
+names a package.
 
 | Field                     | Limit      | Constant                                                   |
 | ------------------------- | ---------- | ---------------------------------------------------------- |
@@ -1203,6 +1204,7 @@ Enforced in the service layer; violations are 422 `VALIDATION_ERROR` with
 | `assignee`                | 64 chars   | `maxAssigneeLen`                                           |
 | `activity_log[].message`  | 2000 chars | `maxLogMessage`                                            |
 | `activity_log[].action`   | 200 chars  | `maxLogAction`                                             |
+| model pins (`model_orchestrator`, `model_coder`, `model_reviewer`) | 256 bytes | `modelrows.MaxEntryBytes`; checked only when a pin changes |
 
 Activity entries past the per-card cap of 50 (`MaxActivityLogEntries`) are
 dropped oldest-first on append, not rejected.
