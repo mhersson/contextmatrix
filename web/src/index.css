@@ -3053,6 +3053,33 @@ textarea {
 .ms-role--readonly {
   padding-bottom: 10px;
 }
+/* A project role on the global row: the page shows through, and the dashed frame and muted edge mark it as not the project's own. */
+.ms-role--inherited {
+  background: transparent;
+  border: 1px dashed var(--bg5);
+  border-left: 3px solid color-mix(in oklab, var(--apd-acc) 40%, var(--bg5));
+}
+.ms-scope-chip {
+  font-size: 10px;
+  padding: 2px 7px;
+}
+.ms-scope-chip--inherited {
+  background: var(--bg2);
+  color: var(--blueprint-quiet-strong);
+  border-color: var(--bg4);
+}
+.ms-scope-chip--project {
+  background: var(--bg-aqua);
+  color: var(--fg);
+  border-color: color-mix(in oklab, var(--aqua) 55%, transparent);
+}
+.ms-effort-line {
+  margin: 0;
+  padding: 0 14px 9px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--blueprint-quiet-strong);
+}
 .ms-role-head {
   display: flex;
   align-items: flex-start;
@@ -3235,10 +3262,12 @@ textarea {
   background: transparent;
 }
 .ms-row--flag-bl {
-  background: color-mix(in oklab, var(--bg-red) 45%, transparent);
+  --ms-flag-bg: color-mix(in oklab, var(--bg-red) 45%, transparent);
+  background: var(--ms-flag-bg);
 }
 .ms-row--flag-gone {
-  background: color-mix(in oklab, var(--bg-yellow) 55%, transparent);
+  --ms-flag-bg: color-mix(in oklab, var(--bg-yellow) 55%, transparent);
+  background: var(--ms-flag-bg);
 }
 .ms-row--flag-bl:hover {
   background: color-mix(in oklab, var(--bg-red) 60%, transparent);
@@ -3270,6 +3299,13 @@ textarea {
 }
 .ms-flag-line b {
   font-weight: 600;
+}
+/* No hover on an inherited row: a flagged one keeps its resting tint. */
+.ms-role--inherited .ms-id {
+  color: var(--blueprint-quiet-strong);
+}
+.ms-role--inherited .ms-row:hover {
+  background: var(--ms-flag-bg, transparent);
 }
 /* After the flag tints, hover included: the lifted look wins while the pointer drags over the row. */
 .ms-row.is-dragging {

@@ -25,6 +25,11 @@ export function roleTitleId(channel: LLMChannel, role: ModelRole): string {
   return `ms-role-${channel}-${role}`;
 }
 
+/** The id of a project role panel's scope button: "Override for this project", or once overridden "Use the global row" ("Remove project row" with no global row). */
+export function roleScopeButtonId(channel: LLMChannel, role: ModelRole): string {
+  return `ms-scope-${channel}-${role}`;
+}
+
 /** The Claude Code orchestrator row holds exactly one model. */
 export function isSingleModelRow(channel: LLMChannel, role: ModelRole): boolean {
   return channel === 'claude_code' && role === 'orchestrator';

@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { useAnnouncer } from '../../hooks/useAnnouncer';
 import { useLLMChannel } from '../../hooks/useLLMChannel';
 import { channelLabel } from '../../lib/llmChannel';
-import { activeChannel, channelDefaultModel, isSingleModelRow, shownChannel } from '../../lib/modelRows';
+import { activeChannel, ROLE_TITLES, roleScopeButtonId, shownChannel } from '../../lib/modelRows';
 import { MODEL_ROLES } from '../../types';
-import type { LLMChannel, ModelRole, ProjectModelRowsResponse } from '../../types';
+import type { LLMChannel, ModelRole, ModelRow, ProjectModelRowsResponse } from '../../types';
 import { ModelRolePanel } from '../ModelRows/ModelRolePanel';
 import { RowAddControl } from '../ModelRows/RowAddControl';
 import type { ChannelDrafts } from '../ModelRows/useChannelDrafts';
@@ -24,16 +25,7 @@ interface ModelsSectionProps {
 
 const noop = () => {};
 
-/** What a project row saved empty gives way to. */
-function emptyProjectRowText(rows: ProjectModelRowsResponse, channel: LLMChannel, role: ModelRole): string {
-  const back =
-    (rows.global[channel]?.[role]?.models.length ?? 0) > 0
-      ? 'the global row'
-      : channelDefaultModel(rows.defaults, channel)
-        ? 'the channel default'
-        : "the agent's own default model";
-  return `A project row needs ${isSingleModelRow(channel, role) ? 'a model' : 'at least one model'}. Saved empty, this role goes back to ${back}.`;
-}
+const focusScopeButton = (channel: LLMChannel, role: ModelRole) => document.getElementById(roleScopeButtonId(channel, role))?.focus();
 
 /**
  * The project settings Models tab: per channel the agent can run on, each
@@ -57,10 +49,35 @@ export function ModelsSection({ rows, loadError, drafts, readOnly }: ModelsSecti
   const picking = { models: endpoint.pickable, notReady: endpoint.list?.available !== true, downReason: endpoint.downReason };
   const { announcement, announce } = useAnnouncer();
 
+  // A copy of the global row becomes the project's row, and focus moves to the button that takes it back. With no global
+  // row it starts empty and its picker opens and takes focus, except on the endpoint while the list is not ready.
+  const override = (channel: LLMChannel, role: ModelRole, global: ModelRow | undefined) => {
+    const title = ROLE_TITLES[role];
+    const fromGlobal = (global?.models.length ?? 0) > 0;
+    const opensPicker = !fromGlobal && !(channel === 'endpoint' && picking.notReady);
+    flushSync(() => {
+      drafts.setRow(channel, role, fromGlobal && global ? global : { models: [] });
+      if (opensPicker) setOpenPicker(`${channel}:${role}`);
+    });
+    if (!opensPicker) focusScopeButton(channel, role);
+    announce(fromGlobal ? `${title} now has a project row, starting from the global row.` : `${title} now has a project row.`);
+  };
+
+  const inheritGlobal = (channel: LLMChannel, role: ModelRole, global: ModelRow | undefined) => {
+    const key = `${channel}:${role}`;
+    const title = ROLE_TITLES[role];
+    flushSync(() => {
+      drafts.dropRole(channel, role);
+      setOpenPicker((k) => (k === key ? null : k));
+    });
+    focusScopeButton(channel, role);
+    announce((global?.models.length ?? 0) > 0 ? `${title} uses the global row again.` : `${title} no longer has a project row.`);
+  };
+
   const panel = (data: ProjectModelRowsResponse, channel: LLMChannel, role: ModelRole) => {
     const own = drafts.rowsFor(channel)[role];
+    const global = data.global[channel]?.[role];
     if (own === undefined) {
-      const global = data.global[channel]?.[role];
       return (
         <ModelRolePanel
           key={`${channel}-${role}`}
@@ -74,8 +91,9 @@ export function ModelsSection({ rows, loadError, drafts, readOnly }: ModelsSecti
           onModelsChange={noop}
           onEffortChange={noop}
           announce={announce}
-          editable={false}
+          scope={{ kind: 'inherited', onOverride: () => override(channel, role, global) }}
           headingLevel={4}
+          disabled={readOnly}
         />
       );
     }
@@ -94,9 +112,9 @@ export function ModelsSection({ rows, loadError, drafts, readOnly }: ModelsSecti
         onModelsChange={setModels}
         onEffortChange={(effort) => drafts.setEffort(channel, role, effort)}
         announce={announce}
+        scope={{ kind: 'project', globalModels: global?.models ?? [], onUseGlobal: () => inheritGlobal(channel, role, global) }}
         headingLevel={4}
         disabled={readOnly}
-        emptyText={emptyProjectRowText(data, channel, role)}
         addControl={
           <RowAddControl
             channel={channel}

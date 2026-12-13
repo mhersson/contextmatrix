@@ -989,27 +989,46 @@ opens. The server caches backend answers for 2 seconds and bounds each probe at
   for non-admins.
 - **Models tab.** Per LLM channel the agent backend can run on, which models
   run this project's cards, role by role
-  (`GET /api/projects/{project}/model-rows`). A role with a project row shows
-  it in the [Model selection](#model-selection) page's row editor: reorder by
-  the grip, remove, add from the picker, at most 20 models, and on Claude Code
-  the effort select and the one-model orchestrator slot. A blacklisted model
-  cannot be added; the reasons come from the gateway's model list. A role
-  without a project row shows the global row it uses, read-only, without grip,
-  remove or add. With two channels a switch picks the one shown: it opens on
-  the active LLM channel, a channel with unsaved project edits carries a dot,
-  and a note names the active channel. One channel shows no switch. Models
-  edits join Save changes and Discard: the save sends
-  `PUT /api/projects/{project}/model-rows` first, carrying both channels'
-  rows, and only then the project's other changes; a refused rows save shows
-  the server's details and saves nothing else. Edits made while the save runs
-  stay unsaved when it answers, unless they end at the rows it sent. A project
-  row saved empty is removed, so the role falls back as a role without one
-  does: to the global row, else the channel default, else the agent's own
-  default model. The rows live in this instance's `ops.db`, not in
-  `.board.yaml`: on a shared board each instance keeps its own (see
-  [shared boards](shared-boards.md#model-rows)). When the rows cannot be
-  loaded the tab says so, and the other tabs work as before. Read-only viewers
-  can switch the channel but not edit.
+  (`GET /api/projects/{project}/model-rows`). With two channels a switch picks
+  the one shown: it opens on the active LLM channel, a channel with unsaved
+  project edits carries a dot, and a note names the active channel. One
+  channel shows no switch. On the endpoint channel, entries are flagged as on
+  the [Model selection](#model-selection) page while the gateway's model list
+  is loaded; the blacklist reasons come from that list, so while it cannot be
+  loaded nothing is flagged.
+  - **Inherited role.** A role without a project row shows the global row it
+    uses, read-only (no grip, remove or add), in a dashed frame with an
+    `inherited from global` chip. On Claude Code the global row's effort has
+    its own line. With no global row the panel names what runs instead: the
+    channel default, or the agent's own default model. **Override for this
+    project** copies the global row, models and effort, into a project row as
+    an unsaved edit, and focus moves to the button that takes it back. With no
+    global row the project row starts empty and its picker opens, with focus
+    in its search field; on the endpoint channel, while the gateway's model
+    list is not loaded, no picker opens and focus goes to **Remove project
+    row**.
+  - **Project row.** A role with a project row carries a `project row` chip
+    and shows the row in the Model selection page's row editor: reorder by the
+    grip, remove, add from the picker, at most 20 models, and on Claude Code
+    the effort select and the one-model orchestrator slot. A blacklisted model
+    cannot be added. A line names what the row replaces: the global row, else
+    the channel default, else the agent's own default model.
+    **Use the global row** (**Remove project row** when there is no global
+    row) drops the project row from the draft, and focus moves to
+    **Override for this project**. An emptied project row says what saving it
+    does: a row needs a model, so it is removed, and the role falls back as a
+    role without one does, to the global row, else the channel default, else
+    the agent's own default model.
+  - **Saving.** Models edits join Save changes and Discard: the save sends
+    `PUT /api/projects/{project}/model-rows` first, carrying both channels'
+    rows, and only then the project's other changes; a refused rows save shows
+    the server's details and saves nothing else. Edits made while the save
+    runs stay unsaved when it answers, unless they end at the rows it sent.
+  - The rows live in this instance's `ops.db`, not in `.board.yaml`: on a
+    shared board each instance keeps its own (see
+    [shared boards](shared-boards.md#model-rows)). When the rows cannot be
+    loaded the tab says so, and the other tabs work as before. Read-only
+    viewers can switch the channel but not edit.
 - A proof-of-concept project shows a small POC label next to its name in the
   sidebar; its tooltip gives the short form of the same explanation.
 

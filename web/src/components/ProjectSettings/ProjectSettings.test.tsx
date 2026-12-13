@@ -1128,15 +1128,22 @@ describe('ProjectSettings - Models tab', () => {
   it('a role with a project row gets the editor; a role without one shows its global row read-only', async () => {
     await renderModels();
 
+    expect(region('Coder')).toHaveAttribute('data-scope', 'project');
     expect(rowIds('Coder')).toEqual(['qwen/qwen3-coder', 'deepseek/deepseek-v4-flash']);
     expect(region('Coder').querySelectorAll('button.ms-grip')).toHaveLength(2);
     expect(removeButton('qwen/qwen3-coder', 'Coder')).toBeEnabled();
     expect(within(region('Coder')).getByRole('button', { name: 'Add a model to Coder' })).toBeEnabled();
+    expect(within(region('Coder')).getByRole('button', { name: 'Use the global Coder row' })).toBeEnabled();
 
-    expect(rowIds('Orchestrator')).toEqual(['anthropic/claude-sonnet-5.5', 'openai/gpt-5.5']);
-    expect(region('Orchestrator').querySelectorAll('button')).toHaveLength(0);
-    expect(rowIds('Reviewer')).toEqual(['openai/gpt-5.5']);
-    expect(region('Reviewer').querySelectorAll('button')).toHaveLength(0);
+    for (const [role, ids] of [
+      ['Orchestrator', ['anthropic/claude-sonnet-5.5', 'openai/gpt-5.5']],
+      ['Reviewer', ['openai/gpt-5.5']],
+    ] as const) {
+      expect(region(role)).toHaveAttribute('data-scope', 'inherited');
+      expect(rowIds(role)).toEqual(ids);
+      // No grip, no remove and no add: the one button is the override.
+      expect(within(region(role)).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([`Override ${role} for this project`]);
+    }
 
     // The read-only panels carry the modifier the bottom spacing hangs on.
     expect(region('Orchestrator')).toHaveClass('ms-role--readonly');
@@ -1425,6 +1432,143 @@ describe('ProjectSettings - Models tab', () => {
     expect(mocks.updateProject).not.toHaveBeenCalled();
   });
 
+  describe('inherited and overridden roles', () => {
+    const overrideButton = (role: string) => within(region(role)).getByRole('button', { name: `Override ${role} for this project` });
+    const useGlobalButton = (role: string) => within(region(role)).getByRole('button', { name: `Use the global ${role} row` });
+    const removeRowButton = (role: string) => within(region(role)).getByRole('button', { name: `Remove the project ${role} row` });
+
+    it('Override copies the global row, models and effort, dirties the tab and moves focus to Use the global row', async () => {
+      await renderModels();
+      fireEvent.click(channelButton('Claude Code'));
+      expect(region('Orchestrator').querySelector('.ms-effort-line')).toHaveTextContent(/high/);
+
+      fireEvent.click(overrideButton('Orchestrator'));
+
+      expect(modelDrafts.current!.rowsFor('claude_code').orchestrator).toEqual({ models: ['opus'], effort: 'high' });
+      expect(region('Orchestrator')).toHaveAttribute('data-scope', 'project');
+      expect(region('Orchestrator').querySelector('.ms-effort-line')).toBeNull();
+      expect(within(region('Orchestrator')).getByRole('combobox', { name: 'Orchestrator effort' })).toHaveValue('high');
+      expect(useGlobalButton('Orchestrator')).toHaveFocus();
+      expect(isModelsDirty()).toBe(true);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.getByTestId('ms-live').textContent).not.toBe('');
+
+      // Still the one-model slot at project scope: a pick replaces the model and keeps the row's effort.
+      fireEvent.click(within(region('Orchestrator')).getByRole('button', { name: 'Change the Orchestrator model' }));
+      const input = screen.getByRole('combobox', { name: 'Search models' });
+      fireEvent.change(input, { target: { value: 'sonnet' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(modelDrafts.current!.rowsFor('claude_code').orchestrator).toEqual({ models: ['sonnet'], effort: 'high' });
+
+      fireEvent.click(saveButton());
+      await waitFor(() => expect(mocks.putProjectModelRows).toHaveBeenCalledOnce());
+      expect(mocks.putProjectModelRows.mock.calls[0][1].claude_code).toEqual({
+        orchestrator: { models: ['sonnet'], effort: 'high' },
+        reviewer: { models: ['opus'] },
+      });
+    });
+
+    it('Use the global row drops the project row from the draft and moves focus to Override', async () => {
+      await renderModels();
+      fireEvent.click(useGlobalButton('Coder'));
+
+      expect(modelDrafts.current!.rowsFor('endpoint').coder).toBeUndefined();
+      expect(region('Coder')).toHaveAttribute('data-scope', 'inherited');
+      expect(rowIds('Coder')).toEqual(['deepseek/deepseek-v4-flash', 'z-ai/glm-5.3']);
+      expect(overrideButton('Coder')).toHaveFocus();
+      expect(isModelsDirty()).toBe(true);
+
+      fireEvent.click(saveButton());
+      await waitFor(() => expect(mocks.putProjectModelRows).toHaveBeenCalledOnce());
+      expect(mocks.putProjectModelRows.mock.calls[0][1].endpoint).toEqual({});
+    });
+
+    it('Override then Use the global row leaves the draft clean', async () => {
+      await renderModels();
+      fireEvent.click(overrideButton('Reviewer'));
+      expect(isModelsDirty()).toBe(true);
+
+      fireEvent.click(useGlobalButton('Reviewer'));
+
+      expect(isModelsDirty()).toBe(false);
+      expect(overrideButton('Reviewer')).toHaveFocus();
+    });
+
+    it('with no global row, Override starts an empty row with its picker open, and the button removes the project row', async () => {
+      await renderModels();
+      fireEvent.click(channelButton('Claude Code'));
+      expect(region('Coder').querySelector('.ms-empty')).not.toBeNull();
+      // No global row, so no global effort to show.
+      expect(region('Coder').querySelector('.ms-effort-line')).toBeNull();
+
+      fireEvent.click(overrideButton('Coder'));
+
+      expect(modelDrafts.current!.rowsFor('claude_code').coder).toEqual({ models: [] });
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole('combobox', { name: 'Search models' })).toHaveFocus());
+      expect(isModelsDirty()).toBe(true);
+
+      fireEvent.click(removeRowButton('Coder'));
+
+      expect(modelDrafts.current!.rowsFor('claude_code').coder).toBeUndefined();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(overrideButton('Coder')).toHaveFocus();
+      expect(isModelsDirty()).toBe(false);
+    });
+
+    it('with no global row and the gateway list still loading, Override opens no picker and focuses Remove project row', async () => {
+      const response = modelRowsResponse();
+      delete response.global.endpoint.reviewer;
+      mocks.getProjectModelRows.mockResolvedValue(response);
+      mocks.getChannelModels.mockReturnValue(new Promise(() => {}));
+      await renderModels();
+
+      fireEvent.click(overrideButton('Reviewer'));
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(removeRowButton('Reviewer')).toHaveFocus();
+      expect(within(region('Reviewer')).getByRole('button', { name: 'Add a model to Reviewer' })).toBeDisabled();
+    });
+
+    it('Use the global row closes the role\'s picker, so the next Override does not reopen it', async () => {
+      await renderModels();
+      fireEvent.click(overrideButton('Reviewer'));
+      fireEvent.click(within(region('Reviewer')).getByRole('button', { name: 'Add a model to Reviewer' }));
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+      fireEvent.click(useGlobalButton('Reviewer'));
+      fireEvent.click(overrideButton('Reviewer'));
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(useGlobalButton('Reviewer')).toHaveFocus();
+    });
+
+    it('an emptied project row saves as no row, and the role is inherited once the answer lands', async () => {
+      const { showToast } = await renderModels();
+      fireEvent.click(removeButton('qwen/qwen3-coder', 'Coder'));
+      fireEvent.click(removeButton('deepseek/deepseek-v4-flash', 'Coder'));
+      expect(region('Coder')).toHaveAttribute('data-scope', 'project');
+      expect(region('Coder').querySelector('.ms-empty')).not.toBeNull();
+
+      fireEvent.click(saveButton());
+
+      await waitFor(() => expect(showToast).toHaveBeenCalledWith('Project settings saved', 'success'));
+      expect(mocks.putProjectModelRows).toHaveBeenCalledWith('alpha', { endpoint: {}, claude_code: SAVED_CLAUDE_CODE });
+      expect(region('Coder')).toHaveAttribute('data-scope', 'inherited');
+      expect(rowIds('Coder')).toEqual(['deepseek/deepseek-v4-flash', 'z-ai/glm-5.3']);
+      expect(isModelsDirty()).toBe(false);
+    });
+
+    it('an inherited row flags a blacklisted entry from the endpoint list', async () => {
+      const response = modelRowsResponse();
+      response.global.endpoint.reviewer = { models: ['openai/gpt-5.5', 'moonshotai/kimi-k3'] };
+      mocks.getProjectModelRows.mockResolvedValue(response);
+      await renderModels();
+      await waitFor(() => expect(within(region('Reviewer')).getAllByRole('listitem')[1]).toHaveClass('ms-row--flag-bl'));
+      expect(within(region('Reviewer')).getAllByRole('listitem')[0]).not.toHaveClass('ms-row--flag-bl');
+    });
+  });
+
   describe('read-only viewers', () => {
     // dnd-kit's sorting reads the rows' rects; jsdom lays nothing out, so rows stack in DOM order.
     beforeEach(() => {
@@ -1468,6 +1612,20 @@ describe('ProjectSettings - Models tab', () => {
       await act(async () => {});
 
       expect(rowIds('Coder')).toEqual(['qwen/qwen3-coder', 'deepseek/deepseek-v4-flash']);
+      expect(isModelsDirty()).toBe(false);
+    });
+
+    it('cannot override a role or take a project row back', async () => {
+      await renderModels();
+      const override = within(region('Orchestrator')).getByRole('button', { name: 'Override Orchestrator for this project' });
+      expect(override).toBeDisabled();
+      fireEvent.click(override);
+      expect(region('Orchestrator')).toHaveAttribute('data-scope', 'inherited');
+
+      const useGlobal = within(region('Coder')).getByRole('button', { name: 'Use the global Coder row' });
+      expect(useGlobal).toBeDisabled();
+      fireEvent.click(useGlobal);
+      expect(region('Coder')).toHaveAttribute('data-scope', 'project');
       expect(isModelsDirty()).toBe(false);
     });
 

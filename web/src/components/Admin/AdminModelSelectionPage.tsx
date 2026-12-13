@@ -243,7 +243,7 @@ export function AdminModelSelectionPage() {
           <h1 className="apd-strip-title">Model selection</h1>
         </div>
         <p className="apd-strip-summary tl-summary">
-          The models each role runs, per LLM channel.
+          The models each role runs, per LLM channel. A project can override a row in its settings, and a card pin wins over both.
         </p>
       </header>
 
