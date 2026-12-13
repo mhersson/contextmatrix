@@ -31,6 +31,8 @@ GET    /api/projects/{project}/usage                  # aggregated token usage
 GET    /api/projects/{project}/dashboard              # project dashboard metrics
 GET    /api/projects/{project}/activity   ?limit=     # flattened activity-log feed (newest first; cap 500)
 POST   /api/projects/{project}/recalculate-costs      # recalculate token costs (admin-only in multi mode)
+GET    /api/projects/{project}/model-rows             # the project's model rows beside the global ones (any session in multi mode)
+PUT    /api/projects/{project}/model-rows             # replace the project's model rows on both channels (admin-only in multi mode)
 
 POST   /api/projects/{project}/cards/{id}/run         # trigger remote execution (human-only)
 POST   /api/projects/{project}/cards/{id}/stop        # stop running task (human-only)
@@ -906,6 +908,72 @@ is rejected:
 (an unknown role key or a rejected row; `details` names the role and, when
 one entry is at fault, the entry as sent), `500 INTERNAL_ERROR` (the rows or
 the blacklist could not be read, or the write failed).
+
+### GET /api/projects/{project}/model-rows
+
+Readable like `GET /api/projects/{project}`: open in none mode, any session
+in multi mode. Returns the project's model rows beside the global ones.
+`project` and `global` have the shape of `rows` in `GET /api/admin/model-rows`:
+both channel keys always, a role key only for a role that has a row. A role
+with no project row inherits the global row. `defaults` and `channels` are as
+in `GET /api/admin/model-rows`. `updated_at` (RFC 3339) and `updated_by`
+describe the latest row the project holds; both are omitted while the project
+has no rows.
+
+```json
+{
+  "project": {
+    "endpoint": { "coder": { "models": ["moonshotai/kimi-k3", "z-ai/glm-5.2"] } },
+    "claude_code": {}
+  },
+  "global": {
+    "endpoint": { "coder": { "models": ["z-ai/glm-5.2", "moonshotai/kimi-k3"] } },
+    "claude_code": { "orchestrator": { "models": ["opus"], "effort": "high" } }
+  },
+  "defaults": {
+    "endpoint": { "model": "deepseek/deepseek-v4-flash" },
+    "claude_code": { "model": "claude-sonnet-5-5", "effort": "" }
+  },
+  "channels": ["endpoint", "claude_code"],
+  "updated_at": "2026-12-12T13:00:00Z",
+  "updated_by": "human:alice"
+}
+```
+
+**Errors:** `404 PROJECT_NOT_FOUND`, `500 INTERNAL_ERROR` (the rows could not
+be read).
+
+### PUT /api/projects/{project}/model-rows
+
+Open in none mode, admin-only in multi mode, like `PUT /api/projects/{project}`.
+Replaces all of the project's rows, on both channels, in one transaction. The
+body is keyed by channel; each channel holds a row per role, as in the body
+of `PUT /api/admin/model-rows/{channel}`. Both channels are accepted whatever
+`channels` lists. A missing channel, a missing role or an empty `models` list
+leaves no project row for it, so the role inherits the global row; `{}`
+removes every project row. Returns **200 OK** with the `GET` body.
+`updated_by` is set as on the global put.
+
+```json
+{
+  "endpoint": { "coder": { "models": ["moonshotai/kimi-k3", "z-ai/glm-5.2"] } },
+  "claude_code": { "reviewer": { "models": ["sonnet"], "effort": "medium" } }
+}
+```
+
+Each row is checked as on `PUT /api/admin/model-rows/{channel}`, and nothing
+is stored when any row is rejected. On `endpoint`, an entry counts as already
+stored when it is in the project's stored row for the same role or, while the
+project has no row for that role, in the global row. An override that starts
+as a copy of the global row therefore saves even when that row holds a
+blacklisted model or one the gateway no longer serves. Once the project has
+its own row for a role, an entry only the global row holds is new to it.
+
+**Errors:** `404 PROJECT_NOT_FOUND`, `400 BAD_REQUEST` (malformed JSON),
+`422 VALIDATION_ERROR` (an unknown channel key, an unknown role key or a
+rejected row; `details` starts with the channel key, then names the role and,
+when one entry is at fault, the entry as sent), `500 INTERNAL_ERROR` (the rows
+or the blacklist could not be read, or the write failed).
 
 ### GET /api/admin/selector/ladders
 

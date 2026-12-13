@@ -228,10 +228,12 @@ type RouterConfig struct {
 	// (slug-only, trigger path) so neither consumer widens the other's
 	// interface; in main.go both are the same opstore handle.
 	BlacklistAdmin blacklistAdminStore
-	// ModelRows backs GET /api/admin/model-rows and
-	// PUT /api/admin/model-rows/{channel}; the routes are registered only
-	// when it is set. The put checks a new endpoint entry against ModelLister
-	// and ModelBlacklistEntries. ModelRowsConfig is what the routes report.
+	// ModelRows backs the global rows (GET /api/admin/model-rows,
+	// PUT /api/admin/model-rows/{channel}) and a project's
+	// (GET and PUT /api/projects/{project}/model-rows); the routes are
+	// registered only when it is set. The puts check a new endpoint entry
+	// against ModelLister and ModelBlacklistEntries. ModelRowsConfig is what
+	// the routes report.
 	ModelRows       modelRowsStore
 	ModelRowsConfig ModelRowsConfig
 
@@ -268,7 +270,7 @@ type RouterConfig struct {
 	// endpoint list is then unavailable.
 	ModelLister modelLister
 	// ModelBlacklistEntries supplies the blacklist flags and reasons on the
-	// endpoint list (best-effort) and the model-rows put's check of a new
+	// endpoint list (best-effort) and the model-rows puts' check of a new
 	// endpoint entry (a read failure fails that put).
 	ModelBlacklistEntries blacklistEntriesReader
 	// ClaudeCodeDefaultModel is claude_code.default_model, listed after the
@@ -577,16 +579,20 @@ func NewRouter(cfg RouterConfig) http.Handler {
 		mux.HandleFunc("DELETE /api/admin/model-blacklist/{slug...}", bh.delist)
 	}
 
-	// Admin model rows: same trust posture as model-blacklist.
+	// Model rows: the global routes have the model-blacklist's trust posture;
+	// a project's rows read like the project and save like its config.
 	if cfg.ModelRows != nil {
 		mrh := &modelRowsHandlers{
 			store:       cfg.ModelRows,
+			svc:         cfg.Service,
 			validator:   modelRowValidator{lister: cfg.ModelLister, blacklist: cfg.ModelBlacklistEntries},
 			cfg:         cfg.ModelRowsConfig,
 			authEnabled: cfg.AuthService != nil,
 		}
 		mux.HandleFunc("GET /api/admin/model-rows", mrh.getGlobal)
 		mux.HandleFunc("PUT /api/admin/model-rows/{channel}", mrh.putGlobal)
+		mux.HandleFunc("GET /api/projects/{project}/model-rows", mrh.getProject)
+		mux.HandleFunc("PUT /api/projects/{project}/model-rows", mrh.putProject)
 	}
 
 	// Admin selector: same trust posture as model-blacklist. The ladder

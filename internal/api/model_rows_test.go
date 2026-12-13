@@ -23,14 +23,22 @@ import (
 	"github.com/mhersson/contextmatrix/internal/opstore/sqlite"
 )
 
-// fakeModelRowsStore keeps one scope (the global one) in memory and records
-// every put.
+// fakeModelRowsStore keeps the global scope and project scopes in memory and
+// records every put.
 type fakeModelRowsStore struct {
-	scope    modelrows.Scope
-	updated  sqlite.ModelRowsUpdated
-	readErr  error
-	writeErr error
-	puts     []modelRowsPut
+	scope          modelrows.Scope // global
+	updated        sqlite.ModelRowsUpdated
+	projects       map[string]modelrows.Scope
+	projectUpdated map[string]sqlite.ModelRowsUpdated
+	readErr        error
+	writeErr       error
+	puts           []modelRowsPut
+	projectPuts    []projectModelRowsPut
+
+	// channelPutStarted, when set, is signalled by a channel put, which then
+	// waits on channelPutRelease before it writes.
+	channelPutStarted chan struct{}
+	channelPutRelease chan struct{}
 }
 
 type modelRowsPut struct {
@@ -40,22 +48,42 @@ type modelRowsPut struct {
 	by      string
 }
 
-func (f *fakeModelRowsStore) ModelRows(_ context.Context, _ string) (modelrows.Scope, sqlite.ModelRowsUpdated, error) {
+type projectModelRowsPut struct {
+	project string
+	scope   modelrows.Scope
+	by      string
+}
+
+func cloneScope(scope modelrows.Scope) modelrows.Scope {
+	out := modelrows.Scope{}
+	for c, rows := range scope {
+		out[c] = maps.Clone(rows)
+	}
+
+	return out
+}
+
+func (f *fakeModelRowsStore) ModelRows(_ context.Context, project string) (modelrows.Scope, sqlite.ModelRowsUpdated, error) {
 	if f.readErr != nil {
 		return nil, sqlite.ModelRowsUpdated{}, f.readErr
 	}
 
-	out := modelrows.Scope{}
-	for c, rows := range f.scope {
-		out[c] = maps.Clone(rows)
+	if project != "" {
+		return cloneScope(f.projects[project]), f.projectUpdated[project], nil
 	}
 
-	return out, f.updated, nil
+	return cloneScope(f.scope), f.updated, nil
 }
 
 func (f *fakeModelRowsStore) PutChannelModelRows(_ context.Context, project string, channel modelrows.Channel,
 	rows modelrows.ChannelRows, by string,
 ) error {
+	if f.channelPutStarted != nil {
+		f.channelPutStarted <- struct{}{}
+
+		<-f.channelPutRelease
+	}
+
 	if f.writeErr != nil {
 		return f.writeErr
 	}
@@ -68,6 +96,29 @@ func (f *fakeModelRowsStore) PutChannelModelRows(_ context.Context, project stri
 
 	f.scope[channel] = maps.Clone(rows)
 	f.updated = sqlite.ModelRowsUpdated{At: time.Unix(1_700_000_000, 0).UTC(), By: by}
+
+	return nil
+}
+
+func (f *fakeModelRowsStore) PutProjectModelRows(_ context.Context, project string, scope modelrows.Scope,
+	by string,
+) error {
+	if f.writeErr != nil {
+		return f.writeErr
+	}
+
+	f.projectPuts = append(f.projectPuts, projectModelRowsPut{project: project, scope: cloneScope(scope), by: by})
+
+	if f.projects == nil {
+		f.projects = map[string]modelrows.Scope{}
+	}
+
+	if f.projectUpdated == nil {
+		f.projectUpdated = map[string]sqlite.ModelRowsUpdated{}
+	}
+
+	f.projects[project] = cloneScope(scope)
+	f.projectUpdated[project] = sqlite.ModelRowsUpdated{At: time.Unix(1_700_000_100, 0).UTC(), By: by}
 
 	return nil
 }
@@ -640,4 +691,546 @@ func TestModelRows_SQLiteEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a/project"}, project[modelrows.ChannelEndpoint][modelrows.RoleCoder].Models,
 		"a global put never touches a project's rows")
+}
+
+// rowsProject is the project testSetup creates.
+const rowsProject = "test-project"
+
+func projectModelRowsURL(server *httptest.Server, project string) string {
+	return server.URL + "/api/projects/" + project + "/model-rows"
+}
+
+func decodeProjectModelRows(t *testing.T, resp *http.Response) projectModelRowsResponse {
+	t.Helper()
+
+	var got projectModelRowsResponse
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&got))
+
+	return got
+}
+
+func TestProjectModelRows_NoneModeOpen(t *testing.T) {
+	svc, _, _ := testSetup(t)
+	store := &fakeModelRowsStore{}
+	server := newModelRowsServer(t, RouterConfig{Service: svc, ModelRows: store}, false)
+
+	resp := modelRowsRequest(t, http.MethodGet, projectModelRowsURL(server, rowsProject), "", nil)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+	resp = modelRowsRequest(t, http.MethodPut, projectModelRowsURL(server, rowsProject),
+		`{"claude_code":{"coder":{"models":["opus"]}}}`, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	got := decodeProjectModelRows(t, resp)
+	assert.Equal(t, []string{"opus"}, got.Project[modelrows.ChannelClaudeCode][modelrows.RoleCoder].Models)
+	assert.Equal(t, "human:web", got.UpdatedBy)
+
+	require.Len(t, store.projectPuts, 1)
+	assert.Equal(t, rowsProject, store.projectPuts[0].project)
+	assert.Empty(t, store.puts, "the global rows are not written")
+}
+
+func TestProjectModelRows_MultiModeGate(t *testing.T) {
+	svc, _, _ := testSetup(t)
+	store := &fakeModelRowsStore{}
+	server := newModelRowsServer(t, RouterConfig{Service: svc, ModelRows: store}, true)
+
+	resp := modelRowsRequest(t, http.MethodGet, projectModelRowsURL(server, rowsProject), "", nil)
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "reads need a session")
+
+	bob := login(t, server, "bob", "bob password1")
+
+	resp = modelRowsRequest(t, http.MethodGet, projectModelRowsURL(server, rowsProject), "", bob)
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "any session reads")
+
+	resp = modelRowsRequest(t, http.MethodPut, projectModelRowsURL(server, rowsProject),
+		`{"claude_code":{"coder":{"models":["opus"]}}}`, bob)
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode)
+	assert.Empty(t, store.projectPuts, "the gate runs before the store is touched")
+	assert.Empty(t, store.puts)
+
+	root := login(t, server, "root", "root password1")
+
+	resp = modelRowsRequest(t, http.MethodPut, projectModelRowsURL(server, rowsProject),
+		`{"claude_code":{"coder":{"models":["opus"]}}}`, root)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "human:root", decodeProjectModelRows(t, resp).UpdatedBy)
+	require.Len(t, store.projectPuts, 1)
+}
+
+func TestProjectModelRows_UnknownProject(t *testing.T) {
+	svc, _, _ := testSetup(t)
+	store := &fakeModelRowsStore{}
+	server := newModelRowsServer(t, RouterConfig{Service: svc, ModelRows: store}, false)
+
+	resp := modelRowsRequest(t, http.MethodGet, projectModelRowsURL(server, "nope"), "", nil)
+	require.Equal(t, http.StatusNotFound, resp.StatusCode)
+	assert.Equal(t, ErrCodeProjectNotFound, decodeAPIError(t, resp).Code)
+
+	resp = modelRowsRequest(t, http.MethodPut, projectModelRowsURL(server, "nope"),
+		`{"claude_code":{"coder":{"models":["opus"]}}}`, nil)
+	require.Equal(t, http.StatusNotFound, resp.StatusCode)
+	assert.Equal(t, ErrCodeProjectNotFound, decodeAPIError(t, resp).Code)
+	assert.Empty(t, store.projectPuts)
+}
+
+// projectValidationStore holds global rows on both channels and rowsProject's
+// own endpoint reviewer and claude_code coder rows. Of the endpoint entries
+// only a/stored is on validationLister's list; bad/stored and bad/project are
+// blacklisted.
+func projectValidationStore() *fakeModelRowsStore {
+	return &fakeModelRowsStore{
+		scope: modelrows.Scope{
+			modelrows.ChannelEndpoint: {
+				modelrows.RoleCoder:    {Models: []string{"a/stored", "bad/stored", "x/retired"}},
+				modelrows.RoleReviewer: {Models: []string{"a/reviewer"}},
+			},
+			modelrows.ChannelClaudeCode: {
+				modelrows.RoleOrchestrator: {Models: []string{"opus"}, Effort: "high"},
+			},
+		},
+		projects: map[string]modelrows.Scope{
+			rowsProject: {
+				modelrows.ChannelEndpoint: {
+					modelrows.RoleReviewer: {Models: []string{"a/project", "bad/project"}},
+				},
+				modelrows.ChannelClaudeCode: {
+					modelrows.RoleCoder: {Models: []string{"sonnet"}},
+				},
+			},
+		},
+	}
+}
+
+func projectValidationBlacklist() *stubBlacklistEntries {
+	bl := validationBlacklist()
+	bl.entries = append(bl.entries, sqlite.BlacklistEntry{Slug: "bad/project", Reason: "drops tool results"})
+
+	return bl
+}
+
+func TestProjectModelRows_PutValidation(t *testing.T) {
+	listDown := &stubModelLister{err: errors.New("gateway down")}
+
+	tests := []struct {
+		name   string
+		body   string
+		lister modelLister
+		// wantScope is the project's put on success; nil expects a 422 whose
+		// details contain each of wantDetails.
+		wantScope   modelrows.Scope
+		wantDetails []string
+	}{
+		{
+			name: "a copy of the global row with a blacklisted entry saves",
+			body: `{"endpoint":{"coder":{"models":["a/stored","bad/stored"]}}}`,
+			wantScope: modelrows.Scope{modelrows.ChannelEndpoint: {
+				modelrows.RoleCoder: {Models: []string{"a/stored", "bad/stored"}},
+			}},
+		},
+		{
+			name: "a copy of the global row with an entry the gateway no longer serves saves",
+			body: `{"endpoint":{"coder":{"models":["x/retired","a/stored"]}}}`,
+			wantScope: modelrows.Scope{modelrows.ChannelEndpoint: {
+				modelrows.RoleCoder: {Models: []string{"x/retired", "a/stored"}},
+			}},
+		},
+		{
+			name:        "the same blacklisted model as a new entry is refused",
+			body:        `{"endpoint":{"orchestrator":{"models":["bad/stored"]}}}`,
+			wantDetails: []string{"endpoint", "orchestrator", "bad/stored", "loops on tool calls"},
+		},
+		{
+			name:        "a global-only entry is new once the project has its own row",
+			body:        `{"endpoint":{"reviewer":{"models":["a/project","a/reviewer"]}}}`,
+			wantDetails: []string{"endpoint", "reviewer", "a/reviewer"},
+		},
+		{
+			name: "the project's stored blacklisted entry is kept on a reorder",
+			body: `{"endpoint":{"reviewer":{"models":["bad/project","a/project"]}}}`,
+			wantScope: modelrows.Scope{modelrows.ChannelEndpoint: {
+				modelrows.RoleReviewer: {Models: []string{"bad/project", "a/project"}},
+			}},
+		},
+		{
+			name: "a new served entry saves",
+			body: `{"endpoint":{"reviewer":{"models":["a/project","a/one"]}}}`,
+			wantScope: modelrows.Scope{modelrows.ChannelEndpoint: {
+				modelrows.RoleReviewer: {Models: []string{"a/project", "a/one"}},
+			}},
+		},
+		{
+			name:        "a new blacklisted entry is refused",
+			body:        `{"endpoint":{"coder":{"models":["a/stored","bad/new"]}}}`,
+			wantDetails: []string{"endpoint", "coder", "bad/new", "parse failures"},
+		},
+		{
+			name:        "a new unserved entry is refused",
+			body:        `{"endpoint":{"coder":{"models":["a/stored","x/unserved"]}}}`,
+			wantDetails: []string{"endpoint", "coder", "x/unserved"},
+		},
+		{
+			name:   "list down: a copy of the global row saves",
+			body:   `{"endpoint":{"coder":{"models":["bad/stored","x/retired"]}}}`,
+			lister: listDown,
+			wantScope: modelrows.Scope{modelrows.ChannelEndpoint: {
+				modelrows.RoleCoder: {Models: []string{"bad/stored", "x/retired"}},
+			}},
+		},
+		{
+			name:        "list down: a new entry is refused",
+			body:        `{"endpoint":{"reviewer":{"models":["a/project","a/one"]}}}`,
+			lister:      listDown,
+			wantDetails: []string{"endpoint", "reviewer", "a/one"},
+		},
+		{
+			name: "both channels save in one put",
+			body: `{"endpoint":{"reviewer":{"models":["a/project"]}},
+				"claude_code":{"orchestrator":{"models":["claude-opus-5.5"],"effort":"max"},"coder":{"models":["sonnet","haiku"]}}}`,
+			wantScope: modelrows.Scope{
+				modelrows.ChannelEndpoint: {modelrows.RoleReviewer: {Models: []string{"a/project"}}},
+				modelrows.ChannelClaudeCode: {
+					modelrows.RoleOrchestrator: {Models: []string{"claude-opus-5-5"}, Effort: "max"},
+					modelrows.RoleCoder:        {Models: []string{"sonnet", "haiku"}},
+				},
+			},
+		},
+		{
+			name:      "empty rows and absent channels leave no project rows",
+			body:      `{"endpoint":{"coder":{"models":[]}},"claude_code":null}`,
+			wantScope: modelrows.Scope{},
+		},
+		{
+			name:   "the blacklist and the endpoint list do not apply to claude_code",
+			body:   `{"claude_code":{"orchestrator":{"models":["opus"]}}}`,
+			lister: listDown,
+			wantScope: modelrows.Scope{modelrows.ChannelClaudeCode: {
+				modelrows.RoleOrchestrator: {Models: []string{"opus"}},
+			}},
+		},
+		{
+			name:        "duplicate entry",
+			body:        `{"claude_code":{"coder":{"models":["sonnet","sonnet"]}}}`,
+			wantDetails: []string{"claude_code", "coder", "sonnet"},
+		},
+		{
+			name:        "effort on the endpoint channel",
+			body:        `{"endpoint":{"reviewer":{"models":["a/project"],"effort":"high"}}}`,
+			wantDetails: []string{"endpoint", "reviewer", "effort"},
+		},
+		{
+			name:        "effort outside the allowed list",
+			body:        `{"claude_code":{"coder":{"models":["sonnet"],"effort":"extreme"}}}`,
+			wantDetails: []string{"claude_code", "coder", "extreme"},
+		},
+		{
+			name:        "two models in the claude_code orchestrator row",
+			body:        `{"claude_code":{"orchestrator":{"models":["opus","sonnet"]}}}`,
+			wantDetails: []string{"claude_code", "orchestrator"},
+		},
+		{
+			name: "a rejected channel stores neither",
+			body: `{"endpoint":{"coder":{"models":["a/one"]}},
+				"claude_code":{"coder":{"models":["claude-opus-4-7[1m]"]}}}`,
+			wantDetails: []string{"claude_code", "coder", "claude-opus-4-7[1m]"},
+		},
+		{
+			name:        "unknown channel key",
+			body:        `{"endpoint":{"coder":{"models":["a/one"]}},"openrouter":{"coder":{"models":["a/one"]}}}`,
+			wantDetails: []string{"openrouter"},
+		},
+		{
+			name:        "unknown role key",
+			body:        `{"claude_code":{"planner":{"models":["opus"]}}}`,
+			wantDetails: []string{"claude_code", "planner"},
+		},
+	}
+
+	svc, _, _ := testSetup(t)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lister := tt.lister
+			if lister == nil {
+				lister = validationLister()
+			}
+
+			store := projectValidationStore()
+			server := newModelRowsServer(t, RouterConfig{
+				Service: svc, ModelRows: store, ModelLister: lister,
+				ModelBlacklistEntries: projectValidationBlacklist(),
+			}, false)
+
+			resp := modelRowsRequest(t, http.MethodPut, projectModelRowsURL(server, rowsProject), tt.body, nil)
+
+			if tt.wantScope == nil {
+				require.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+
+				apiErr := decodeAPIError(t, resp)
+				assert.Equal(t, ErrCodeValidationError, apiErr.Code)
+
+				for _, want := range tt.wantDetails {
+					assert.Contains(t, apiErr.Details, want)
+				}
+
+				assert.Empty(t, store.projectPuts, "nothing is stored")
+				assert.Empty(t, store.puts)
+
+				return
+			}
+
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+			require.Len(t, store.projectPuts, 1)
+			assert.Equal(t, rowsProject, store.projectPuts[0].project)
+			assert.Equal(t, tt.wantScope, store.projectPuts[0].scope)
+			assert.Empty(t, store.puts, "the global rows are not written")
+
+			got := decodeProjectModelRows(t, resp)
+			assert.Equal(t, byChannel(tt.wantScope), got.Project, "the response is the GET body")
+			assert.Equal(t, byChannel(projectValidationStore().scope), got.Global)
+		})
+	}
+}
+
+func TestProjectModelRows_GetSideBySide(t *testing.T) {
+	svc, _, _ := testSetup(t)
+	store := &fakeModelRowsStore{
+		scope: modelrows.Scope{modelrows.ChannelClaudeCode: {
+			modelrows.RoleOrchestrator: {Models: []string{"opus"}, Effort: "high"},
+		}},
+		updated: sqlite.ModelRowsUpdated{At: time.Unix(1_700_000_000, 0).UTC(), By: "human:alice"},
+	}
+	server := newModelRowsServer(t, RouterConfig{
+		Service: svc, ModelRows: store,
+		ModelRowsConfig: ModelRowsConfig{
+			EndpointType: config.LLMEndpointTypeOpenRouter, EndpointDefaultModel: "z-ai/glm-5.2",
+			ClaudeCodeBackends:     []string{config.BackendNameAgent},
+			ClaudeCodeDefaultModel: "claude-sonnet-5-5", ClaudeCodeEffort: "medium",
+		},
+	}, false)
+
+	resp := modelRowsRequest(t, http.MethodGet, projectModelRowsURL(server, rowsProject), "", nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	var raw map[string]json.RawMessage
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&raw))
+
+	assert.JSONEq(t, `{"endpoint":{},"claude_code":{}}`, string(raw["project"]), "both channels, empty")
+	assert.JSONEq(t, `{"endpoint":{},"claude_code":{"orchestrator":{"models":["opus"],"effort":"high"}}}`,
+		string(raw["global"]))
+	assert.JSONEq(t, `["endpoint","claude_code"]`, string(raw["channels"]))
+	assert.JSONEq(t, `{"endpoint":{"model":"z-ai/glm-5.2"},"claude_code":{"model":"claude-sonnet-5-5","effort":"medium"}}`,
+		string(raw["defaults"]))
+	assert.NotContains(t, raw, "updated_at", "the global write time is not the project's")
+	assert.NotContains(t, raw, "updated_by")
+
+	store.projects = map[string]modelrows.Scope{rowsProject: {
+		modelrows.ChannelEndpoint: {modelrows.RoleCoder: {Models: []string{"a/one"}}},
+	}}
+	store.projectUpdated = map[string]sqlite.ModelRowsUpdated{
+		rowsProject: {At: time.Unix(1_700_000_100, 0).UTC(), By: "human:bob"},
+	}
+
+	resp = modelRowsRequest(t, http.MethodGet, projectModelRowsURL(server, rowsProject), "", nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	got := decodeProjectModelRows(t, resp)
+	assert.Equal(t, modelrows.Scope{
+		modelrows.ChannelEndpoint:   {modelrows.RoleCoder: {Models: []string{"a/one"}}},
+		modelrows.ChannelClaudeCode: {},
+	}, got.Project)
+	assert.Equal(t, []string{"opus"}, got.Global[modelrows.ChannelClaudeCode][modelrows.RoleOrchestrator].Models)
+	assert.Equal(t, "human:bob", got.UpdatedBy)
+	assert.Equal(t, "2023-11-14T22:15:00Z", got.UpdatedAt)
+}
+
+func TestProjectModelRows_StoreFailures(t *testing.T) {
+	svc, _, _ := testSetup(t)
+
+	t.Run("read fails on GET", func(t *testing.T) {
+		server := newModelRowsServer(t, RouterConfig{
+			Service: svc, ModelRows: &fakeModelRowsStore{readErr: errors.New("ops.db unavailable")},
+		}, false)
+
+		resp := modelRowsRequest(t, http.MethodGet, projectModelRowsURL(server, rowsProject), "", nil)
+		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+	})
+
+	t.Run("read fails on PUT", func(t *testing.T) {
+		store := &fakeModelRowsStore{readErr: errors.New("ops.db unavailable")}
+		server := newModelRowsServer(t, RouterConfig{Service: svc, ModelRows: store}, false)
+
+		resp := modelRowsRequest(t, http.MethodPut, projectModelRowsURL(server, rowsProject),
+			`{"claude_code":{"coder":{"models":["opus"]}}}`, nil)
+		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+		assert.Empty(t, store.projectPuts)
+	})
+
+	t.Run("blacklist read fails on a new endpoint entry", func(t *testing.T) {
+		store := projectValidationStore()
+		server := newModelRowsServer(t, RouterConfig{
+			Service: svc, ModelRows: store, ModelLister: validationLister(),
+			ModelBlacklistEntries: &stubBlacklistEntries{err: errors.New("ops.db unavailable")},
+		}, false)
+
+		resp := modelRowsRequest(t, http.MethodPut, projectModelRowsURL(server, rowsProject),
+			`{"endpoint":{"coder":{"models":["a/one"]}}}`, nil)
+		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+		assert.Empty(t, store.projectPuts)
+	})
+
+	t.Run("write fails", func(t *testing.T) {
+		store := &fakeModelRowsStore{writeErr: errors.New("disk full")}
+		server := newModelRowsServer(t, RouterConfig{Service: svc, ModelRows: store}, false)
+
+		resp := modelRowsRequest(t, http.MethodPut, projectModelRowsURL(server, rowsProject),
+			`{"claude_code":{"coder":{"models":["opus"]}}}`, nil)
+		assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+	})
+}
+
+// A project put judges "already stored" against the global rows a concurrent
+// global put leaves, not the ones it replaces.
+func TestProjectModelRows_PutWaitsForGlobalPut(t *testing.T) {
+	svc, _, _ := testSetup(t)
+	store := &fakeModelRowsStore{
+		scope: modelrows.Scope{modelrows.ChannelEndpoint: {
+			modelrows.RoleCoder: {Models: []string{"x/retired"}},
+		}},
+		channelPutStarted: make(chan struct{}),
+		channelPutRelease: make(chan struct{}),
+	}
+	server := newModelRowsServer(t, RouterConfig{
+		Service: svc, ModelRows: store, ModelLister: validationLister(),
+	}, false)
+
+	put := func(url, body string, status chan<- int) {
+		req, err := http.NewRequest(http.MethodPut, url, strings.NewReader(body))
+		if err != nil {
+			status <- 0
+
+			return
+		}
+
+		req.Header.Set("X-Requested-With", "contextmatrix")
+
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			status <- 0
+
+			return
+		}
+
+		_ = resp.Body.Close()
+		status <- resp.StatusCode
+	}
+
+	globalStatus := make(chan int, 1)
+
+	go put(server.URL+"/api/admin/model-rows/endpoint", `{}`, globalStatus)
+
+	select {
+	case <-store.channelPutStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the global put never reached its write")
+	}
+
+	projectStatus := make(chan int, 1)
+
+	go put(projectModelRowsURL(server, rowsProject), `{"endpoint":{"coder":{"models":["x/retired"]}}}`, projectStatus)
+
+	// Give a project put that skipped the lock time to read the old global row.
+	time.Sleep(100 * time.Millisecond)
+	close(store.channelPutRelease)
+
+	assert.Equal(t, http.StatusOK, <-globalStatus)
+	assert.Equal(t, http.StatusUnprocessableEntity, <-projectStatus,
+		"x/retired left the global row, so it is a new entry the gateway does not serve")
+	assert.Empty(t, store.projectPuts)
+}
+
+func TestProjectModelRows_SQLiteEndToEnd(t *testing.T) {
+	svc, _, _ := testSetup(t)
+
+	ops, err := sqlite.Open(filepath.Join(t.TempDir(), "ops.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ops.Close() })
+
+	ctx := t.Context()
+	globalEndpoint := modelrows.ChannelRows{modelrows.RoleCoder: {Models: []string{"a/global", "bad/global"}}}
+	globalClaudeCode := modelrows.ChannelRows{
+		modelrows.RoleOrchestrator: {Models: []string{"opus"}, Effort: "high"},
+	}
+	other := modelrows.Scope{modelrows.ChannelEndpoint: {modelrows.RoleCoder: {Models: []string{"a/other"}}}}
+
+	require.NoError(t, ops.PutChannelModelRows(ctx, "", modelrows.ChannelEndpoint, globalEndpoint, "human:alice"))
+	require.NoError(t, ops.PutChannelModelRows(ctx, "", modelrows.ChannelClaudeCode, globalClaudeCode, "human:alice"))
+	require.NoError(t, ops.PutProjectModelRows(ctx, rowsProject, modelrows.Scope{
+		modelrows.ChannelEndpoint:   {modelrows.RoleReviewer: {Models: []string{"a/project"}}},
+		modelrows.ChannelClaudeCode: {modelrows.RoleCoder: {Models: []string{"sonnet"}}},
+	}, "human:bob"))
+	require.NoError(t, ops.PutProjectModelRows(ctx, "other", other, "human:bob"))
+
+	_, err = ops.InsertBlacklistEntry(ctx, "bad/global", "loops", "operator")
+	require.NoError(t, err)
+
+	lister := &stubModelLister{models: []modelcatalog.Model{{ID: "a/one"}, {ID: "a/global"}, {ID: "bad/global"}}}
+	server := newModelRowsServer(t, RouterConfig{
+		Service: svc, ModelRows: ops, ModelLister: lister, ModelBlacklistEntries: ops,
+		ModelRowsConfig: ModelRowsConfig{EndpointType: config.LLMEndpointTypeOpenRouter},
+	}, false)
+
+	resp := modelRowsRequest(t, http.MethodGet, projectModelRowsURL(server, rowsProject), "", nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	got := decodeProjectModelRows(t, resp)
+	assert.Equal(t, modelrows.Scope{
+		modelrows.ChannelEndpoint:   {modelrows.RoleReviewer: {Models: []string{"a/project"}}},
+		modelrows.ChannelClaudeCode: {modelrows.RoleCoder: {Models: []string{"sonnet"}}},
+	}, got.Project)
+	assert.Equal(t, modelrows.Scope{
+		modelrows.ChannelEndpoint:   globalEndpoint,
+		modelrows.ChannelClaudeCode: globalClaudeCode,
+	}, got.Global)
+	assert.Equal(t, []modelrows.Channel{modelrows.ChannelEndpoint}, got.Channels)
+	assert.Equal(t, "human:bob", got.UpdatedBy)
+
+	// Only the endpoint channel is sent: its coder override starts from a copy
+	// of the global row, which holds a blacklisted model.
+	req, err := http.NewRequest(http.MethodPut, projectModelRowsURL(server, rowsProject),
+		strings.NewReader(`{"endpoint":{"coder":{"models":["bad/global","a/global","a/one"]}}}`))
+	require.NoError(t, err)
+	req.Header.Set("X-Requested-With", "contextmatrix")
+	req.Header.Set("X-Agent-ID", "human:carol")
+
+	putResp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+
+	defer closeBody(t, putResp.Body)
+
+	require.Equal(t, http.StatusOK, putResp.StatusCode)
+
+	wantProject := modelrows.Scope{modelrows.ChannelEndpoint: {
+		modelrows.RoleCoder: {Models: []string{"bad/global", "a/global", "a/one"}},
+	}}
+
+	got = decodeProjectModelRows(t, putResp)
+	assert.Equal(t, byChannel(wantProject), got.Project)
+	assert.Equal(t, "human:carol", got.UpdatedBy)
+
+	project, _, err := ops.ModelRows(ctx, rowsProject)
+	require.NoError(t, err)
+	assert.Equal(t, wantProject, project, "the claude_code rows and the endpoint reviewer row are gone")
+
+	global, globalUpdated, err := ops.ModelRows(ctx, "")
+	require.NoError(t, err)
+	assert.Equal(t, modelrows.Scope{
+		modelrows.ChannelEndpoint:   globalEndpoint,
+		modelrows.ChannelClaudeCode: globalClaudeCode,
+	}, global)
+	assert.Equal(t, "human:alice", globalUpdated.By)
+
+	otherRows, _, err := ops.ModelRows(ctx, "other")
+	require.NoError(t, err)
+	assert.Equal(t, other, otherRows)
 }
