@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/mhersson/contextmatrix/internal/llmchannel/llmchanneltest"
+	"github.com/mhersson/contextmatrix/internal/modelcatalog"
+	"github.com/mhersson/contextmatrix/internal/opstore/sqlite"
 )
 
 func TestModelCatalogEndpoint(t *testing.T) {
@@ -196,6 +198,198 @@ func TestChatListModelsBlacklist(t *testing.T) {
 						"model %s must omit the blacklisted key entirely (omitempty)", m.ID)
 				}
 			}
+		})
+	}
+}
+
+// stubModelLister serves a fixed endpoint list or error. Its Claude Code
+// list is the real one, so only the endpoint side is faked.
+type stubModelLister struct {
+	models []modelcatalog.Model
+	err    error
+}
+
+func (s *stubModelLister) Models(_ context.Context) ([]modelcatalog.Model, error) {
+	return s.models, s.err
+}
+
+func (s *stubModelLister) ClaudeCodeModels(ctx context.Context, def string) []modelcatalog.Model {
+	return (*modelcatalog.Builder)(nil).ClaudeCodeModels(ctx, def)
+}
+
+type stubBlacklistEntries struct {
+	entries []sqlite.BlacklistEntry
+	err     error
+}
+
+func (s *stubBlacklistEntries) BlacklistEntries(_ context.Context) ([]sqlite.BlacklistEntry, error) {
+	return s.entries, s.err
+}
+
+func getCatalogModels(t *testing.T, h *modelCatalogHandlers, query string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/models"+query, nil)
+	w := httptest.NewRecorder()
+	h.listModels(w, req)
+
+	return w
+}
+
+// TestModelCatalogDefaultResponseIgnoresChannelWiring: without ?channel the
+// body keeps its shape even when the channel lists are wired.
+func TestModelCatalogDefaultResponseIgnoresChannelWiring(t *testing.T) {
+	h := &modelCatalogHandlers{
+		source: "endpoint",
+		served: func(_ context.Context) []ServedModelView {
+			return []ServedModelView{{ID: "vendor/model-a", ContextWindow: 200000}}
+		},
+		lister:  &stubModelLister{models: []modelcatalog.Model{{ID: "vendor/other", Priced: true}}},
+		entries: &stubBlacklistEntries{entries: []sqlite.BlacklistEntry{{Slug: "vendor/model-a", Reason: "r"}}},
+	}
+
+	w := getCatalogModels(t, h, "")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.JSONEq(t, `{"source":"endpoint","models":[{"id":"vendor/model-a","max_tokens":200000}]}`, w.Body.String())
+}
+
+func TestModelCatalogEndpointChannel(t *testing.T) {
+	models := []modelcatalog.Model{
+		{ID: "vendor/free", ContextWindow: 128000, Priced: true},
+		{ID: "vendor/priced", ContextWindow: 200000, Priced: true, Price: modelcatalog.ModelPrice{Prompt: 0.000003, Completion: 0.000015}},
+		{ID: "vendor/unpriced", ContextWindow: 64000},
+	}
+
+	tests := []struct {
+		name    string
+		entries blacklistEntriesReader
+		want    string
+	}{
+		{
+			name: "prices, priced and blacklist flags",
+			entries: &stubBlacklistEntries{entries: []sqlite.BlacklistEntry{
+				{Slug: "vendor/priced", Reason: "no tool calls"},
+				{Slug: "vendor/not-served", Reason: "gone"},
+			}},
+			want: `{"source":"endpoint","channel":"endpoint","available":true,"models":[
+				{"id":"vendor/free","max_tokens":128000,"prompt_price_per_tok":0,"completion_price_per_tok":0,"priced":true},
+				{"id":"vendor/priced","max_tokens":200000,"prompt_price_per_tok":0.000003,"completion_price_per_tok":0.000015,"priced":true,
+				 "blacklisted":true,"blacklist_reason":"no tool calls"},
+				{"id":"vendor/unpriced","max_tokens":64000,"prompt_price_per_tok":0,"completion_price_per_tok":0,"priced":false}]}`,
+		},
+		{
+			name:    "blacklist read failure serves the list without flags",
+			entries: &stubBlacklistEntries{err: errors.New("ops.db unavailable")},
+			want: `{"source":"endpoint","channel":"endpoint","available":true,"models":[
+				{"id":"vendor/free","max_tokens":128000,"prompt_price_per_tok":0,"completion_price_per_tok":0,"priced":true},
+				{"id":"vendor/priced","max_tokens":200000,"prompt_price_per_tok":0.000003,"completion_price_per_tok":0.000015,"priced":true},
+				{"id":"vendor/unpriced","max_tokens":64000,"prompt_price_per_tok":0,"completion_price_per_tok":0,"priced":false}]}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := &modelCatalogHandlers{source: "endpoint", lister: &stubModelLister{models: models}, entries: tt.entries}
+
+			w := getCatalogModels(t, h, "?channel=endpoint")
+			require.Equal(t, http.StatusOK, w.Code)
+			assert.JSONEq(t, tt.want, w.Body.String())
+		})
+	}
+}
+
+func TestModelCatalogEndpointChannelEmptyList(t *testing.T) {
+	h := &modelCatalogHandlers{source: "openrouter", lister: &stubModelLister{models: []modelcatalog.Model{}}}
+
+	w := getCatalogModels(t, h, "?channel=endpoint")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.JSONEq(t, `{"source":"openrouter","channel":"endpoint","available":true,"models":[]}`, w.Body.String())
+}
+
+func TestModelCatalogEndpointChannelUnavailable(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+		lister modelLister
+		want   string
+	}{
+		{
+			name:   "list cannot be loaded",
+			source: "endpoint",
+			lister: &stubModelLister{err: errors.New("endpoint unexpected status 502")},
+			want:   `{"source":"endpoint","channel":"endpoint","available":false,"error":"endpoint unexpected status 502","models":[]}`,
+		},
+		{
+			name: "no Builder",
+			want: `{"source":"none","channel":"endpoint","available":false,"error":"` + modelcatalog.ErrNoCatalog.Error() + `","models":[]}`,
+		},
+		{
+			name:   "nil Builder in the interface",
+			lister: (*modelcatalog.Builder)(nil),
+			want:   `{"source":"none","channel":"endpoint","available":false,"error":"` + modelcatalog.ErrNoCatalog.Error() + `","models":[]}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := &modelCatalogHandlers{
+				source: tt.source, lister: tt.lister,
+				entries: &stubBlacklistEntries{entries: []sqlite.BlacklistEntry{{Slug: "x", Reason: "r"}}},
+			}
+
+			w := getCatalogModels(t, h, "?channel=endpoint")
+			require.Equal(t, http.StatusOK, w.Code)
+			assert.JSONEq(t, tt.want, w.Body.String())
+		})
+	}
+}
+
+// TestModelCatalogClaudeCodeChannel: the aliases and the default, each with
+// its kind, no prices, and no blacklist flags even for a blacklisted alias.
+func TestModelCatalogClaudeCodeChannel(t *testing.T) {
+	const want = `{"source":"claude_code","channel":"claude_code","available":true,"models":[
+		{"id":"opus","max_tokens":1000000,"prompt_price_per_tok":0,"completion_price_per_tok":0,"priced":false,"kind":"alias"},
+		{"id":"sonnet","max_tokens":1000000,"prompt_price_per_tok":0,"completion_price_per_tok":0,"priced":false,"kind":"alias"},
+		{"id":"haiku","max_tokens":1000000,"prompt_price_per_tok":0,"completion_price_per_tok":0,"priced":false,"kind":"alias"},
+		{"id":"fable","max_tokens":1000000,"prompt_price_per_tok":0,"completion_price_per_tok":0,"priced":false,"kind":"alias"},
+		{"id":"claude-opus-5-5","max_tokens":1000000,"prompt_price_per_tok":0,"completion_price_per_tok":0,"priced":false,"kind":"exact"}]}`
+
+	tests := []struct {
+		name   string
+		lister modelLister
+	}{
+		{"no Builder", nil},
+		{"nil Builder in the interface", (*modelcatalog.Builder)(nil)},
+		{"endpoint list down", &stubModelLister{err: errors.New("down")}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := &modelCatalogHandlers{
+				source: "endpoint", lister: tt.lister, claudeCodeDefault: "claude-opus-5-5",
+				entries: &stubBlacklistEntries{entries: []sqlite.BlacklistEntry{
+					{Slug: "opus", Reason: "r"}, {Slug: "claude-opus-5-5", Reason: "r"},
+				}},
+			}
+
+			w := getCatalogModels(t, h, "?channel=claude_code")
+			require.Equal(t, http.StatusOK, w.Code)
+			assert.JSONEq(t, want, w.Body.String())
+		})
+	}
+}
+
+func TestModelCatalogBadChannel(t *testing.T) {
+	for _, channel := range []string{"openrouter", "Endpoint", "claude-code"} {
+		t.Run(channel, func(t *testing.T) {
+			h := &modelCatalogHandlers{source: "endpoint", lister: &stubModelLister{}}
+
+			w := getCatalogModels(t, h, "?channel="+channel)
+			require.Equal(t, http.StatusBadRequest, w.Code)
+
+			var apiErr APIError
+			require.NoError(t, json.NewDecoder(w.Body).Decode(&apiErr))
+			assert.Equal(t, ErrCodeBadRequest, apiErr.Code)
 		})
 	}
 }

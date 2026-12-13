@@ -1193,3 +1193,195 @@ func TestBuilderRateNeedsAPublishedPrice(t *testing.T) {
 		})
 	}
 }
+
+// TestBuilderModels: the endpoint list keeps the tool-capable entries only,
+// sorted by ID, each with its price and whether the gateway priced it: a
+// price of 0 is priced, a missing one is not.
+func TestBuilderModels(t *testing.T) {
+	endpointSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"vendor/unpriced","context_length":64000,"capabilities":{"features":["tools"]}},
+			{"id":"vendor/priced","context_length":200000,
+			 "pricing":{"prompt":"0.000003","completion":"0.000015","input_cache_read":"0.0000003","input_cache_write":"0.00000375"},
+			 "capabilities":{"features":["tools"]}},
+			{"id":"vendor/no-tools","context_length":32000,"pricing":{"prompt":"0.000001","completion":"0.000002"},
+			 "capabilities":{"features":[]}},
+			{"id":"vendor/free","context_length":128000,"pricing":{"prompt":"0","completion":"0"},
+			 "capabilities":{"features":["tools"]}},
+			{"id":"vendor/half-priced","context_length":96000,"pricing":{"prompt":"0.000003"},
+			 "capabilities":{"features":["tools"]}}
+		]}`))
+	}))
+	defer endpointSrv.Close()
+
+	b := NewBuilder("", 0.65, nil, time.Hour, WithEndpoint(endpointSrv.URL, "secret", nil))
+
+	got, err := b.Models(context.Background())
+	require.NoError(t, err)
+
+	assert.Equal(t, []Model{
+		{ID: "vendor/free", ContextWindow: 128000, Priced: true},
+		{ID: "vendor/half-priced", ContextWindow: 96000},
+		{
+			ID: "vendor/priced", ContextWindow: 200000, Priced: true,
+			Price: ModelPrice{Prompt: 0.000003, Completion: 0.000015, CacheRead: 0.0000003, CacheWrite: 0.00000375},
+		},
+		{ID: "vendor/unpriced", ContextWindow: 64000},
+	}, got)
+}
+
+// TestBuilderModelsSkipsVendorScreen: on the OpenRouter leg the list holds
+// every tool-capable model, including those Served screens out.
+func TestBuilderModelsSkipsVendorScreen(t *testing.T) {
+	orSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"unlisted-vendor/model-x","context_length":8192,"pricing":{"prompt":"0.000001","completion":"0.000002"},"supported_parameters":["tools"]},
+			{"id":"anthropic/claude-sonnet-4.5","context_length":200000,"pricing":{"prompt":"0.000003","completion":"0.000015"},"supported_parameters":["tools"]},
+			{"id":"anthropic/claude-no-tools","context_length":200000,"pricing":{"prompt":"0.000003","completion":"0.000015"},"supported_parameters":[]}
+		]}`))
+	}))
+	defer orSrv.Close()
+
+	b := NewBuilder("", 0.65, nil, time.Hour, WithCatalogURLs("", orSrv.URL))
+	ctx := context.Background()
+
+	got, err := b.Models(ctx)
+	require.NoError(t, err)
+
+	ids := make([]string, len(got))
+	for i, m := range got {
+		ids[i] = m.ID
+	}
+
+	assert.Equal(t, []string{"anthropic/claude-sonnet-4.5", "unlisted-vendor/model-x"}, ids)
+
+	served := b.Served(ctx)
+	require.Len(t, served, 2)
+	assert.NotContains(t, []string{served[0].Slug, served[1].Slug}, "unlisted-vendor/model-x",
+		"the vendor screen still applies to Served")
+}
+
+// TestBuilderModelsEmptyList: a gateway that lists nothing tool-capable is a
+// loaded, empty list, not a failure.
+func TestBuilderModelsEmptyList(t *testing.T) {
+	for name, body := range map[string]string{
+		"no models":            `{"data":[]}`,
+		"no tool-capable ones": `{"data":[{"id":"vendor/no-tools","capabilities":{"features":[]}}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			endpointSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(body))
+			}))
+			defer endpointSrv.Close()
+
+			b := NewBuilder("", 0.65, nil, time.Hour, WithEndpoint(endpointSrv.URL, "secret", nil))
+
+			got, err := b.Models(context.Background())
+			require.NoError(t, err)
+			assert.NotNil(t, got)
+			assert.Empty(t, got)
+		})
+	}
+}
+
+// TestBuilderModelsRefreshFailure: before the gateway list ever loads, Models
+// reports the refresh error; once it has loaded, a later failed refresh
+// serves the last list without an error.
+func TestBuilderModelsRefreshFailure(t *testing.T) {
+	var (
+		fail atomic.Bool
+		hits atomic.Int32
+	)
+
+	endpointSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+
+		if fail.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+
+			return
+		}
+
+		_, _ = w.Write([]byte(`{"data":[{"id":"model-a","context_length":200000,"capabilities":{"features":["tools"]}}]}`))
+	}))
+	defer endpointSrv.Close()
+
+	b := NewBuilder("", 0.65, nil, time.Hour, WithEndpoint(endpointSrv.URL, "secret", nil))
+	ctx := context.Background()
+
+	expire := func() {
+		b.mu.Lock()
+		b.cachedAt = time.Now().Add(-2 * time.Hour)
+		b.lastRefreshAttempt = time.Time{}
+		b.mu.Unlock()
+	}
+
+	fail.Store(true)
+
+	got, err := b.Models(ctx)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, errNoSnapshot, "the refresh error is reported")
+	assert.Nil(t, got)
+
+	got, err = b.Models(ctx)
+	require.Error(t, err, "within the cooldown the error stays")
+	require.NotErrorIs(t, err, errNoSnapshot, "the refresh error is reported")
+	assert.Nil(t, got)
+	require.EqualValues(t, 1, hits.Load())
+
+	fail.Store(false)
+	expire()
+
+	got, err = b.Models(ctx)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+
+	fail.Store(true)
+	expire()
+
+	got, err = b.Models(ctx)
+	require.NoError(t, err, "a snapshot exists, so a failed refresh is no error")
+	require.Len(t, got, 1)
+	assert.Equal(t, "model-a", got[0].ID)
+	assert.EqualValues(t, 3, hits.Load())
+}
+
+// TestBuilderModelsGatewayLoadedLaterStepFailed: a refresh that loaded the
+// gateway list and then failed its AA fetch still leaves a list to serve.
+func TestBuilderModelsGatewayLoadedLaterStepFailed(t *testing.T) {
+	aaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer aaSrv.Close()
+
+	endpointSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"vendor/model-a","context_length":200000,"capabilities":{"features":["tools"]}}]}`))
+	}))
+	defer endpointSrv.Close()
+
+	orSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"vendor/model-a","context_length":200000,"supported_parameters":["tools"]}]}`))
+	}))
+	defer orSrv.Close()
+
+	for name, b := range map[string]*Builder{
+		"endpoint leg":   NewBuilder("aa-key", 0.5, nil, time.Hour, WithEndpoint(endpointSrv.URL, "secret", nil), WithCatalogURLs(aaSrv.URL, "")),
+		"openrouter leg": NewBuilder("aa-key", 0.5, nil, time.Hour, WithCatalogURLs(aaSrv.URL, orSrv.URL)),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := b.Models(context.Background())
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, "vendor/model-a", got[0].ID)
+			assert.Empty(t, b.Candidates(context.Background()), "the refresh itself failed")
+		})
+	}
+}
+
+func TestBuilderModelsNilReceiver(t *testing.T) {
+	var b *Builder
+
+	got, err := b.Models(context.Background())
+	require.ErrorIs(t, err, ErrNoCatalog)
+	assert.Nil(t, got)
+}

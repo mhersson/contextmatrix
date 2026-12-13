@@ -257,6 +257,16 @@ type RouterConfig struct {
 	// ServedModelsSource labels ServedModels for GET /api/models: "openrouter"
 	// or "endpoint". Empty when ServedModels is nil.
 	ServedModelsSource string
+	// ModelLister backs GET /api/models?channel: the endpoint list and the
+	// Claude Code list. A nil value or a nil receiver means no catalog: the
+	// endpoint list is then unavailable.
+	ModelLister modelLister
+	// ModelBlacklistEntries supplies the blacklist flags and reasons on the
+	// endpoint list (best-effort).
+	ModelBlacklistEntries blacklistEntriesReader
+	// ClaudeCodeDefaultModel is claude_code.default_model, listed after the
+	// aliases on the Claude Code list when it is not one of them.
+	ClaudeCodeDefaultModel string
 	// ValidateChatModel, when non-nil, reports whether a model slug is in the
 	// served set (fail-open on an empty catalog).
 	ValidateChatModel func(context.Context, string) bool
@@ -668,7 +678,10 @@ func NewRouter(cfg RouterConfig) http.Handler {
 
 	// Model catalog for the card pin pickers - available regardless of chat
 	// mode; returns source "none" when no catalog builder is configured.
-	mch := &modelCatalogHandlers{served: cfg.ServedModels, source: cfg.ServedModelsSource, blacklist: cfg.Blacklist}
+	mch := &modelCatalogHandlers{
+		served: cfg.ServedModels, source: cfg.ServedModelsSource, blacklist: cfg.Blacklist,
+		lister: cfg.ModelLister, entries: cfg.ModelBlacklistEntries, claudeCodeDefault: cfg.ClaudeCodeDefaultModel,
+	}
 	mux.HandleFunc("GET /api/models", mch.listModels)
 
 	// Sync routes

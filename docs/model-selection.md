@@ -354,26 +354,27 @@ intelligence index, the gateway models with tool use joined to a scored row
 counted), and the best AA score (prior 1.00). The admin page's data-source
 strip shows them.
 
-The Builder also serves three adjacent read paths from the same cache: token
-pricing for cost tracking (every served model, including below-floor ones),
-the model pickers in the UI, and card-pin validation. On the OpenRouter leg
-the picker and validation set is vendor-screened by the allowlist, with two
-exceptions that stay pickable: `openrouter/auto` and every operator favorite,
-even one outside the allowlist. A favorite outside the allowlist is still not
-a selection candidate. Pin validation fails open: a catalog outage never
-blocks card writes.
+The Builder also serves adjacent read paths from the same cache: token pricing
+for cost tracking (every served model, including below-floor ones), the model
+pickers in the UI, card-pin validation, and the endpoint channel's model list
+(`GET /api/models?channel=endpoint`: every tool-capable model, unscreened). On
+the OpenRouter leg the picker and validation set is vendor-screened by the
+allowlist, with two exceptions that stay pickable: `openrouter/auto` and every
+operator favorite, even one outside the allowlist. A favorite outside the
+allowlist is still not a selection candidate. Pin validation fails open: a
+catalog outage never blocks card writes.
 
 ### Builder modes
 
 What the Builder produces depends on configuration
 (`cmd/contextmatrix/main.go`):
 
-| Condition                                                  | Mode                      | Result                                                             |
-| ---------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------ |
-| agent backend enabled and `aa_api_key` set                 | `aa+candidates`           | full catalog: candidates, pricing, pickers, validation             |
-| no AA key, `llm_endpoint.type: openai`                     | `endpoint-pricing-only`   | pricing and pickers only, no candidates                            |
-| no AA key, agent enabled or chat enabled with an `api_key` | `openrouter-catalog-only` | served set and pricing only, no candidates                         |
-| none of the above                                          | no Builder                | no pricing beyond `token_costs`, no pickers, no pin validation     |
+| Condition                                                                | Mode                      | Result                                                         |
+| ------------------------------------------------------------------------ | ------------------------- | -------------------------------------------------------------- |
+| agent backend enabled and `aa_api_key` set                               | `aa+candidates`           | full catalog: candidates, pricing, pickers, validation         |
+| no AA key, `llm_endpoint.type: openai`                                   | `endpoint-pricing-only`   | pricing and pickers only, no candidates                        |
+| no AA key, agent or architect enabled, or chat enabled with an `api_key` | `openrouter-catalog-only` | served set and pricing only, no candidates                     |
+| none of the above                                                        | no Builder                | no pricing beyond `token_costs`, no pickers, no pin validation |
 
 The startup log line `model catalog builder initialized` names the mode.
 

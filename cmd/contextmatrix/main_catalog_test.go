@@ -113,6 +113,32 @@ func TestNewCatalogBuilder_NilNoSource(t *testing.T) {
 	assert.Nil(t, b, "no agent, no chat, no endpoint -> nil")
 }
 
+// TestNewCatalogBuilder_ArchitectOnly: an install whose only backend is the
+// architect reads the OpenRouter catalog; a disabled architect entry does not.
+func TestNewCatalogBuilder_ArchitectOnly(t *testing.T) {
+	disabled := false
+
+	tests := []struct {
+		name      string
+		architect *config.ArchitectBackendConfig
+		want      bool
+	}{
+		{"architect enabled", &config.ArchitectBackendConfig{URL: "http://architect.invalid", APIKey: "k"}, true},
+		{"architect disabled", &config.ArchitectBackendConfig{Enabled: &disabled}, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &config.Config{}
+			cfg.LLMEndpoint.Type = config.LLMEndpointTypeOpenRouter
+			cfg.Backends.Architect = tt.architect
+
+			b := newCatalogBuilder(cfg, nil, false, false)
+			assert.Equal(t, tt.want, b != nil)
+		})
+	}
+}
+
 // TestNewCatalogBuilder_AgentAAClosesOverOpenRouter verifies the agentAA case
 // on a default (OpenRouter) LLMEndpoint carries the configured floor.
 func TestNewCatalogBuilder_AgentAAClosesOverOpenRouter(t *testing.T) {

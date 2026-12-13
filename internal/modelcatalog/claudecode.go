@@ -26,6 +26,30 @@ func claudeCodeContextWindow(name string) int {
 	return 0
 }
 
+// ClaudeCodeModels is the Claude Code channel's model list: the aliases in
+// selection.ClaudeCodeAliases order, then defaultModel when it is set and not
+// an alias. A window comes from ContextWindow, the default Claude Code window
+// when that has none. No entry is priced. A nil receiver still yields the list.
+func (b *Builder) ClaudeCodeModels(ctx context.Context, defaultModel string) []Model {
+	ids := selection.ClaudeCodeAliases()
+	if defaultModel != "" && !slices.Contains(ids, defaultModel) {
+		ids = append(ids, defaultModel)
+	}
+
+	out := make([]Model, len(ids))
+
+	for i, id := range ids {
+		window := b.ContextWindow(ctx, id)
+		if window <= 0 {
+			window = claudeCodeContextWindow(id)
+		}
+
+		out[i] = Model{ID: id, ContextWindow: window}
+	}
+
+	return out
+}
+
 // claudeCodeIDs is the distinct Claude Code IDs among the AA rows: each row's
 // family key, kept when it is itself a well-formed ID.
 func claudeCodeIDs(aa []aaModel) []string {

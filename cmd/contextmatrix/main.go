@@ -815,6 +815,9 @@ func main() {
 		ServedModelsSource:     servedModelsSource,  // "" when catalogBuilder == nil
 		ValidateChatModel:      validateChatModelFn, // nil when catalogBuilder == nil
 		ClaudeCodeCatalog:      catalogBuilder,      // a nil builder is "no catalog"
+		ModelLister:            catalogBuilder,      // a nil builder is "no catalog"
+		ModelBlacklistEntries:  opStore,
+		ClaudeCodeDefaultModel: cfg.ClaudeCode.DefaultModel,
 		ChatModelPriced:        modelPricedFor(architectPriceFor(svc)),
 		AuthService:            authSvc,
 		AuthMode:               cfg.Auth.Mode,
@@ -1032,6 +1035,7 @@ func catalogRateLookup(ctx context.Context, b *modelcatalog.Builder) func(string
 // endpoint, and no OpenRouter catalog).
 func newCatalogBuilder(cfg *config.Config, agentCfg *config.AgentBackendConfig, hasAgent bool, chatOpenRouter bool) *modelcatalog.Builder {
 	agentAA := hasAgent && agentCfg.AAAPIKey != ""
+	_, hasArchitect := cfg.ArchitectBackend()
 
 	switch {
 	case agentAA:
@@ -1067,7 +1071,7 @@ func newCatalogBuilder(cfg *config.Config, agentCfg *config.AgentBackendConfig, 
 			modelcatalog.WithEndpoint(cfg.LLMEndpoint.BaseURL, cfg.LLMEndpoint.APIKey, nil),
 			modelcatalog.WithTokenCosts(catalogTokenCosts(cfg.TokenCosts)))
 
-	case hasAgent || chatOpenRouter:
+	case hasAgent || chatOpenRouter || hasArchitect:
 		var (
 			allowlist []string
 			favorites map[string]board.TierFavorites
