@@ -3,7 +3,6 @@ import type { CardDefaults } from '../types';
 /** Every field concrete - what the settings form edits and the create form seeds from. */
 export interface ResolvedCardDefaults {
   autonomous: boolean;
-  max_capability: boolean;
   mob_participants: number;
   mob_phases: string[];
   create_pr: boolean;
@@ -13,7 +12,6 @@ export interface ResolvedCardDefaults {
 
 export const BUILTIN_CARD_DEFAULTS: ResolvedCardDefaults = {
   autonomous: false,
-  max_capability: false,
   mob_participants: 0,
   mob_phases: [],
   create_pr: true,
@@ -25,7 +23,6 @@ export function resolveCardDefaults(raw?: CardDefaults | null): ResolvedCardDefa
   if (!raw) return { ...BUILTIN_CARD_DEFAULTS, mob_phases: [] };
   return {
     autonomous: raw.autonomous ?? false,
-    max_capability: raw.max_capability ?? false,
     mob_participants: raw.mob_participants ?? 0,
     mob_phases: [...(raw.mob_phases ?? [])],
     // Absent means the built-in true - never let an omitted key read as off.
@@ -47,7 +44,6 @@ export function cardDefaultsKey(d: ResolvedCardDefaults): string {
 export function toWireCardDefaults(d: ResolvedCardDefaults): CardDefaults {
   return {
     autonomous: d.autonomous,
-    max_capability: d.max_capability,
     mob_participants: d.mob_participants,
     ...(d.mob_participants >= 2 && d.mob_phases.length > 0 ? { mob_phases: d.mob_phases } : {}),
     create_pr: d.create_pr,

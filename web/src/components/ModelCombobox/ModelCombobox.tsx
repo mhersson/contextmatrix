@@ -1,12 +1,16 @@
 import { useId, useState } from 'react';
 import type { CSSProperties, KeyboardEvent } from 'react';
+import { normalizeClaudeCodeModel } from '../../lib/claudeCodeModel';
+import type { LLMChannel } from '../../types';
 import { BlacklistedChip } from '../BlacklistedChip';
 
 interface ModelComboboxProps {
   value: string;
   onChange: (value: string) => void;
-  /** Catalog slugs. Empty = catalog unavailable → plain free-text input. */
+  /** Model IDs. Empty on the endpoint channel = list unavailable → plain free-text input. */
   options: string[];
+  /** The channel the options belong to; defaults to endpoint. */
+  channel?: LLMChannel;
   /** Slugs on the model blacklist; matching options render a BlacklistedChip (purely informational - selection stays enabled). */
   flaggedSlugs?: string[];
   placeholder?: string;
@@ -26,17 +30,20 @@ interface ModelComboboxProps {
 }
 
 /**
- * Strict searchable combobox for model slugs: typing filters the option list,
+ * Strict searchable combobox for model IDs: typing filters the option list,
  * but only a listed option (or the empty string) can be committed - free text
- * never reaches onChange. With an empty option list it degrades to a plain
- * input, mirroring the server's fail-open validation. A committed value that
- * is missing from the catalog (legacy pin, delisted model) is flagged but
- * preserved.
+ * never reaches onChange. On the endpoint channel an empty option list
+ * degrades it to a plain input, mirroring the server's fail-open validation.
+ * On claude_code it also commits typed text that passes the server's Claude
+ * Code check (an alias or a claude-* ID) in its stored form, and lists that
+ * form while it is typed. A committed value the channel does not offer
+ * (legacy pin, delisted model) is flagged but preserved.
  */
 export function ModelCombobox({
   value,
   onChange,
   options,
+  channel = 'endpoint',
   flaggedSlugs,
   placeholder,
   disabled = false,
@@ -51,7 +58,7 @@ export function ModelCombobox({
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(-1);
   // In-render sync marker (project convention, see useRailSync): external
-  // value changes (favorites chip click) reset the draft synchronously.
+  // value changes (SSE refresh, discard) reset the draft synchronously.
   const [prevValue, setPrevValue] = useState(value);
   if (prevValue !== value) {
     setPrevValue(value);
@@ -59,7 +66,9 @@ export function ModelCombobox({
     setHighlight(-1);
   }
 
-  if (options.length === 0) {
+  const claudeCode = channel === 'claude_code';
+
+  if (!claudeCode && options.length === 0) {
     return (
       <input
         id={id}
@@ -76,8 +85,13 @@ export function ModelCombobox({
   }
 
   const q = draft.trim().toLowerCase();
-  const filtered = q === '' ? options : options.filter((o) => o.toLowerCase().includes(q));
-  const unknown = value !== '' && !options.includes(value);
+  const listed = q === '' ? options : options.filter((o) => o.toLowerCase().includes(q));
+  // Only edited text: a focus and blur must not rewrite a stored slug such as
+  // anthropic/claude-sonnet-4.5 into its Claude Code form.
+  const typed = claudeCode && draft !== value ? normalizeClaudeCodeModel(draft) : null;
+  const filtered = typed?.ok && !listed.includes(typed.id) ? [typed.id, ...listed] : listed;
+  const unknown =
+    value !== '' && !options.includes(value) && !(claudeCode && normalizeClaudeCodeModel(value).ok);
   const flagged = new Set(flaggedSlugs ?? []);
 
   function commit(slug: string) {
@@ -118,6 +132,10 @@ export function ModelCombobox({
     }
     if (options.includes(trimmed)) {
       commit(trimmed);
+      return;
+    }
+    if (typed?.ok) {
+      commit(typed.id);
       return;
     }
     setDraft(value); // strict: never commit free text

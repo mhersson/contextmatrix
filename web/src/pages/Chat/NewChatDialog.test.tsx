@@ -74,7 +74,7 @@ let modelList = baseModels;
 let chatDefault = 'chat/default';
 /** The architect's own list when it differs from the chat list; null serves the chat list for both. */
 let architectList: { source: 'endpoint' | 'openrouter' | 'claude_code'; models: typeof baseModels; default: string } | null = null;
-vi.mock('../../hooks/useTheme', () => ({ useTheme: () => ({ architectEnabled, favorites: null }) }));
+vi.mock('../../hooks/useTheme', () => ({ useTheme: () => ({ architectEnabled }) }));
 
 let identity: string | null = 'human:web-abc';
 vi.mock('../../hooks/useIdentity', () => ({ useIdentity: () => ({ identity }) }));

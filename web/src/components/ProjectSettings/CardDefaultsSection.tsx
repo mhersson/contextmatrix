@@ -5,7 +5,7 @@ const MOB_PHASES = ['plan', 'review', 'execute'] as const;
 export interface CardDefaultsSectionProps {
   value: ResolvedCardDefaults;
   onChange: (next: ResolvedCardDefaults) => void;
-  /** Active task backend; the capability and mob rows exist only for `'agent'`. */
+  /** Active task backend; the mob rows exist only for `'agent'`. */
   taskBackend: string;
   mobMaxParticipants?: number;
   mobDefaultParticipants?: number;
@@ -64,21 +64,6 @@ export function CardDefaultsSection({
             </label>
             <span className="bf-hint">{value.autonomous ? 'no human-in-the-loop' : 'human-in-the-loop'}</span>
           </div>
-
-          {agentBackend && (
-            <div className="bf-spread">
-              <label className="bf-switch">
-                <input
-                  type="checkbox"
-                  aria-label="Default maximum capability"
-                  checked={value.max_capability}
-                  onChange={(e) => update({ max_capability: e.target.checked })}
-                />
-                <span>Maximum capability</span>
-              </label>
-              <span className="bf-hint">most capable in tier, ignores cost</span>
-            </div>
-          )}
 
           {agentBackend && (
             <>

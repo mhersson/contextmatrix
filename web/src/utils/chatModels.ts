@@ -6,14 +6,13 @@ export type ChatModelSource = ChatModelList['source'];
 
 export interface ChatModelsResult {
   models: ChatModel[];
-  // source mirrors GET /api/chats/models: 'openrouter' (dedicated chat backend
-  // → CM's vendor-screened catalog; id/label are the OpenRouter slug and
-  // max_tokens is the context window - consumers no longer fetch the OpenRouter
-  // API directly from the browser), or 'endpoint' (server-provided list from
-  // the configured OpenAI-compatible endpoint, rendered as a <select>), or
-  // 'claude_code' (the Claude Code catalog, rendered the same way). A
-  // fetch failure or a missing source degrades to an empty 'endpoint' list,
-  // which renders nothing - new chats fall back to the server default.
+  // source mirrors GET /api/chats/models: 'openrouter' (every tool-capable
+  // model OpenRouter lists; id/label are the slug and max_tokens is the
+  // context window), 'endpoint' (every tool-capable model the OpenAI-compatible
+  // endpoint lists), or 'claude_code' (the four aliases and
+  // claude_code.default_model). A fetch failure or a missing source degrades
+  // to an empty 'endpoint' list, which renders nothing - new sessions fall
+  // back to the server default.
   source: ChatModelSource;
   /** GET /api/chats/models architect_default: the model a blueprint with no model of its own runs on. */
   architectDefault?: string;

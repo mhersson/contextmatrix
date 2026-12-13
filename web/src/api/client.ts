@@ -22,7 +22,6 @@ import type {
   ChatStatus,
   ChatMessage,
   ChatModelList,
-  ModelCatalogResponse,
   ChannelModelList,
   ChannelRows,
   ModelRowsResponse,
@@ -581,8 +580,9 @@ class APIClient {
     return this.request<ChatModelList>(kind ? `/chats/models?kind=${kind}` : '/chats/models');
   }
 
-  async getModelCatalog(): Promise<ModelCatalogResponse> {
-    return this.request<ModelCatalogResponse>('/models');
+  /** The list of the channel card runs use; the server decides which channel that is. */
+  async getModelCatalog(): Promise<ChannelModelList> {
+    return this.request<ChannelModelList>('/models');
   }
 
   async getChannelModels(channel: LLMChannel): Promise<ChannelModelList> {

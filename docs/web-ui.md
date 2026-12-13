@@ -165,15 +165,18 @@ The card panel header shows one primary action: Stop while the worker is
 queued or running, otherwise a curated transition (Mark done, Unblock, Resume,
 Re-open) when the board allows it, otherwise Run Auto or Run HITL. Which run
 button appears follows the Autonomous mode switch in the Automation tab, which
-also holds the model and mob settings. The model pin fields offer the model
-list of the channel card runs use: every tool-capable model the gateway lists,
-or the four Claude Code aliases and `claude_code.default_model` (see
-[`GET /api/models`](api-reference.md#get-apimodels) for the check a pin must
-pass). What a run does is documented in
-[running cards](running-cards.md). A card in a runnable playbook has its five
-playbook-owned settings locked on the Automation tab with a link to the
-playbook; while the run is active it also shows a yellow queued-in-playbook
-signal and a disabled run button.
+also holds the model and mob settings. The three model pin fields offer the
+model list of the channel card runs use, and follow a channel switch: every
+tool-capable model the gateway lists (free text while that list cannot be
+loaded), or the four Claude Code aliases and `claude_code.default_model`, plus
+any typed `claude-*` ID, saved in its canonical form (`claude-sonnet-5.5` as
+`claude-sonnet-5-5`); see [`GET /api/models`](api-reference.md#get-apimodels)
+for the check a pin must pass. An empty pin leaves the role to its model row;
+a blacklisted model stays pickable, since a pin beats the blacklist. What a
+run does is documented in [running cards](running-cards.md). A card in a
+runnable playbook has its five playbook-owned settings locked on the
+Automation tab with a link to the playbook; while the run is active it also
+shows a yellow queued-in-playbook signal and a disabled run button.
 
 The Chat tab is the run's live transcript: interactive for a HITL run, read-only
 for an autonomous run and for a card another instance claimed on a shared
@@ -467,8 +470,9 @@ once someone has.
   blueprint picks one or more target projects, one of four described modes
   (default, auto, auto + emit, yolo), a Plain language switch, an Unattended switch, a model
   (from the list for the mode new blueprints start in, which can differ from
-  the chat list's, defaulting to the architect's default and kept separate from
-  the chat pick) and
+  the chat list's, defaulting to `backends.architect.default_model`, or to
+  `claude_code.default_model` while new blueprints start on Claude Code, and
+  kept separate from the chat pick) and
   a cost cap preset ($1, $2, $5, $10 or no cap), in that order, and runs on the
   architect backend instead of a chat worker. Plain language asks the person
   only what they want and how it should look and work; the architect makes the
@@ -963,25 +967,71 @@ opens. The server caches backend answers for 2 seconds and bounds each probe at
   display name), card prefix (derived, uppercase) and code repo URL. It creates
   the board with the default states, types, priorities and transitions from
   [boards](boards.md).
-- **Project Settings** (`s`) edits everything in `.board.yaml`, grouped into
-  five tabs under a header that carries the project's name, prefix and card
-  count. **Source** holds the code repo URL, GitHub issue import, the
-  knowledge provider and scope (a dropdown of the configured provider names; a
-  name the server no longer configures stays selectable with a warning; see
-  [knowledge providers](knowledge.md)) and, in
+- **Project Settings** (`s`) edits everything in `.board.yaml`, and the
+  project's model rows, grouped into six tabs under a header that carries the
+  project's name, prefix and card count. **Source** holds the code repo URL,
+  GitHub issue import, the knowledge provider and scope (a dropdown of the
+  configured provider names; a name the server no longer configures stays
+  selectable with a warning; see [knowledge providers](knowledge.md)) and, in
   `multi` mode, the GitHub credential binding. **Workflow** holds states,
   types and priorities (`stalled` and `not_planned` cannot be removed) and the
   transition matrix: rows are where a card is, columns where it may go.
   **Automation** holds card defaults (what a new card's Automation rail starts
-  with) and default skills. **Execution** holds the proof-of-concept switch,
-  the remote-execution worker images and the verify gate. The switch has its
-  explanation printed beside it: cards get one generic code review instead of
-  three specialists, tests cover the main behaviour, there is no dedicated
-  security review and maintainability findings do not block, while real bugs
-  and vulnerabilities still do. It applies to runs started after the
-  save. **Danger** deletes the project. A tab with unsaved edits shows a dot
-  until Save changes or Discard. In `multi` mode the wizard is admin-only and
-  the settings page is read-only for non-admins.
+  with) and default skills. **Models** holds the project's model rows (below).
+  **Execution** holds the proof-of-concept switch, the remote-execution worker
+  images and the verify gate. The switch has its explanation printed beside
+  it: cards get one generic code review instead of three specialists, tests
+  cover the main behaviour, there is no dedicated security review and
+  maintainability findings do not block, while real bugs and vulnerabilities
+  still do. It applies to runs started after the save. **Danger** deletes the
+  project. A tab with unsaved edits shows a dot until Save changes or Discard.
+  In `multi` mode the wizard is admin-only and the settings page is read-only
+  for non-admins.
+- **Models tab.** Per LLM channel the agent backend can run on, which models
+  run this project's cards, role by role
+  (`GET /api/projects/{project}/model-rows`). With two channels a switch picks
+  the one shown: it opens on the active LLM channel, a channel with unsaved
+  project edits carries a dot, and a note names the active channel. One
+  channel shows no switch. On the endpoint channel, entries are flagged as on
+  the [Model selection](#model-selection) page while the gateway's model list
+  is loaded; the blacklist reasons come from that list, so while it cannot be
+  loaded nothing is flagged.
+  - **Inherited role.** A role without a project row shows the global row it
+    uses, read-only (no grip, remove or add), in a dashed frame with an
+    `inherited from global` chip. On Claude Code the global row's effort has
+    its own line. With no global row the panel names what runs instead: the
+    channel default, or the agent's own default model. **Override for this
+    project** copies the global row, models and effort, into a project row as
+    an unsaved edit, and focus moves to the button that takes it back. With no
+    global row the project row starts empty and its picker opens, with focus
+    in its search field; on the endpoint channel, while the gateway's model
+    list is not loaded, no picker opens and focus goes to **Remove project
+    row**.
+  - **Project row.** A role with a project row carries a `project row` chip
+    and shows the row in the Model selection page's row editor: reorder by the
+    grip, remove, add from the picker, at most 20 models, and on Claude Code
+    the effort select and the one-model orchestrator slot. A blacklisted model
+    cannot be added. A line names what the row replaces: the global row, else
+    the channel default, else the agent's own default model. **Use the global
+    row** (**Remove project row** when there is no global row) drops the
+    project row from the draft, and focus moves to **Override for this
+    project**. Taking the project row away (**Use the global row**, **Remove
+    project row**, or Discard of an unsaved override) or switching the channel
+    abandons a keyboard move still lifted in it: the next Space, Enter, Tab or
+    Escape is used up, and until then the arrow keys stay captured. An emptied
+    project row says what saving it does: a row needs a model, so it is
+    removed, and the role falls back as a role without one does, to the global
+    row, else the channel default, else the agent's own default model.
+  - **Saving.** Models edits join Save changes and Discard: the save sends
+    `PUT /api/projects/{project}/model-rows` first, carrying both channels'
+    rows, and only then the project's other changes; a refused rows save shows
+    the server's details and saves nothing else. Edits made while the save
+    runs stay unsaved when it answers, unless they end at the rows it sent.
+  - The rows live in this instance's `ops.db`, not in `.board.yaml`: on a
+    shared board each instance keeps its own (see
+    [shared boards](shared-boards.md#model-rows)). When the rows cannot be
+    loaded the tab says so, and the other tabs work as before. Read-only
+    viewers can switch the channel but not edit.
 - A proof-of-concept project shows a small POC label next to its name in the
   sidebar; its tooltip gives the short form of the same explanation.
 

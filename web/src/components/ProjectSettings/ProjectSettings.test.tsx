@@ -1,6 +1,18 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
-import type { CredentialInfo, ProjectConfig } from '../../types';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { ReactElement } from 'react';
+import { render, screen, waitFor, fireEvent, act, within } from '@testing-library/react';
+import { resetChannelModelsCacheForTests } from '../../hooks/useChannelModels';
+import type { ChannelDrafts } from '../ModelRows/useChannelDrafts';
+import type {
+  ChannelModel,
+  ChannelModelList,
+  CredentialInfo,
+  LLMChannelView,
+  ModelRowScope,
+  ProjectConfig,
+  ProjectModelRowsInput,
+  ProjectModelRowsResponse,
+} from '../../types';
 import { ProjectSettings } from './ProjectSettings';
 
 // Mirrors GitHubCredentialSection.test.tsx's vi.hoisted + vi.mock convention
@@ -13,9 +25,33 @@ const mocks = vi.hoisted(() => ({
   adminListCredentials: vi.fn(),
   getTaskSkills: vi.fn(),
   getBackendImages: vi.fn(),
+  getProjectModelRows: vi.fn(),
+  putProjectModelRows: vi.fn(),
+  getChannelModels: vi.fn(),
   useOptionalAuth: vi.fn(),
   useTheme: vi.fn(),
 }));
+
+const llmChannel = vi.hoisted(() => ({ view: null as LLMChannelView | null }));
+
+// Tests can edit through the page's own model rows drafts, as the row editors do.
+const modelDrafts = vi.hoisted(() => ({ current: null as ChannelDrafts | null }));
+
+vi.mock('../../hooks/useLLMChannel', () => ({
+  useLLMChannel: () => ({ view: llmChannel.view, setMode: async () => {}, error: null, clearError: () => {} }),
+}));
+
+vi.mock('../ModelRows/useChannelDrafts', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('../ModelRows/useChannelDrafts')>();
+  return {
+    ...orig,
+    useChannelDrafts: (...args: Parameters<typeof orig.useChannelDrafts>) => {
+      const result = orig.useChannelDrafts(...args);
+      modelDrafts.current = result;
+      return result;
+    },
+  };
+});
 
 vi.mock('../../api/client', async (importOriginal) => {
   const orig = await importOriginal<typeof import('../../api/client')>();
@@ -32,6 +68,9 @@ vi.mock('../../api/client', async (importOriginal) => {
       // calls this on mount - not otherwise relevant to this test file.
       getTaskSkills: mocks.getTaskSkills,
       getBackendImages: mocks.getBackendImages,
+      getProjectModelRows: mocks.getProjectModelRows,
+      putProjectModelRows: mocks.putProjectModelRows,
+      getChannelModels: mocks.getChannelModels,
     },
   };
 });
@@ -64,6 +103,68 @@ function baseConfig(overrides: Partial<ProjectConfig> = {}): ProjectConfig {
   };
 }
 
+function channelView(mode: LLMChannelView['mode']): LLMChannelView {
+  return {
+    mode,
+    switchable: true,
+    endpoint: { type: 'openrouter', label: 'OpenRouter' },
+    claude_code: true,
+    in_flight: { endpoint: { cards: 0, chats: 0, blueprints: 0 }, claude_code: { cards: 0, chats: 0, blueprints: 0 } },
+    exceptions: [],
+    usage: [],
+  };
+}
+
+/** The project overrides the endpoint coder and the Claude Code reviewer; every other role uses the global row. */
+function projectRows(): ModelRowScope {
+  return {
+    endpoint: { coder: { models: ['qwen/qwen3-coder', 'deepseek/deepseek-v4-flash'] } },
+    claude_code: { reviewer: { models: ['opus'] } },
+  };
+}
+
+function modelRowsResponse(overrides: Partial<ProjectModelRowsResponse> = {}): ProjectModelRowsResponse {
+  return {
+    project: projectRows(),
+    global: {
+      endpoint: {
+        orchestrator: { models: ['anthropic/claude-sonnet-5.5', 'openai/gpt-5.5'] },
+        coder: { models: ['deepseek/deepseek-v4-flash', 'z-ai/glm-5.3'] },
+        reviewer: { models: ['openai/gpt-5.5'] },
+      },
+      claude_code: { orchestrator: { models: ['opus'], effort: 'high' } },
+    },
+    defaults: { endpoint: { model: 'deepseek/deepseek-v4-flash' }, claude_code: { model: 'claude-sonnet-5-5', effort: '' } },
+    channels: ['endpoint', 'claude_code'],
+    ...overrides,
+  };
+}
+
+/** The PUT's answer: what the server keeps of the body, beside the same global rows. */
+function savedAnswer(body: ProjectModelRowsInput): ProjectModelRowsResponse {
+  return modelRowsResponse({ project: { endpoint: body.endpoint ?? {}, claude_code: body.claude_code ?? {} } });
+}
+
+function listed(id: string, extra: Partial<ChannelModel> = {}): ChannelModel {
+  return { id, max_tokens: 1_000_000, prompt_price_per_tok: 1e-6, completion_price_per_tok: 2e-6, priced: true, ...extra };
+}
+
+function endpointList(): ChannelModelList {
+  return {
+    source: 'openrouter',
+    channel: 'endpoint',
+    available: true,
+    models: [
+      listed('anthropic/claude-sonnet-5.5'),
+      listed('deepseek/deepseek-v4-flash'),
+      listed('moonshotai/kimi-k3', { blacklisted: true, blacklist_reason: 'tool calls failed to parse' }),
+      listed('openai/gpt-5.5'),
+      listed('qwen/qwen3-coder'),
+      listed('z-ai/glm-5.3'),
+    ],
+  };
+}
+
 function credential(overrides: Partial<CredentialInfo> = {}): CredentialInfo {
   return {
     name: 'acme-pat',
@@ -92,6 +193,12 @@ beforeEach(() => {
   mocks.getBackendImages.mockResolvedValue({ ok: true, images: [] });
   mocks.useTheme.mockReturnValue({ chatEnabled: true, taskBackend: 'agent' });
   mocks.deleteProject.mockResolvedValue(undefined);
+  mocks.getProjectModelRows.mockResolvedValue(modelRowsResponse());
+  mocks.putProjectModelRows.mockImplementation(async (_project: string, body: ProjectModelRowsInput) => savedAnswer(body));
+  mocks.getChannelModels.mockResolvedValue(endpointList());
+  llmChannel.view = channelView('endpoint');
+  modelDrafts.current = null;
+  resetChannelModelsCacheForTests();
 });
 
 async function renderSettings(props: { onDeleted?: () => void } = {}) {
@@ -365,6 +472,30 @@ describe('ProjectSettings - handleSave payload construction for remote_execution
   });
 });
 
+describe('ProjectSettings - remote_execution edited while a save runs', () => {
+  it('stays unsaved when the images changed after the save sent them', async () => {
+    mocks.getProject.mockResolvedValue(baseConfig());
+    mocks.getBackendImages.mockResolvedValue({ ok: true, images: [{ tags: ['ghcr.io/org/worker:a'] }, { tags: ['ghcr.io/org/worker:b'] }] });
+    let resolve!: (v: ProjectConfig) => void;
+    mocks.updateProject.mockReturnValueOnce(new Promise<ProjectConfig>((r) => { resolve = r; }));
+    await renderSettings();
+    openTab(/execution/i);
+    const imageSelect = await screen.findByLabelText(/agent worker image/i);
+    fireEvent.change(imageSelect, { target: { value: 'ghcr.io/org/worker:a' } });
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(mocks.updateProject).toHaveBeenCalledOnce());
+
+    fireEvent.change(imageSelect, { target: { value: 'ghcr.io/org/worker:b' } });
+    await act(async () => { resolve(baseConfig({ remote_execution: { worker_image: 'ghcr.io/org/worker:a' } })); });
+
+    expect(screen.getByRole('tab', { name: /^Execution/ }).querySelector('.ps-tab-dot')).not.toBeNull();
+    mocks.updateProject.mockResolvedValue(baseConfig({ remote_execution: { worker_image: 'ghcr.io/org/worker:b' } }));
+    fireEvent.click(screen.getByRole('button', { name: /save/i }));
+    await waitFor(() => expect(mocks.updateProject).toHaveBeenCalledTimes(2));
+    expect(mocks.updateProject.mock.calls[1][1].remote_execution).toEqual({ worker_image: 'ghcr.io/org/worker:b', chat_worker_image: '' });
+  });
+});
+
 describe('ProjectSettings - handleSave payload construction for verify', () => {
   it('untouched: saving an unrelated field omits verify from the PUT body', async () => {
     mocks.getProject.mockResolvedValue(baseConfig({ verify: { command: 'make test' } }));
@@ -502,7 +633,6 @@ describe('ProjectSettings - handleSave payload construction for card_defaults', 
     const [, body] = mocks.updateProject.mock.calls[0];
     expect(body.card_defaults).toEqual({
       autonomous: true,
-      max_capability: false,
       mob_participants: 3,
       mob_phases: ['review'],
       create_pr: true,
@@ -527,7 +657,6 @@ describe('ProjectSettings - handleSave payload construction for card_defaults', 
     const [, body] = mocks.updateProject.mock.calls[0];
     expect(body.card_defaults).toEqual({
       autonomous: false,
-      max_capability: false,
       mob_participants: 0,
       create_pr: true,
       await_ci: false,
@@ -547,13 +676,13 @@ describe('ProjectSettings - handleSave payload construction for card_defaults', 
 });
 
 describe('ProjectSettings - rail tabs, header and dirty state', () => {
-  it('renders five tabs with Source active and only its panel visible', async () => {
+  it('renders six tabs with Source active and only its panel visible', async () => {
     mocks.getProject.mockResolvedValue(baseConfig());
     await renderSettings();
 
     const tabs = screen.getAllByRole('tab');
-    expect(tabs).toHaveLength(5);
-    ['Source', 'Workflow', 'Automation', 'Execution', 'Danger'].forEach((name, i) =>
+    expect(tabs).toHaveLength(6);
+    ['Source', 'Workflow', 'Automation', 'Models', 'Execution', 'Danger'].forEach((name, i) =>
       expect(tabs[i]).toHaveAccessibleName(name),
     );
     expect(screen.getByRole('tab', { name: 'Source' })).toHaveAttribute('aria-selected', 'true');
@@ -957,5 +1086,657 @@ describe('ProjectSettings - proof of concept switch', () => {
     fireEvent.click(screen.getByRole('button', { name: /discard/i }));
     expect(pocToggle()).toBeChecked();
     expect(dirtyTabs()).toHaveLength(0);
+  });
+});
+
+describe('ProjectSettings - Models tab', () => {
+  const ROW_HEIGHT = 40;
+  const SAVED_CLAUDE_CODE = { reviewer: { models: ['opus'] } };
+  const region = (name: string) => screen.getByRole('region', { name });
+  const rowIds = (role: string) => within(region(role)).getAllByRole('listitem').map((li) => li.querySelector('.ms-id')?.textContent);
+  const modelsTab = () => screen.getByRole('tab', { name: /^Models/ });
+  const isModelsDirty = () => modelsTab().querySelector('.ps-tab-dot') !== null;
+  const saveButton = () => screen.getByRole('button', { name: /save changes|saving/i });
+  const channelButton = (name: string) => within(screen.getByRole('group', { name: 'LLM channel' })).getByRole('button', { name: new RegExp(`^${name}`) });
+  const removeButton = (id: string, role: string) => within(region(role)).getByRole('button', { name: `Remove ${id} from ${role}` });
+
+  async function renderModels() {
+    mocks.getProject.mockResolvedValue(baseConfig());
+    mocks.updateProject.mockImplementation(async (_project: string, input: Partial<ProjectConfig>) => baseConfig({ repo: input.repo }));
+    const showToast = vi.fn();
+    const onUpdated = vi.fn();
+    const view = render(<ProjectSettings project="alpha" onUpdated={onUpdated} onDeleted={vi.fn()} showToast={showToast} />);
+    await screen.findByLabelText(/repository url/i);
+    fireEvent.click(modelsTab());
+    await screen.findByRole('region', { name: 'Coder' });
+    // The endpoint list answers last; the Add buttons wait for it.
+    await waitFor(() => expect(mocks.getChannelModels).toHaveBeenCalledWith('endpoint'));
+    await act(async () => {});
+    return { ...view, showToast, onUpdated };
+  }
+
+  function deferred<T>() {
+    let resolve!: (v: T) => void;
+    let reject!: (e: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  it('a role with a project row gets the editor; a role without one shows its global row read-only', async () => {
+    await renderModels();
+
+    expect(region('Coder')).toHaveAttribute('data-scope', 'project');
+    expect(rowIds('Coder')).toEqual(['qwen/qwen3-coder', 'deepseek/deepseek-v4-flash']);
+    expect(region('Coder').querySelectorAll('button.ms-grip')).toHaveLength(2);
+    expect(removeButton('qwen/qwen3-coder', 'Coder')).toBeEnabled();
+    expect(within(region('Coder')).getByRole('button', { name: 'Add a model to Coder' })).toBeEnabled();
+    expect(within(region('Coder')).getByRole('button', { name: 'Use the global Coder row' })).toBeEnabled();
+
+    for (const [role, ids] of [
+      ['Orchestrator', ['anthropic/claude-sonnet-5.5', 'openai/gpt-5.5']],
+      ['Reviewer', ['openai/gpt-5.5']],
+    ] as const) {
+      expect(region(role)).toHaveAttribute('data-scope', 'inherited');
+      expect(rowIds(role)).toEqual(ids);
+      // No grip, no remove and no add: the one button is the override.
+      expect(within(region(role)).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([`Override ${role} for this project`]);
+    }
+
+    // The read-only panels carry the modifier the bottom spacing hangs on.
+    expect(region('Orchestrator')).toHaveClass('ms-role--readonly');
+    expect(region('Coder')).not.toHaveClass('ms-role--readonly');
+    // Role titles sit under the page title (h2) and the Models eyebrow (h3).
+    for (const role of ['Orchestrator', 'Coder', 'Reviewer']) expect(screen.getByRole('heading', { level: 4, name: role })).toBeInTheDocument();
+  });
+
+  it('on Claude Code only a role with a project row has an effort select', async () => {
+    await renderModels();
+    fireEvent.click(channelButton('Claude Code'));
+
+    // The global orchestrator row has an effort, but the project has no row for it.
+    expect(within(region('Orchestrator')).queryByRole('combobox', { name: 'Orchestrator effort' })).not.toBeInTheDocument();
+    expect(within(region('Reviewer')).getByRole('combobox', { name: 'Reviewer effort' })).toBeEnabled();
+  });
+
+  it('a Models-only save sends only the rows PUT, carrying both channels, and moves the baseline', async () => {
+    const { showToast } = await renderModels();
+    fireEvent.click(removeButton('qwen/qwen3-coder', 'Coder'));
+    expect(isModelsDirty()).toBe(true);
+
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith('Project settings saved', 'success'));
+    expect(mocks.putProjectModelRows).toHaveBeenCalledOnce();
+    expect(mocks.putProjectModelRows).toHaveBeenCalledWith('alpha', {
+      endpoint: { coder: { models: ['deepseek/deepseek-v4-flash'] } },
+      claude_code: SAVED_CLAUDE_CODE,
+    });
+    expect(mocks.updateProject).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledOnce();
+    expect(isModelsDirty()).toBe(false);
+    expect(rowIds('Coder')).toEqual(['deepseek/deepseek-v4-flash']);
+    expect(saveButton()).toBeDisabled();
+  });
+
+  it('a save of the Claude Code rows alone still sends the endpoint rows as saved', async () => {
+    await renderModels();
+    fireEvent.click(channelButton('Claude Code'));
+    fireEvent.click(removeButton('opus', 'Reviewer'));
+
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(mocks.putProjectModelRows).toHaveBeenCalledOnce());
+    expect(mocks.putProjectModelRows).toHaveBeenCalledWith('alpha', { endpoint: projectRows().endpoint, claude_code: {} });
+  });
+
+  it('a mixed save sends the rows first, then the project, with one success toast', async () => {
+    const { showToast } = await renderModels();
+    fireEvent.click(removeButton('qwen/qwen3-coder', 'Coder'));
+    fireEvent.click(screen.getByRole('tab', { name: /^Source/ }));
+    fireEvent.change(screen.getByLabelText(/repository url/i), { target: { value: 'git@github.com:org/new.git' } });
+
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(mocks.updateProject).toHaveBeenCalledOnce());
+    expect(mocks.putProjectModelRows).toHaveBeenCalledOnce();
+    expect(mocks.putProjectModelRows.mock.invocationCallOrder[0]).toBeLessThan(mocks.updateProject.mock.invocationCallOrder[0]);
+    expect(mocks.updateProject.mock.calls[0][1]).toHaveProperty('repo', 'git@github.com:org/new.git');
+    await waitFor(() => expect(showToast).toHaveBeenCalledOnce());
+    expect(showToast).toHaveBeenCalledWith('Project settings saved', 'success');
+    expect(dirtyTabs()).toEqual([]);
+  });
+
+  it('a refused rows save shows the details, sends no project PUT and keeps every edit', async () => {
+    mocks.putProjectModelRows.mockRejectedValue({ code: 'VALIDATION_ERROR', error: 'invalid model row', details: 'endpoint: coder row: "x": blacklisted: broken' });
+    const { showToast } = await renderModels();
+    fireEvent.click(removeButton('qwen/qwen3-coder', 'Coder'));
+    fireEvent.click(screen.getByRole('tab', { name: /^Source/ }));
+    fireEvent.change(screen.getByLabelText(/repository url/i), { target: { value: 'git@github.com:org/new.git' } });
+
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith('invalid model row: endpoint: coder row: "x": blacklisted: broken', 'error'));
+    expect(mocks.updateProject).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledOnce();
+    expect(isModelsDirty()).toBe(true);
+    expect(screen.getByRole('tab', { name: /^Source/ }).querySelector('.ps-tab-dot')).not.toBeNull();
+    expect(saveButton()).toBeEnabled();
+  });
+
+  it('Discard resets the Models drafts with the rest of the page', async () => {
+    await renderModels();
+    fireEvent.click(removeButton('qwen/qwen3-coder', 'Coder'));
+    fireEvent.click(channelButton('Claude Code'));
+    fireEvent.click(removeButton('opus', 'Reviewer'));
+    fireEvent.click(channelButton('OpenRouter'));
+
+    fireEvent.click(screen.getByRole('button', { name: /discard/i }));
+
+    expect(rowIds('Coder')).toEqual(['qwen/qwen3-coder', 'deepseek/deepseek-v4-flash']);
+    expect(isModelsDirty()).toBe(false);
+    expect(channelButton('Claude Code')).not.toHaveAccessibleName(/unsaved changes/);
+    expect(saveButton()).toBeDisabled();
+    expect(mocks.putProjectModelRows).not.toHaveBeenCalled();
+  });
+
+  it('the channel switch opens on the active channel and marks each channel with unsaved project edits', async () => {
+    llmChannel.view = channelView('claude_code');
+    await renderModels();
+    expect(channelButton('Claude Code')).toHaveAttribute('aria-pressed', 'true');
+    expect(channelButton('OpenRouter')).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('region', { name: 'Reviewer' }).getAttribute('data-channel')).toBe('claude_code');
+
+    fireEvent.click(channelButton('OpenRouter'));
+    expect(channelButton('OpenRouter')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(removeButton('qwen/qwen3-coder', 'Coder'));
+
+    expect(channelButton('OpenRouter')).toHaveAccessibleName(/unsaved changes/);
+    expect(channelButton('OpenRouter').querySelector('.ps-tab-dot')).not.toBeNull();
+    expect(channelButton('Claude Code')).not.toHaveAccessibleName(/unsaved changes/);
+    expect(channelButton('Claude Code').querySelector('.ps-tab-dot')).toBeNull();
+  });
+
+  it('has no channel switch when the rows list one channel', async () => {
+    mocks.getProjectModelRows.mockResolvedValue(modelRowsResponse({ channels: ['endpoint'] }));
+    llmChannel.view = channelView('claude_code');
+    await renderModels();
+
+    expect(screen.queryByRole('group', { name: 'LLM channel' })).not.toBeInTheDocument();
+    // A lone channel is the active one whatever the mode, so it is the one shown.
+    expect(region('Coder').getAttribute('data-channel')).toBe('endpoint');
+  });
+
+  it('a blacklisted model from the endpoint list is flagged and cannot be added to a project row', async () => {
+    mocks.getProjectModelRows.mockResolvedValue(
+      modelRowsResponse({ project: { endpoint: { coder: { models: ['qwen/qwen3-coder', 'moonshotai/kimi-k3'] } }, claude_code: {} } }),
+    );
+    await renderModels();
+    const flagged = within(region('Coder')).getAllByRole('listitem')[1];
+    expect(flagged).toHaveClass('ms-row--flag-bl');
+    fireEvent.click(removeButton('moonshotai/kimi-k3', 'Coder'));
+
+    fireEvent.click(within(region('Coder')).getByRole('button', { name: 'Add a model to Coder' }));
+    const input = screen.getByRole('combobox', { name: 'Search models' });
+    fireEvent.change(input, { target: { value: 'moonshotai/kimi-k3' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(document.getElementById(input.getAttribute('aria-activedescendant') ?? '')).toHaveAttribute('aria-disabled', 'true');
+    expect(rowIds('Coder')).toEqual(['qwen/qwen3-coder']);
+  });
+
+  it('a failed rows load shows in the Models tab only and leaves the rest of the page working', async () => {
+    mocks.getProjectModelRows.mockRejectedValue({ code: 'INTERNAL_ERROR', error: 'failed to read model rows' });
+    mocks.getProject.mockResolvedValue(baseConfig());
+    mocks.updateProject.mockResolvedValue(baseConfig({ repo: 'git@github.com:org/new.git' }));
+    const showToast = vi.fn();
+    render(<ProjectSettings project="alpha" onUpdated={vi.fn()} onDeleted={vi.fn()} showToast={showToast} />);
+    await screen.findByLabelText(/repository url/i);
+
+    fireEvent.click(modelsTab());
+    expect(await within(screen.getByRole('tabpanel', { name: /^Models/ })).findByRole('alert')).toHaveTextContent('failed to read model rows');
+    expect(screen.queryByRole('region', { name: 'Coder' })).not.toBeInTheDocument();
+    expect(isModelsDirty()).toBe(false);
+
+    fireEvent.click(screen.getByRole('tab', { name: /^Source/ }));
+    fireEvent.change(screen.getByLabelText(/repository url/i), { target: { value: 'git@github.com:org/new.git' } });
+    fireEvent.click(saveButton());
+
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith('Project settings saved', 'success'));
+    expect(mocks.updateProject).toHaveBeenCalledOnce();
+    expect(mocks.putProjectModelRows).not.toHaveBeenCalled();
+  });
+
+  it('switching project drops the Models drafts and loads the new project rows', async () => {
+    const { rerender } = await renderModels();
+    fireEvent.click(removeButton('qwen/qwen3-coder', 'Coder'));
+    expect(isModelsDirty()).toBe(true);
+
+    rerender(<ProjectSettings project="beta" onUpdated={vi.fn()} onDeleted={vi.fn()} showToast={vi.fn()} />);
+    await waitFor(() => expect(mocks.getProjectModelRows).toHaveBeenCalledWith('beta'));
+    await screen.findByLabelText(/repository url/i);
+    fireEvent.click(modelsTab());
+    await screen.findByRole('region', { name: 'Coder' });
+
+    expect(isModelsDirty()).toBe(false);
+    expect(rowIds('Coder')).toEqual(['qwen/qwen3-coder', 'deepseek/deepseek-v4-flash']);
+  });
+
+  it("a rows answer that arrives after a project switch never becomes the new project's rows", async () => {
+    const put = deferred<ProjectModelRowsResponse>();
+    mocks.putProjectModelRows.mockReturnValue(put.promise);
+    mocks.getProjectModelRows.mockImplementation(async (p: string) =>
+      p === 'beta' ? modelRowsResponse({ project: { endpoint: { coder: { models: ['z-ai/glm-5.3'] } }, claude_code: {} } }) : modelRowsResponse(),
+    );
+    const { rerender } = await renderModels();
+    fireEvent.click(removeButton('qwen/qwen3-coder', 'Coder'));
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(mocks.putProjectModelRows).toHaveBeenCalledOnce());
+
+    rerender(<ProjectSettings project="beta" onUpdated={vi.fn()} onDeleted={vi.fn()} showToast={vi.fn()} />);
+    await screen.findByLabelText(/repository url/i);
+    fireEvent.click(modelsTab());
+    await waitFor(() => expect(rowIds('Coder')).toEqual(['z-ai/glm-5.3']));
+    await act(async () => {
+      put.resolve(savedAnswer({ endpoint: { coder: { models: ['deepseek/deepseek-v4-flash'] } }, claude_code: SAVED_CLAUDE_CODE }));
+    });
+
+    expect(rowIds('Coder')).toEqual(['z-ai/glm-5.3']);
+    expect(isModelsDirty()).toBe(false);
+  });
+
+  describe('a save that outlives a switch to another project', () => {
+    const projectConfig = (p: string) => baseConfig({ name: p, display_name: p, repo: `git@github.com:org/${p}.git` });
+
+    async function editAndSave() {
+      const view = await renderModels();
+      fireEvent.click(screen.getByRole('tab', { name: /^Source/ }));
+      fireEvent.change(screen.getByLabelText(/repository url/i), { target: { value: 'git@github.com:org/new.git' } });
+      return view;
+    }
+
+    async function switchToBeta(rerender: (ui: ReactElement) => void, onUpdated: () => void, showToast: () => void) {
+      mocks.getProject.mockImplementation(async (p: string) => projectConfig(p));
+      rerender(<ProjectSettings project="beta" onUpdated={onUpdated} onDeleted={vi.fn()} showToast={showToast} />);
+      expect(await screen.findByLabelText(/repository url/i)).toHaveValue('git@github.com:org/beta.git');
+    }
+
+    it("still sends the old project's PUT once its rows PUT answers, and lets nothing of it reach the new page", async () => {
+      const put = deferred<ProjectModelRowsResponse>();
+      mocks.putProjectModelRows.mockReturnValue(put.promise);
+      const { rerender, onUpdated, showToast } = await editAndSave();
+      fireEvent.click(modelsTab());
+      fireEvent.click(removeButton('qwen/qwen3-coder', 'Coder'));
+      fireEvent.click(saveButton());
+      await waitFor(() => expect(mocks.putProjectModelRows).toHaveBeenCalledOnce());
+
+      await switchToBeta(rerender, onUpdated, showToast);
+      await act(async () => {
+        put.resolve(savedAnswer({ endpoint: { coder: { models: ['deepseek/deepseek-v4-flash'] } }, claude_code: SAVED_CLAUDE_CODE }));
+      });
+
+      await waitFor(() => expect(mocks.updateProject).toHaveBeenCalledOnce());
+      expect(mocks.updateProject.mock.calls[0][0]).toBe('alpha');
+      expect(mocks.updateProject.mock.calls[0][1]).toHaveProperty('repo', 'git@github.com:org/new.git');
+      await act(async () => {});
+      expect(showToast).not.toHaveBeenCalled();
+      expect(onUpdated).not.toHaveBeenCalled();
+      expect(screen.getByLabelText(/repository url/i)).toHaveValue('git@github.com:org/beta.git');
+      expect(dirtyTabs()).toEqual([]);
+    });
+
+    it("keeps the old project's saved config off the new page", async () => {
+      const update = deferred<ProjectConfig>();
+      const { rerender, onUpdated, showToast } = await editAndSave();
+      mocks.updateProject.mockReturnValue(update.promise);
+      fireEvent.click(saveButton());
+      await waitFor(() => expect(mocks.updateProject).toHaveBeenCalledOnce());
+
+      await switchToBeta(rerender, onUpdated, showToast);
+      await act(async () => {
+        update.resolve(baseConfig({ repo: 'git@github.com:org/new.git' }));
+      });
+
+      expect(showToast).not.toHaveBeenCalled();
+      expect(onUpdated).not.toHaveBeenCalled();
+      expect(screen.getByLabelText(/repository url/i)).toHaveValue('git@github.com:org/beta.git');
+      expect(dirtyTabs()).toEqual([]);
+    });
+  });
+
+  it.each([
+    ['ends at the saved rows', ['qwen/qwen3-coder', 'deepseek/deepseek-v4-flash'], true],
+    ['ends somewhere else', ['deepseek/deepseek-v4-flash', 'z-ai/glm-5.3'], true],
+    ['ends at the rows sent', ['deepseek/deepseek-v4-flash'], false],
+  ])('an edit made while the rows PUT is held open, which %s, is kept and dirties the tab when it differs from the answer', async (_case, edited, dirtyAfter) => {
+    const put = deferred<ProjectModelRowsResponse>();
+    mocks.putProjectModelRows.mockReturnValue(put.promise);
+    const { showToast } = await renderModels();
+    fireEvent.click(removeButton('qwen/qwen3-coder', 'Coder'));
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(mocks.putProjectModelRows).toHaveBeenCalledOnce());
+
+    act(() => modelDrafts.current!.setModels('endpoint', 'coder', ['z-ai/glm-5.3']));
+    act(() => modelDrafts.current!.setModels('endpoint', 'coder', edited));
+    await act(async () => {
+      put.resolve(savedAnswer({ endpoint: { coder: { models: ['deepseek/deepseek-v4-flash'] } }, claude_code: SAVED_CLAUDE_CODE }));
+    });
+
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith('Project settings saved', 'success'));
+    expect(rowIds('Coder')).toEqual(edited);
+    expect(isModelsDirty()).toBe(dirtyAfter);
+    expect(channelButton('OpenRouter').querySelector('.ps-tab-dot') !== null).toBe(dirtyAfter);
+    expect(saveButton()).toHaveProperty('disabled', !dirtyAfter);
+    expect(mocks.updateProject).not.toHaveBeenCalled();
+  });
+
+  describe('inherited and overridden roles', () => {
+    const overrideButton = (role: string) => within(region(role)).getByRole('button', { name: `Override ${role} for this project` });
+    const useGlobalButton = (role: string) => within(region(role)).getByRole('button', { name: `Use the global ${role} row` });
+    const removeRowButton = (role: string) => within(region(role)).getByRole('button', { name: `Remove the project ${role} row` });
+
+    it('Override copies the global row, models and effort, dirties the tab and moves focus to Use the global row', async () => {
+      await renderModels();
+      fireEvent.click(channelButton('Claude Code'));
+      expect(region('Orchestrator').querySelector('.ms-effort-line')).toHaveTextContent(/high/);
+
+      fireEvent.click(overrideButton('Orchestrator'));
+
+      expect(modelDrafts.current!.rowsFor('claude_code').orchestrator).toEqual({ models: ['opus'], effort: 'high' });
+      expect(region('Orchestrator')).toHaveAttribute('data-scope', 'project');
+      expect(region('Orchestrator').querySelector('.ms-effort-line')).toBeNull();
+      expect(within(region('Orchestrator')).getByRole('combobox', { name: 'Orchestrator effort' })).toHaveValue('high');
+      expect(useGlobalButton('Orchestrator')).toHaveFocus();
+      expect(isModelsDirty()).toBe(true);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.getByTestId('ms-live').textContent).not.toBe('');
+
+      // Still the one-model slot at project scope: a pick replaces the model and keeps the row's effort.
+      fireEvent.click(within(region('Orchestrator')).getByRole('button', { name: 'Change the Orchestrator model' }));
+      const input = screen.getByRole('combobox', { name: 'Search models' });
+      fireEvent.change(input, { target: { value: 'sonnet' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(modelDrafts.current!.rowsFor('claude_code').orchestrator).toEqual({ models: ['sonnet'], effort: 'high' });
+
+      fireEvent.click(saveButton());
+      await waitFor(() => expect(mocks.putProjectModelRows).toHaveBeenCalledOnce());
+      expect(mocks.putProjectModelRows.mock.calls[0][1].claude_code).toEqual({
+        orchestrator: { models: ['sonnet'], effort: 'high' },
+        reviewer: { models: ['opus'] },
+      });
+    });
+
+    it('Use the global row drops the project row from the draft and moves focus to Override', async () => {
+      await renderModels();
+      fireEvent.click(useGlobalButton('Coder'));
+
+      expect(modelDrafts.current!.rowsFor('endpoint').coder).toBeUndefined();
+      expect(region('Coder')).toHaveAttribute('data-scope', 'inherited');
+      expect(rowIds('Coder')).toEqual(['deepseek/deepseek-v4-flash', 'z-ai/glm-5.3']);
+      expect(overrideButton('Coder')).toHaveFocus();
+      expect(isModelsDirty()).toBe(true);
+
+      fireEvent.click(saveButton());
+      await waitFor(() => expect(mocks.putProjectModelRows).toHaveBeenCalledOnce());
+      expect(mocks.putProjectModelRows.mock.calls[0][1].endpoint).toEqual({});
+    });
+
+    it('Override then Use the global row leaves the draft clean', async () => {
+      await renderModels();
+      fireEvent.click(overrideButton('Reviewer'));
+      expect(isModelsDirty()).toBe(true);
+
+      fireEvent.click(useGlobalButton('Reviewer'));
+
+      expect(isModelsDirty()).toBe(false);
+      expect(overrideButton('Reviewer')).toHaveFocus();
+    });
+
+    it('with no global row, Override starts an empty row with its picker open, and the button removes the project row', async () => {
+      await renderModels();
+      fireEvent.click(channelButton('Claude Code'));
+      expect(region('Coder').querySelector('.ms-empty')).not.toBeNull();
+      // No global row, so no global effort to show.
+      expect(region('Coder').querySelector('.ms-effort-line')).toBeNull();
+
+      fireEvent.click(overrideButton('Coder'));
+
+      expect(modelDrafts.current!.rowsFor('claude_code').coder).toEqual({ models: [] });
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole('combobox', { name: 'Search models' })).toHaveFocus());
+      expect(isModelsDirty()).toBe(true);
+
+      fireEvent.click(removeRowButton('Coder'));
+
+      expect(modelDrafts.current!.rowsFor('claude_code').coder).toBeUndefined();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(overrideButton('Coder')).toHaveFocus();
+      expect(isModelsDirty()).toBe(false);
+    });
+
+    it('with no global row and the gateway list still loading, Override opens no picker and focuses Remove project row', async () => {
+      const response = modelRowsResponse();
+      delete response.global.endpoint.reviewer;
+      mocks.getProjectModelRows.mockResolvedValue(response);
+      mocks.getChannelModels.mockReturnValue(new Promise(() => {}));
+      await renderModels();
+
+      fireEvent.click(overrideButton('Reviewer'));
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(removeRowButton('Reviewer')).toHaveFocus();
+      expect(within(region('Reviewer')).getByRole('button', { name: 'Add a model to Reviewer' })).toBeDisabled();
+    });
+
+    it('Use the global row closes the role\'s picker, so the next Override does not reopen it', async () => {
+      await renderModels();
+      fireEvent.click(overrideButton('Reviewer'));
+      fireEvent.click(within(region('Reviewer')).getByRole('button', { name: 'Add a model to Reviewer' }));
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+      fireEvent.click(useGlobalButton('Reviewer'));
+      fireEvent.click(overrideButton('Reviewer'));
+
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(useGlobalButton('Reviewer')).toHaveFocus();
+    });
+
+    it('an emptied project row saves as no row, and the role is inherited once the answer lands', async () => {
+      const { showToast } = await renderModels();
+      fireEvent.click(removeButton('qwen/qwen3-coder', 'Coder'));
+      fireEvent.click(removeButton('deepseek/deepseek-v4-flash', 'Coder'));
+      expect(region('Coder')).toHaveAttribute('data-scope', 'project');
+      expect(region('Coder').querySelector('.ms-empty')).not.toBeNull();
+
+      fireEvent.click(saveButton());
+
+      await waitFor(() => expect(showToast).toHaveBeenCalledWith('Project settings saved', 'success'));
+      expect(mocks.putProjectModelRows).toHaveBeenCalledWith('alpha', { endpoint: {}, claude_code: SAVED_CLAUDE_CODE });
+      expect(region('Coder')).toHaveAttribute('data-scope', 'inherited');
+      expect(rowIds('Coder')).toEqual(['deepseek/deepseek-v4-flash', 'z-ai/glm-5.3']);
+      expect(isModelsDirty()).toBe(false);
+    });
+
+    it('an inherited row flags a blacklisted entry from the endpoint list', async () => {
+      const response = modelRowsResponse();
+      response.global.endpoint.reviewer = { models: ['openai/gpt-5.5', 'moonshotai/kimi-k3'] };
+      mocks.getProjectModelRows.mockResolvedValue(response);
+      await renderModels();
+      await waitFor(() => expect(within(region('Reviewer')).getAllByRole('listitem')[1]).toHaveClass('ms-row--flag-bl'));
+      expect(within(region('Reviewer')).getAllByRole('listitem')[0]).not.toHaveClass('ms-row--flag-bl');
+    });
+  });
+
+  it('a picker open when the view moves the tab to the active channel does not reopen on the way back', async () => {
+    llmChannel.view = null;
+    const { rerender, onUpdated, showToast } = await renderModels();
+    // Two channels and no view yet: the first channel shows, under its fallback name.
+    expect(channelButton('Endpoint')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(within(region('Coder')).getByRole('button', { name: 'Add a model to Coder' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    llmChannel.view = channelView('claude_code');
+    rerender(<ProjectSettings project="alpha" onUpdated={onUpdated} onDeleted={vi.fn()} showToast={showToast} />);
+    expect(channelButton('Claude Code')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(channelButton('OpenRouter'));
+
+    expect(region('Coder')).toHaveAttribute('data-channel', 'endpoint');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  describe('a keyboard move left lifted', () => {
+    // dnd-kit's keyboard sorting reads the rows' rects; jsdom lays nothing out, so rows stack in DOM order.
+    beforeEach(() => {
+      Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+        configurable: true,
+        value(this: HTMLElement) {
+          const parent = this.parentElement;
+          const index = this.matches('li.ms-row') && parent ? [...parent.children].indexOf(this) : -1;
+          const top = index < 0 ? 0 : 40 + index * ROW_HEIGHT;
+          const height = index < 0 ? 0 : ROW_HEIGHT;
+          const width = index < 0 ? 0 : 600;
+          return { x: 0, y: top, top, left: 0, width, height, right: width, bottom: top + height, toJSON: () => ({}) };
+        },
+      });
+    });
+    afterEach(() => {
+      Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect');
+    });
+
+    const grip = (role: string) => within(region(role)).getAllByRole('listitem')[0].querySelector<HTMLButtonElement>('button.ms-grip')!;
+    const key = (code: string, k = code) => fireEvent.keyDown(document.activeElement ?? document.body, { key: k, code });
+    const override = (role: string) => fireEvent.click(within(region(role)).getByRole('button', { name: `Override ${role} for this project` }));
+    const useGlobal = (role: string) => fireEvent.click(within(region(role)).getByRole('button', { name: `Use the global ${role} row` }));
+
+    /** Lifts a role's first entry with Space and moves it down one place, without dropping it. */
+    async function liftAndMove(role: string) {
+      act(() => grip(role).focus());
+      key('Space', ' ');
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      key('ArrowDown');
+    }
+
+    it('drops on Enter while the row stays a project row', async () => {
+      await renderModels();
+      override('Orchestrator');
+      await liftAndMove('Orchestrator');
+      key('Enter');
+      expect(modelDrafts.current!.rowsFor('endpoint').orchestrator?.models).toEqual(['openai/gpt-5.5', 'anthropic/claude-sonnet-5.5']);
+    });
+
+    it.each([
+      ['Use the global row', () => useGlobal('Orchestrator')],
+      ['Discard', () => fireEvent.click(screen.getByRole('button', { name: /discard/i }))],
+    ])('%s on an unsaved override abandons it: the next Enter brings no project row back', async (_action, leave) => {
+      await renderModels();
+      override('Orchestrator');
+      await liftAndMove('Orchestrator');
+
+      leave();
+      key('Enter');
+
+      expect(modelDrafts.current!.rowsFor('endpoint').orchestrator).toBeUndefined();
+      expect(region('Orchestrator')).toHaveAttribute('data-scope', 'inherited');
+      expect(isModelsDirty()).toBe(false);
+    });
+
+    it('Use the global row on a saved project row abandons it: the next Enter does not restore the row', async () => {
+      await renderModels();
+      await liftAndMove('Coder');
+
+      useGlobal('Coder');
+      key('Enter');
+
+      expect(modelDrafts.current!.rowsFor('endpoint').coder).toBeUndefined();
+      expect(region('Coder')).toHaveAttribute('data-scope', 'inherited');
+    });
+
+    it('a channel switch abandons it: the next Enter changes no draft', async () => {
+      await renderModels();
+      await liftAndMove('Coder');
+
+      fireEvent.click(channelButton('Claude Code'));
+      key('Enter');
+
+      expect(modelDrafts.current!.rowsFor('endpoint').coder?.models).toEqual(['qwen/qwen3-coder', 'deepseek/deepseek-v4-flash']);
+      expect(isModelsDirty()).toBe(false);
+    });
+  });
+
+  describe('read-only viewers', () => {
+    // dnd-kit's sorting reads the rows' rects; jsdom lays nothing out, so rows stack in DOM order.
+    beforeEach(() => {
+      mocks.useOptionalAuth.mockReturnValue({ mode: 'multi', user: { username: 'viewer', display_name: 'Viewer', is_admin: false } });
+      Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+        configurable: true,
+        value(this: HTMLElement) {
+          const parent = this.parentElement;
+          const index = this.matches('li.ms-row') && parent ? [...parent.children].indexOf(this) : -1;
+          const top = index < 0 ? 0 : 40 + index * ROW_HEIGHT;
+          const height = index < 0 ? 0 : ROW_HEIGHT;
+          const width = index < 0 ? 0 : 600;
+          return { x: 0, y: top, top, left: 0, width, height, right: width, bottom: top + height, toJSON: () => ({}) };
+        },
+      });
+    });
+    afterEach(() => {
+      Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect');
+    });
+
+    const grip = (i: number) => within(region('Coder')).getAllByRole('listitem')[i].querySelector<HTMLButtonElement>('button.ms-grip')!;
+    const pointer = (clientY: number) => ({ isPrimary: true, button: 0, pointerId: 1, clientX: 10, clientY });
+
+    it('cannot reorder with the keyboard or the pointer', async () => {
+      await renderModels();
+      expect(grip(0)).toBeDisabled();
+
+      fireEvent.keyDown(grip(0), { key: ' ', code: 'Space' });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      fireEvent.keyDown(document.body, { key: 'ArrowDown', code: 'ArrowDown' });
+      fireEvent.keyDown(document.body, { key: ' ', code: 'Space' });
+      expect(grip(0)).not.toHaveAttribute('aria-pressed', 'true');
+      expect(rowIds('Coder')).toEqual(['qwen/qwen3-coder', 'deepseek/deepseek-v4-flash']);
+
+      fireEvent.pointerDown(grip(0), pointer(60));
+      fireEvent.pointerMove(document, pointer(70));
+      await act(async () => {});
+      fireEvent.pointerMove(document, pointer(105));
+      await act(async () => {});
+      fireEvent.pointerUp(document, pointer(105));
+      await act(async () => {});
+
+      expect(rowIds('Coder')).toEqual(['qwen/qwen3-coder', 'deepseek/deepseek-v4-flash']);
+      expect(isModelsDirty()).toBe(false);
+    });
+
+    it('cannot override a role or take a project row back', async () => {
+      await renderModels();
+      const override = within(region('Orchestrator')).getByRole('button', { name: 'Override Orchestrator for this project' });
+      expect(override).toBeDisabled();
+      fireEvent.click(override);
+      expect(region('Orchestrator')).toHaveAttribute('data-scope', 'inherited');
+
+      const useGlobal = within(region('Coder')).getByRole('button', { name: 'Use the global Coder row' });
+      expect(useGlobal).toBeDisabled();
+      fireEvent.click(useGlobal);
+      expect(region('Coder')).toHaveAttribute('data-scope', 'project');
+      expect(isModelsDirty()).toBe(false);
+    });
+
+    it('cannot open a picker or remove a model, but can switch the channel', async () => {
+      await renderModels();
+      const add = within(region('Coder')).getByRole('button', { name: 'Add a model to Coder' });
+      expect(add).toBeDisabled();
+      fireEvent.click(add);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(removeButton('qwen/qwen3-coder', 'Coder')).toBeDisabled();
+
+      expect(channelButton('Claude Code')).toBeEnabled();
+      fireEvent.click(channelButton('Claude Code'));
+      expect(channelButton('Claude Code')).toHaveAttribute('aria-pressed', 'true');
+      expect(region('Reviewer').getAttribute('data-channel')).toBe('claude_code');
+    });
   });
 });

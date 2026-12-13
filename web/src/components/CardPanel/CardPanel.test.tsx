@@ -45,6 +45,8 @@ const useModelCatalogMock = vi.hoisted(() => vi.fn());
 vi.mock('../../hooks/useModelCatalog', () => ({
   useModelCatalog: useModelCatalogMock.mockReturnValue({
     source: 'none',
+    channel: 'endpoint',
+    available: false,
     models: [],
   }),
 }));
@@ -121,18 +123,25 @@ function makeProps(overrides?: Partial<Parameters<typeof CardPanel>[0]>) {
   };
 }
 
+const emptyList = { source: 'none', channel: 'endpoint', available: false, models: [] };
+
 describe('CardPanel - blacklisted model marker in the pin pickers', () => {
-  const catalog = [
-    { id: 'vendor/good-model', max_tokens: 200000 },
-    { id: 'vendor/bad-model', max_tokens: 100000, blacklisted: true },
-  ];
+  const list = {
+    source: 'openrouter',
+    channel: 'endpoint',
+    available: true,
+    models: [
+      { id: 'vendor/good-model', max_tokens: 200000 },
+      { id: 'vendor/bad-model', max_tokens: 100000, blacklisted: true },
+    ],
+  };
 
   beforeEach(() => {
-    useModelCatalogMock.mockReturnValue({ source: 'none', models: [] });
+    useModelCatalogMock.mockReturnValue(emptyList);
   });
 
   it('renders the marker for a flagged pin only', () => {
-    useModelCatalogMock.mockReturnValue({ source: 'openrouter', models: catalog });
+    useModelCatalogMock.mockReturnValue(list);
     render(
       <CardPanel
         {...makeProps({ card: { ...baseCard, model_orchestrator: 'vendor/bad-model' } })}
@@ -142,7 +151,7 @@ describe('CardPanel - blacklisted model marker in the pin pickers', () => {
   });
 
   it('renders no marker for an unflagged pin', () => {
-    useModelCatalogMock.mockReturnValue({ source: 'openrouter', models: catalog });
+    useModelCatalogMock.mockReturnValue(list);
     render(
       <CardPanel
         {...makeProps({ card: { ...baseCard, model_orchestrator: 'vendor/good-model' } })}
@@ -152,7 +161,7 @@ describe('CardPanel - blacklisted model marker in the pin pickers', () => {
   });
 
   it('keeps a blacklisted model selectable via the combobox', () => {
-    useModelCatalogMock.mockReturnValue({ source: 'openrouter', models: catalog });
+    useModelCatalogMock.mockReturnValue(list);
     render(
       <CardPanel
         {...makeProps({ card: { ...baseCard, model_orchestrator: 'vendor/good-model' } })}
@@ -163,6 +172,34 @@ describe('CardPanel - blacklisted model marker in the pin pickers', () => {
     fireEvent.blur(orchestrator);
     expect(orchestrator).toHaveValue('vendor/bad-model');
     expect(screen.getByText('blacklisted')).toBeInTheDocument();
+  });
+});
+
+describe('CardPanel - pins on the Claude Code channel', () => {
+  afterEach(() => {
+    useModelCatalogMock.mockReturnValue(emptyList);
+  });
+
+  it('saves a typed Claude Code ID in its stored form', async () => {
+    useModelCatalogMock.mockReturnValue({
+      source: 'claude_code',
+      channel: 'claude_code',
+      available: true,
+      models: ['opus', 'sonnet', 'haiku', 'fable'].map((id) => ({ id, max_tokens: 1000000, kind: 'alias' })),
+    });
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(<CardPanel {...makeProps({ onSave })} />);
+    const coder = screen.getByLabelText('Coder model pin');
+    fireEvent.focus(coder);
+    fireEvent.change(coder, { target: { value: 'claude-haiku-5.5' } });
+    fireEvent.blur(coder);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    });
+
+    expect(onSave).toHaveBeenCalledOnce();
+    expect(onSave.mock.calls[0][0]).toEqual({ model_coder: 'claude-haiku-5-5' });
   });
 });
 

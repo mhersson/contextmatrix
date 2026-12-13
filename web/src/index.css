@@ -2959,9 +2959,10 @@ textarea {
 }
 
 /* ============================================================
-   Model selection admin page (.ms-*): channel tabs, the per-channel
-   save cluster and the role panels, on the .tl-page shell and the
-   .apd-panel shell. All muted text is --blueprint-quiet-strong.
+   Model rows (.ms-*): the Model selection admin page's channel tabs
+   and per-channel save cluster on the .tl-page shell, and the role
+   panels on the .apd-panel shell, which the project settings Models
+   tab shares. All muted text is --blueprint-quiet-strong.
    ============================================================ */
 .ms-col {
   max-width: 1080px;
@@ -3047,6 +3048,37 @@ textarea {
 }
 .ms-role--cc {
   --ms-cols: var(--ms-grip) 22px minmax(0, 1fr) auto var(--ms-act);
+}
+/* A row shown but not edited here ends with no Add control, so the panel keeps its own bottom space. */
+.ms-role--readonly {
+  padding-bottom: 10px;
+}
+/* A project role on the global row: the page shows through, and the dashed frame and muted edge mark it as not the project's own. */
+.ms-role--inherited {
+  background: transparent;
+  border: 1px dashed var(--bg5);
+  border-left: 3px solid color-mix(in oklab, var(--apd-acc) 40%, var(--bg5));
+}
+.ms-scope-chip {
+  font-size: 10px;
+  padding: 2px 7px;
+}
+.ms-scope-chip--inherited {
+  background: var(--bg2);
+  color: var(--blueprint-quiet-strong);
+  border-color: var(--bg4);
+}
+.ms-scope-chip--project {
+  background: var(--bg-aqua);
+  color: var(--fg);
+  border-color: color-mix(in oklab, var(--aqua) 55%, transparent);
+}
+.ms-effort-line {
+  margin: 0;
+  padding: 0 14px 9px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--blueprint-quiet-strong);
 }
 .ms-role-head {
   display: flex;
@@ -3221,11 +3253,21 @@ textarea {
   outline: 2px solid var(--aqua);
   outline-offset: 1px;
 }
+/* A read-only viewer's grips and remove buttons, dimmed like the disabled Add button and without the hover. */
+.ms-grip:disabled,
+.ms-icon-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  color: var(--blueprint-quiet);
+  background: transparent;
+}
 .ms-row--flag-bl {
-  background: color-mix(in oklab, var(--bg-red) 45%, transparent);
+  --ms-flag-bg: color-mix(in oklab, var(--bg-red) 45%, transparent);
+  background: var(--ms-flag-bg);
 }
 .ms-row--flag-gone {
-  background: color-mix(in oklab, var(--bg-yellow) 55%, transparent);
+  --ms-flag-bg: color-mix(in oklab, var(--bg-yellow) 55%, transparent);
+  background: var(--ms-flag-bg);
 }
 .ms-row--flag-bl:hover {
   background: color-mix(in oklab, var(--bg-red) 60%, transparent);
@@ -3257,6 +3299,13 @@ textarea {
 }
 .ms-flag-line b {
   font-weight: 600;
+}
+/* No hover on an inherited row: a flagged one keeps its resting tint. */
+.ms-role--inherited .ms-id {
+  color: var(--blueprint-quiet-strong);
+}
+.ms-role--inherited .ms-row:hover {
+  background: var(--ms-flag-bg, transparent);
 }
 /* After the flag tints, hover included: the lifted look wins while the pointer drags over the row. */
 .ms-row.is-dragging {
@@ -3494,6 +3543,47 @@ textarea {
 /* Native popups take the select's colour; the levels must not look disabled while the row is unset. */
 .ms-select--unset select option:not([value='']) {
   color: var(--fg);
+}
+
+/* --- project settings Models tab --- */
+/* The panel tokens the admin page takes from .apd-root. */
+.ms-proj {
+  --apd-gap: 12px;
+  --apd-radius: 10px;
+}
+.ms-proj-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 0 0 14px;
+}
+.ms-proj-bar .mk-seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  font-size: 12px;
+  color: var(--fg);
+}
+.ms-proj-bar .mk-seg button[aria-pressed='true'] {
+  color: var(--bg0);
+}
+.ms-proj-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--blueprint-quiet-strong);
+}
+.ms-proj-roles {
+  display: flex;
+  flex-direction: column;
+  gap: var(--apd-gap);
+}
+/* Compound, to win over .ps-hint's margin, which comes later in this file. */
+.ms-proj .ms-proj-foot {
+  margin-top: 14px;
 }
 
 /* Playbook entry node - agent-active card pulses aqua to signal it's the

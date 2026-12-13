@@ -962,11 +962,10 @@ removes every project row. Returns **200 OK** with the `GET` body.
 
 Each row is checked as on `PUT /api/admin/model-rows/{channel}`, and nothing
 is stored when any row is rejected. On `endpoint`, an entry counts as already
-stored when it is in the project's stored row for the same role or, while the
-project has no row for that role, in the global row. An override that starts
-as a copy of the global row therefore saves even when that row holds a
-blacklisted model or one the gateway no longer serves. Once the project has
-its own row for a role, an entry only the global row holds is new to it.
+stored when the project's stored row or the global row for the same role
+holds it; any other entry is new. An override that starts as a copy of the
+global row therefore saves even when that row holds a blacklisted model or one
+the gateway no longer serves.
 
 **Errors:** `404 PROJECT_NOT_FOUND`, `400 BAD_REQUEST` (malformed JSON),
 `422 VALIDATION_ERROR` (an unknown channel key, an unknown role key or a
@@ -1667,7 +1666,7 @@ payload.
 | `version`                                          | always          | Build version; `""` when built without the version ldflag                                          |
 | `auth_mode`                                        | always          | `multi` or `none`                                                                                  |
 | `task_backend`                                     | full only       | `"agent"` when a task backend is configured, else `""`                                             |
-| `favorites`                                        | full, omitempty | Operator-configured preferred model slugs per tier (pin presets)                                   |
+| `favorites`                                        | full, omitempty | Operator-configured preferred model slugs per tier; the web UI does not read them                  |
 | `mob_max_participants`, `mob_default_participants` | full, omitempty | Mirror `mob.max_participants` / `default_participants`                                             |
 | `mob_guest_names`                                  | full, omitempty | Names from the `mob.guests` registry - never URLs or tokens                                        |
 | `knowledge_providers`                              | full, omitempty | Names from `knowledge.providers` - never URLs or tokens                                            |

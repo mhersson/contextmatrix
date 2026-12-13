@@ -1,7 +1,8 @@
 import type { LLMChannel, LLMChannelUsage, LLMChannelView } from '../types';
 
-export function channelLabel(view: LLMChannelView, mode: LLMChannel): string {
-  return mode === 'claude_code' ? 'Claude Code' : view.endpoint?.label ?? 'Endpoint';
+/** A channel's name; the endpoint reads "Endpoint" until the view answers. */
+export function channelLabel(view: LLMChannelView | null, mode: LLMChannel): string {
+  return mode === 'claude_code' ? 'Claude Code' : view?.endpoint?.label ?? 'Endpoint';
 }
 
 /** Tooltip of the static (non-switchable) mode row: why the channel cannot be changed here. */

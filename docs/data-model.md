@@ -718,10 +718,8 @@ not a project default.
 
 ### `max_capability` (optional, bool)
 
-Stored and shown on the card; card triggers do not carry it, so it does not
-steer a run. In the UI the "Maximum capability" checkbox appears only while
-automatic model selection is on, and re-enabling automatic selection clears
-pins but not this flag. What steers a run is in
+Stored on the card; the web UI neither shows nor sends it, and card triggers
+do not carry it, so it does not steer a run. What steers a run is in
 [model selection](model-selection.md#resolution).
 
 ### `autonomous` (optional, bool)
@@ -1138,17 +1136,20 @@ requests off by omission. `mob_guests` and `merge_pr` are never project
 defaults.
 
 Applied by the service at card create for every field the caller left unset:
-the web form pre-fills from it and sends explicit values; MCP `create_card`
-and the GitHub issue importer never set these fields and therefore inherit
-them. Subtasks (cards with a `parent`) never inherit - they start with
-everything off. An explicit value on create, including `false` or `0`,
-always wins; seats and phases resolve as one unit (an explicit
-`mob_participants` carries the caller's `mob_phases`, possibly none).
+the web form pre-fills from it and sends explicit values for every field
+except `max_capability`, which it neither shows nor sends, so a card created
+there inherits that one; MCP `create_card` and the GitHub issue importer never
+set these fields and therefore inherit them. Subtasks (cards with a `parent`)
+never inherit - they start with everything off. An explicit value on create,
+including `false` or `0`, always wins; seats and phases resolve as one unit
+(an explicit `mob_participants` carries the caller's `mob_phases`, possibly
+none).
 
 `PUT /api/projects/{project}` replaces the whole block (omitted preserves) and
 normalizes built-in values away; `mob_participants` / `mob_phases` are checked
 against the server's mob bounds (422 `VALIDATION_ERROR`). Edited in Project
-Settings under "Card defaults".
+Settings under "Card defaults"; a save there writes the block without
+`max_capability`, so a stored `true` is dropped.
 
 ### `poc` (optional, `bool`)
 

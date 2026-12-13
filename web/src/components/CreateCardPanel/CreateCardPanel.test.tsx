@@ -37,6 +37,8 @@ const useModelCatalogMock = vi.hoisted(() => vi.fn());
 vi.mock('../../hooks/useModelCatalog', () => ({
   useModelCatalog: useModelCatalogMock.mockReturnValue({
     source: 'none',
+    channel: 'endpoint',
+    available: false,
     models: [],
   }),
 }));
@@ -89,22 +91,26 @@ function makeProps(overrides?: Partial<Parameters<typeof CreateCardPanel>[0]>) {
   };
 }
 
+const emptyList = { source: 'none', channel: 'endpoint', available: false, models: [] };
+
 describe('CreateCardPanel - blacklisted model marker in the pin pickers', () => {
-  const catalog = [
-    { id: 'vendor/good-model', max_tokens: 200000 },
-    { id: 'vendor/bad-model', max_tokens: 100000, blacklisted: true },
-  ];
+  const list = {
+    source: 'openrouter',
+    channel: 'endpoint',
+    available: true,
+    models: [
+      { id: 'vendor/good-model', max_tokens: 200000 },
+      { id: 'vendor/bad-model', max_tokens: 100000, blacklisted: true },
+    ],
+  };
 
   beforeEach(() => {
-    useModelCatalogMock.mockReturnValue({ source: 'none', models: [] });
+    useModelCatalogMock.mockReturnValue(emptyList);
   });
 
   it('renders the marker for a flagged pin only', () => {
-    useModelCatalogMock.mockReturnValue({ source: 'openrouter', models: catalog });
+    useModelCatalogMock.mockReturnValue(list);
     render(<CreateCardPanel {...makeProps()} />);
-    // Create mode starts with empty pins (automatic selection), so the pin
-    // rows are hidden until the toggle is unchecked.
-    fireEvent.click(screen.getByLabelText('Automatic model selection'));
     const orchestrator = screen.getByLabelText('Orchestrator model pin');
     fireEvent.change(orchestrator, { target: { value: 'vendor/bad-model' } });
     fireEvent.blur(orchestrator);
@@ -113,9 +119,8 @@ describe('CreateCardPanel - blacklisted model marker in the pin pickers', () => 
   });
 
   it('renders no marker for an unflagged pin', () => {
-    useModelCatalogMock.mockReturnValue({ source: 'openrouter', models: catalog });
+    useModelCatalogMock.mockReturnValue(list);
     render(<CreateCardPanel {...makeProps()} />);
-    fireEvent.click(screen.getByLabelText('Automatic model selection'));
     const orchestrator = screen.getByLabelText('Orchestrator model pin');
     fireEvent.change(orchestrator, { target: { value: 'vendor/good-model' } });
     fireEvent.blur(orchestrator);
@@ -123,13 +128,41 @@ describe('CreateCardPanel - blacklisted model marker in the pin pickers', () => 
   });
 
   it('keeps a blacklisted model selectable via the combobox', () => {
-    useModelCatalogMock.mockReturnValue({ source: 'openrouter', models: catalog });
+    useModelCatalogMock.mockReturnValue(list);
     render(<CreateCardPanel {...makeProps()} />);
-    fireEvent.click(screen.getByLabelText('Automatic model selection'));
     const orchestrator = screen.getByLabelText('Orchestrator model pin');
     fireEvent.change(orchestrator, { target: { value: 'vendor/bad-model' } });
     fireEvent.blur(orchestrator);
     expect(orchestrator).toHaveValue('vendor/bad-model');
+  });
+});
+
+describe('CreateCardPanel - pins on the Claude Code channel', () => {
+  afterEach(() => {
+    useModelCatalogMock.mockReturnValue(emptyList);
+  });
+
+  it('creates the card with a typed Claude Code ID in its stored form', async () => {
+    useModelCatalogMock.mockReturnValue({
+      source: 'claude_code',
+      channel: 'claude_code',
+      available: true,
+      models: ['opus', 'sonnet', 'haiku', 'fable'].map((id) => ({ id, max_tokens: 1000000, kind: 'alias' })),
+    });
+    const onCreate = vi.fn().mockResolvedValue(undefined);
+    render(<CreateCardPanel {...makeProps({ onCreate })} />);
+    fireEvent.change(screen.getByPlaceholderText(/Card title/), { target: { value: 'Pinned' } });
+    const coder = screen.getByLabelText('Coder model pin');
+    fireEvent.focus(coder);
+    fireEvent.change(coder, { target: { value: 'claude-sonnet-5.5' } });
+    fireEvent.blur(coder);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Just create' }));
+    });
+
+    const [input] = onCreate.mock.calls[0];
+    expect(input.model_coder).toBe('claude-sonnet-5-5');
   });
 });
 
@@ -339,76 +372,6 @@ describe('CreateCardPanel - Mob at create time', () => {
   });
 });
 
-describe('CreateCardPanel - maximum capability', () => {
-  it('renders the Maximum capability checkbox when automatic model selection is on', () => {
-    render(<CreateCardPanel {...makeProps()} />);
-    expect(screen.getByLabelText('Maximum capability')).toBeInTheDocument();
-    expect(screen.getByText('most capable in tier, ignores cost')).toBeInTheDocument();
-  });
-
-  it('toggling the checkbox updates form state and sends max_capability in the create payload', async () => {
-    const onCreate = vi.fn().mockResolvedValue(undefined);
-    render(<CreateCardPanel {...makeProps({ onCreate })} />);
-
-    fireEvent.change(screen.getByPlaceholderText(/Card title/), { target: { value: 'Max cap card' } });
-
-    // Toggle max capability on
-    fireEvent.click(screen.getByLabelText('Maximum capability'));
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Just create' }));
-    });
-
-    expect(onCreate).toHaveBeenCalledOnce();
-    const [input] = onCreate.mock.calls[0];
-    expect(input).toMatchObject({ title: 'Max cap card', max_capability: true });
-  });
-
-  it('sends an explicit max_capability: false when left unchecked (default)', async () => {
-    const onCreate = vi.fn().mockResolvedValue(undefined);
-    render(<CreateCardPanel {...makeProps({ onCreate })} />);
-
-    fireEvent.change(screen.getByPlaceholderText(/Card title/), { target: { value: 'Default card' } });
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Just create' }));
-    });
-
-    const [input] = onCreate.mock.calls[0];
-    expect(input.max_capability).toBe(false);
-  });
-
-  it('hides the Maximum capability checkbox when model pins are revealed', () => {
-    render(<CreateCardPanel {...makeProps()} />);
-    // Automatic is on by default; uncheck it to reveal pins
-    fireEvent.click(screen.getByLabelText('Automatic model selection'));
-    expect(screen.queryByLabelText('Maximum capability')).not.toBeInTheDocument();
-  });
-
-  it('re-checking automatic model selection clears pins but preserves max_capability', async () => {
-    // Regression guard: max_capability is NOT a pin and must survive
-    // the re-check cycle.
-    const onCreate = vi.fn().mockResolvedValue(undefined);
-    render(<CreateCardPanel {...makeProps({ onCreate })} />);
-
-    fireEvent.change(screen.getByPlaceholderText(/Card title/), { target: { value: 'Preserve card' } });
-
-    // Toggle max capability on
-    fireEvent.click(screen.getByLabelText('Maximum capability'));
-
-    // Uncheck automatic (reveal pins) then re-check automatic (clear pins)
-    fireEvent.click(screen.getByLabelText('Automatic model selection'));
-    fireEvent.click(screen.getByLabelText('Automatic model selection'));
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Just create' }));
-    });
-
-    const [input] = onCreate.mock.calls[0];
-    expect(input.max_capability).toBe(true);
-  });
-});
-
 describe('CreateCardPanel - type templates', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -563,7 +526,6 @@ describe('CreateCardPanel - project card defaults', () => {
     ...config,
     card_defaults: {
       autonomous: true,
-      max_capability: true,
       mob_participants: 3,
       mob_phases: ['review'],
       create_pr: false,
@@ -575,7 +537,6 @@ describe('CreateCardPanel - project card defaults', () => {
     render(<CreateCardPanel {...makeProps({ config: withDefaults })} />);
 
     expect(screen.getByLabelText('Autonomous mode')).toBeChecked();
-    expect(screen.getByLabelText('Maximum capability')).toBeChecked();
     expect(screen.getByLabelText('Mob seats')).toHaveValue('3');
     expect(screen.getByLabelText('Mob phase review')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByLabelText('Create PR')).not.toBeChecked();
@@ -591,7 +552,6 @@ describe('CreateCardPanel - project card defaults', () => {
     await waitFor(() => expect(props.onCreate).toHaveBeenCalled());
     const [input] = vi.mocked(props.onCreate).mock.calls[0];
     expect(input.autonomous).toBe(true);
-    expect(input.max_capability).toBe(true);
     expect(input.mob_participants).toBe(3);
     expect(input.mob_phases).toEqual(['review']);
     expect(input.create_pr).toBe(false);

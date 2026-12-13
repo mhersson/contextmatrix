@@ -111,3 +111,74 @@ describe('ModelCombobox', () => {
     expect(input.parentElement).not.toHaveClass('flex-1');
   });
 });
+
+describe('ModelCombobox - Claude Code channel', () => {
+  const CC_OPTIONS = ['opus', 'sonnet', 'haiku', 'fable', 'claude-opus-5-5'];
+
+  function setupCC(props: Partial<Props> = {}) {
+    return setup({ options: CC_OPTIONS, channel: 'claude_code', ...props });
+  }
+
+  function typeAndBlur(input: HTMLElement, text: string) {
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.blur(input);
+  }
+
+  it('commits a typed alias', () => {
+    const { onChange, input } = setupCC();
+    typeAndBlur(input, 'haiku');
+    expect(onChange).toHaveBeenCalledWith('haiku');
+  });
+
+  it('commits a typed ID in its stored form', () => {
+    const { onChange, input } = setupCC();
+    typeAndBlur(input, 'anthropic/claude-sonnet-5.5');
+    expect(onChange).toHaveBeenCalledWith('claude-sonnet-5-5');
+    expect(input).toHaveValue('claude-sonnet-5-5');
+  });
+
+  it('lists the stored form of a typed ID and commits it on Enter', () => {
+    const { onChange, input } = setupCC();
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'claude-sonnet-5.5' } });
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['claude-sonnet-5-5']);
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onChange).toHaveBeenCalledWith('claude-sonnet-5-5');
+  });
+
+  it.each(['gpt-5', 'claude-', 'claude-Sonnet-5', 'Opus'])('commits nothing for %j and reverts', (text) => {
+    const { onChange, input } = setupCC({ value: 'sonnet' });
+    typeAndBlur(input, text);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(input).toHaveValue('sonnet');
+  });
+
+  it('leaves an untouched stored slug as it is', () => {
+    const { onChange, input } = setupCC({ value: 'anthropic/claude-sonnet-4.5' });
+    fireEvent.focus(input);
+    fireEvent.blur(input);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(input).toHaveValue('anthropic/claude-sonnet-4.5');
+  });
+
+  it('flags a stored value only when it is not a Claude Code model', () => {
+    const { unmount } = render(
+      <ModelCombobox value="claude-opus-4-1" onChange={vi.fn()} options={CC_OPTIONS} channel="claude_code" ariaLabel="Pin" />,
+    );
+    expect(screen.queryByTitle('Not in the model catalog')).not.toBeInTheDocument();
+    unmount();
+    setupCC({ value: 'qwen/qwen3-coder' });
+    expect(screen.getByTitle('Not in the model catalog')).toBeInTheDocument();
+  });
+
+  it('keeps the typed-ID check with an empty list', () => {
+    const { onChange, input } = setupCC({ options: [] });
+    expect(input).toHaveAttribute('role', 'combobox');
+    typeAndBlur(input, 'not a model');
+    expect(onChange).not.toHaveBeenCalled();
+    typeAndBlur(input, 'claude-haiku-5.5');
+    expect(onChange).toHaveBeenCalledWith('claude-haiku-5-5');
+  });
+});

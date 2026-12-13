@@ -796,14 +796,14 @@ func TestProjectModelRows_UnknownProject(t *testing.T) {
 
 // projectValidationStore holds global rows on both channels and rowsProject's
 // own endpoint reviewer and claude_code coder rows. Of the endpoint entries
-// only a/stored is on validationLister's list; bad/stored and bad/project are
-// blacklisted.
+// only a/stored is on validationLister's list; bad/stored, bad/reviewer and
+// bad/project are blacklisted.
 func projectValidationStore() *fakeModelRowsStore {
 	return &fakeModelRowsStore{
 		scope: modelrows.Scope{
 			modelrows.ChannelEndpoint: {
 				modelrows.RoleCoder:    {Models: []string{"a/stored", "bad/stored", "x/retired"}},
-				modelrows.RoleReviewer: {Models: []string{"a/reviewer"}},
+				modelrows.RoleReviewer: {Models: []string{"a/reviewer", "bad/reviewer"}},
 			},
 			modelrows.ChannelClaudeCode: {
 				modelrows.RoleOrchestrator: {Models: []string{"opus"}, Effort: "high"},
@@ -824,7 +824,10 @@ func projectValidationStore() *fakeModelRowsStore {
 
 func projectValidationBlacklist() *stubBlacklistEntries {
 	bl := validationBlacklist()
-	bl.entries = append(bl.entries, sqlite.BlacklistEntry{Slug: "bad/project", Reason: "drops tool results"})
+	bl.entries = append(bl.entries,
+		sqlite.BlacklistEntry{Slug: "bad/project", Reason: "drops tool results"},
+		sqlite.BlacklistEntry{Slug: "bad/reviewer", Reason: "times out"},
+	)
 
 	return bl
 }
@@ -842,55 +845,79 @@ func TestProjectModelRows_PutValidation(t *testing.T) {
 		wantDetails []string
 	}{
 		{
-			name: "a copy of the global row with a blacklisted entry saves",
+			name: "no project row: a copy of the global row with a blacklisted entry saves",
 			body: `{"endpoint":{"coder":{"models":["a/stored","bad/stored"]}}}`,
 			wantScope: modelrows.Scope{modelrows.ChannelEndpoint: {
 				modelrows.RoleCoder: {Models: []string{"a/stored", "bad/stored"}},
 			}},
 		},
 		{
-			name: "a copy of the global row with an entry the gateway no longer serves saves",
+			name: "no project row: a copy of the global row with an entry the gateway no longer serves saves",
 			body: `{"endpoint":{"coder":{"models":["x/retired","a/stored"]}}}`,
 			wantScope: modelrows.Scope{modelrows.ChannelEndpoint: {
 				modelrows.RoleCoder: {Models: []string{"x/retired", "a/stored"}},
 			}},
 		},
 		{
-			name:        "the same blacklisted model as a new entry is refused",
+			name:        "no project row: a new blacklisted entry is refused",
+			body:        `{"endpoint":{"coder":{"models":["a/stored","bad/new"]}}}`,
+			wantDetails: []string{"endpoint", "coder", "bad/new", "parse failures"},
+		},
+		{
+			name:        "no project row: a new unserved entry is refused",
+			body:        `{"endpoint":{"coder":{"models":["a/stored","x/unserved"]}}}`,
+			wantDetails: []string{"endpoint", "coder", "x/unserved"},
+		},
+		{
+			name:        "no row anywhere: a blacklisted model the global row holds for another role is refused",
 			body:        `{"endpoint":{"orchestrator":{"models":["bad/stored"]}}}`,
 			wantDetails: []string{"endpoint", "orchestrator", "bad/stored", "loops on tool calls"},
 		},
 		{
-			name:        "a global-only entry is new once the project has its own row",
-			body:        `{"endpoint":{"reviewer":{"models":["a/project","a/reviewer"]}}}`,
-			wantDetails: []string{"endpoint", "reviewer", "a/reviewer"},
+			name: "project row: a copy of the global row with a blacklisted and an unserved entry saves",
+			body: `{"endpoint":{"reviewer":{"models":["a/reviewer","bad/reviewer"]}}}`,
+			wantScope: modelrows.Scope{modelrows.ChannelEndpoint: {
+				modelrows.RoleReviewer: {Models: []string{"a/reviewer", "bad/reviewer"}},
+			}},
 		},
 		{
-			name: "the project's stored blacklisted entry is kept on a reorder",
+			name: "project row: its own entries and the global row's together save",
+			body: `{"endpoint":{"reviewer":{"models":["bad/reviewer","a/project","a/reviewer","bad/project"]}}}`,
+			wantScope: modelrows.Scope{modelrows.ChannelEndpoint: {
+				modelrows.RoleReviewer: {Models: []string{"bad/reviewer", "a/project", "a/reviewer", "bad/project"}},
+			}},
+		},
+		{
+			name: "project row: its stored blacklisted entry is kept on a reorder",
 			body: `{"endpoint":{"reviewer":{"models":["bad/project","a/project"]}}}`,
 			wantScope: modelrows.Scope{modelrows.ChannelEndpoint: {
 				modelrows.RoleReviewer: {Models: []string{"bad/project", "a/project"}},
 			}},
 		},
 		{
-			name: "a new served entry saves",
+			name: "project row: a new served entry saves",
 			body: `{"endpoint":{"reviewer":{"models":["a/project","a/one"]}}}`,
 			wantScope: modelrows.Scope{modelrows.ChannelEndpoint: {
 				modelrows.RoleReviewer: {Models: []string{"a/project", "a/one"}},
 			}},
 		},
 		{
-			name:        "a new blacklisted entry is refused",
-			body:        `{"endpoint":{"coder":{"models":["a/stored","bad/new"]}}}`,
-			wantDetails: []string{"endpoint", "coder", "bad/new", "parse failures"},
+			name:        "project row: a blacklisted entry in neither row is refused",
+			body:        `{"endpoint":{"reviewer":{"models":["a/reviewer","bad/new"]}}}`,
+			wantDetails: []string{"endpoint", "reviewer", "bad/new", "parse failures"},
 		},
 		{
-			name:        "a new unserved entry is refused",
-			body:        `{"endpoint":{"coder":{"models":["a/stored","x/unserved"]}}}`,
-			wantDetails: []string{"endpoint", "coder", "x/unserved"},
+			name:        "project row: an unserved entry in neither row is refused",
+			body:        `{"endpoint":{"reviewer":{"models":["a/reviewer","x/unserved"]}}}`,
+			wantDetails: []string{"endpoint", "reviewer", "x/unserved"},
 		},
 		{
-			name:   "list down: a copy of the global row saves",
+			name:        "project row: a blacklisted entry the global row holds for another role is refused",
+			body:        `{"endpoint":{"reviewer":{"models":["a/project","bad/stored"]}}}`,
+			wantDetails: []string{"endpoint", "reviewer", "bad/stored", "loops on tool calls"},
+		},
+		{
+			name:   "list down, no project row: a copy of the global row saves",
 			body:   `{"endpoint":{"coder":{"models":["bad/stored","x/retired"]}}}`,
 			lister: listDown,
 			wantScope: modelrows.Scope{modelrows.ChannelEndpoint: {
@@ -898,7 +925,31 @@ func TestProjectModelRows_PutValidation(t *testing.T) {
 			}},
 		},
 		{
-			name:        "list down: a new entry is refused",
+			name:   "list down, project row: a copy of the global row saves",
+			body:   `{"endpoint":{"reviewer":{"models":["a/reviewer","bad/reviewer"]}}}`,
+			lister: listDown,
+			wantScope: modelrows.Scope{modelrows.ChannelEndpoint: {
+				modelrows.RoleReviewer: {Models: []string{"a/reviewer", "bad/reviewer"}},
+			}},
+		},
+		{
+			name:   "list down, project row: a reorder of its row saves",
+			body:   `{"endpoint":{"reviewer":{"models":["bad/project","a/project"]}}}`,
+			lister: listDown,
+			wantScope: modelrows.Scope{modelrows.ChannelEndpoint: {
+				modelrows.RoleReviewer: {Models: []string{"bad/project", "a/project"}},
+			}},
+		},
+		{
+			name:   "list down, project row: a removal from its row saves",
+			body:   `{"endpoint":{"reviewer":{"models":["bad/project"]}}}`,
+			lister: listDown,
+			wantScope: modelrows.Scope{modelrows.ChannelEndpoint: {
+				modelrows.RoleReviewer: {Models: []string{"bad/project"}},
+			}},
+		},
+		{
+			name:        "list down, project row: a new entry is refused",
 			body:        `{"endpoint":{"reviewer":{"models":["a/project","a/one"]}}}`,
 			lister:      listDown,
 			wantDetails: []string{"endpoint", "reviewer", "a/one"},

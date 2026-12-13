@@ -5,8 +5,6 @@ import { ProjectList } from './ProjectList';
 import { BlueprintFields } from './BlueprintFields';
 import { EMPTY_BLUEPRINT_FORM } from './blueprintForm';
 
-vi.mock('../../hooks/useTheme', () => ({ useTheme: () => ({ favorites: null }) }));
-
 const projects = [
   { name: 'alpha', display_name: 'Alpha', repo: 'git@github.com:example/alpha.git' },
   { name: 'beta' },

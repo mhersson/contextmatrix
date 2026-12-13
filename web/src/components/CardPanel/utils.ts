@@ -52,7 +52,6 @@ export function isCardDirty(edited: Card, original: Card): boolean {
     (edited.model_orchestrator ?? '') !== (original.model_orchestrator ?? '') ||
     (edited.model_coder ?? '') !== (original.model_coder ?? '') ||
     (edited.model_reviewer ?? '') !== (original.model_reviewer ?? '') ||
-    (edited.max_capability ?? false) !== (original.max_capability ?? false) ||
     (edited.mob_participants ?? 0) !== (original.mob_participants ?? 0) ||
     !arraysEqual(edited.mob_phases, original.mob_phases) ||
     !arraysEqual(edited.mob_guests, original.mob_guests) ||
@@ -89,9 +88,6 @@ export function buildCardPatch(edited: Card, original: Card): PatchCardInput {
   }
   if ((edited.model_reviewer ?? '') !== (original.model_reviewer ?? '')) {
     updates.model_reviewer = edited.model_reviewer ?? '';
-  }
-  if ((edited.max_capability ?? false) !== (original.max_capability ?? false)) {
-    updates.max_capability = edited.max_capability ?? false;
   }
   if ((edited.mob_participants ?? 0) !== (original.mob_participants ?? 0)) {
     updates.mob_participants = edited.mob_participants ?? 0;

@@ -26,7 +26,6 @@ describe('resolveCardDefaults', () => {
   it('fills every field concretely', () => {
     expect(resolveCardDefaults({ mob_participants: 3, mob_phases: ['review'], await_ci: true })).toEqual({
       autonomous: false,
-      max_capability: false,
       mob_participants: 3,
       mob_phases: ['review'],
       create_pr: true,
@@ -54,7 +53,6 @@ describe('toWireCardDefaults', () => {
   it('sends every field explicitly and drops phases when seats are off', () => {
     expect(toWireCardDefaults({ ...BUILTIN_CARD_DEFAULTS, mob_phases: ['review'] })).toEqual({
       autonomous: false,
-      max_capability: false,
       mob_participants: 0,
       create_pr: true,
       await_ci: false,

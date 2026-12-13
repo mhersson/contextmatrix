@@ -1,8 +1,13 @@
-import { useState, useCallback, useMemo, useEffect, useId } from 'react';
+import { useState, useCallback, useMemo, useEffect, useId, useRef } from 'react';
 import { api, isAPIError } from '../../api/client';
 import { useOptionalAuth } from '../../hooks/useAuth';
 import { useTheme } from '../../hooks/useTheme';
-import type { GitHubImportConfig, ProjectConfig, UpdateProjectInput } from '../../types';
+import { errorMessage } from '../../lib/errors';
+import { rowsToSave, sameProjectRows } from '../../lib/modelRows';
+import { LLM_CHANNELS } from '../../types';
+import type { GitHubImportConfig, ProjectConfig, ProjectModelRowsInput, ProjectModelRowsResponse, UpdateProjectInput } from '../../types';
+import { useChannelDrafts } from '../ModelRows/useChannelDrafts';
+import type { RowsByChannel } from '../ModelRows/useChannelDrafts';
 import { CardDefaultsSection } from './CardDefaultsSection';
 import {
   cardDefaultsKey,
@@ -16,6 +21,7 @@ import { PocSection } from './PocSection';
 import { GitHubCredentialSection } from './GitHubCredentialSection';
 import { KnowledgeSection } from './KnowledgeSection';
 import { GitHubImportSection } from './GitHubImportSection';
+import { ModelsSection } from './ModelsSection';
 import { RepoListSection } from './RepoListSection';
 import { SettingsHeader } from './SettingsHeader';
 import { SettingsSection } from './SettingsSection';
@@ -37,6 +43,25 @@ interface ProjectSettingsProps {
 const emptyGitHub: GitHubImportConfig = { import_issues: false };
 const emptyRemoteExecution: RemoteExecutionConfig = {};
 const emptyVerify: VerifyConfig = {};
+
+/** A failed save as the page's error toast shows it, with the server's details. */
+function saveErrorText(err: unknown): string {
+  if (!isAPIError(err)) return 'Failed to save';
+  return err.details ? `${err.error}: ${err.details}` : err.error;
+}
+
+/** The project's model rows, kept apart from its config: they live in this instance's ops.db, not in .board.yaml. */
+interface ModelRowsLoad {
+  /** The project they belong to, so an answer for a project left behind is dropped. */
+  project: string;
+  response: ProjectModelRowsResponse | null;
+  error: string | null;
+}
+
+/** remote_execution as a save sends it: both images, "" for none. */
+function imagesToSend(value: RemoteExecutionConfig): Required<RemoteExecutionConfig> {
+  return { worker_image: value.worker_image ?? '', chat_worker_image: value.chat_worker_image ?? '' };
+}
 
 function ghToString(gh: GitHubImportConfig | undefined): string {
   return JSON.stringify(gh ?? emptyGitHub);
@@ -102,11 +127,14 @@ export function ProjectSettings({ project, onUpdated, onDeleted, showToast }: Pr
   const [newType, setNewType] = useState('');
   const [newPriority, setNewPriority] = useState('');
   const [github, setGitHub] = useState<GitHubImportConfig>(emptyGitHub);
-  const [remoteExecution, setRemoteExecution] = useState<RemoteExecutionConfig>(emptyRemoteExecution);
-  // Tracks whether the operator interacted with the Remote Execution section
-  // this session - the payload signal for remote_execution: untouched saves
-  // omit the key so the server preserves the stored config.
-  const [remoteExecutionTouched, setRemoteExecutionTouched] = useState(false);
+  // The Remote Execution section's value, and whether the operator interacted
+  // with it this session - the payload signal for remote_execution: untouched
+  // saves omit the key so the server preserves the stored config. One state,
+  // so a save clears the flag only while the value is still the one it sent.
+  const [remoteExecution, setRemoteExecution] = useState<{ value: RemoteExecutionConfig; touched: boolean }>({
+    value: emptyRemoteExecution,
+    touched: false,
+  });
   const [verify, setVerify] = useState<VerifyConfig>(emptyVerify);
   const [cardDefaults, setCardDefaults] = useState<ResolvedCardDefaults>(() => resolveCardDefaults());
   const [defaultSkills, setDefaultSkills] = useState<string[] | null>(null);
@@ -118,13 +146,37 @@ export function ProjectSettings({ project, onUpdated, onDeleted, showToast }: Pr
   const [isDeleting, setIsDeleting] = useState(false);
   const [cardCount, setCardCount] = useState(0);
 
-  // Reset loading/error on project change (render-time pattern).
+  // The project shown now, so a save notices the page moved to another project while a request ran.
+  const projectRef = useRef(project);
+  useEffect(() => {
+    projectRef.current = project;
+  }, [project]);
+
+  const [modelRows, setModelRows] = useState<ModelRowsLoad>({ project, response: null, error: null });
+  // One PUT carries both channels: a channel left out would lose its project rows.
+  const putModelRows = useCallback(
+    async (sent: RowsByChannel) => {
+      const body: ProjectModelRowsInput = {};
+      for (const channel of LLM_CHANNELS) {
+        const rows = sent[channel];
+        if (rows) body[channel] = rowsToSave(channel, rows);
+      }
+      const response = await api.putProjectModelRows(project, body);
+      setModelRows((m) => (m.project === project ? { ...m, response } : m));
+    },
+    [project],
+  );
+  const modelDrafts = useChannelDrafts({ saved: modelRows.response?.project ?? null, same: sameProjectRows, put: putModelRows });
+
+  // Reset loading/error and the model rows on project change (render-time pattern).
   const [prevProject, setPrevProject] = useState(project);
   if (project !== prevProject) {
     setPrevProject(project);
     setLoading(true);
     setError(null);
     setActiveTab('source');
+    setModelRows({ project, response: null, error: null });
+    modelDrafts.reset();
   }
 
   // applyConfig seeds every form field from a (transition-normalized) config.
@@ -139,8 +191,7 @@ export function ProjectSettings({ project, onUpdated, onDeleted, showToast }: Pr
     setNewType('');
     setNewPriority('');
     setGitHub(cfg.github ?? emptyGitHub);
-    setRemoteExecution(cfg.remote_execution ?? emptyRemoteExecution);
-    setRemoteExecutionTouched(false);
+    setRemoteExecution({ value: cfg.remote_execution ?? emptyRemoteExecution, touched: false });
     setVerify(cfg.verify ?? emptyVerify);
     setCardDefaults(resolveCardDefaults(cfg.card_defaults));
     setDefaultSkills(cfg.default_skills ?? null);
@@ -175,6 +226,15 @@ export function ProjectSettings({ project, onUpdated, onDeleted, showToast }: Pr
         setError(isAPIError(err) ? err.error : 'Failed to load project');
         setLoading(false);
       });
+    // Apart from the loads above: the page works without its model rows, and only the Models tab says they failed.
+    api.getProjectModelRows(project).then(
+      (response) => {
+        if (!cancelled) setModelRows({ project, response, error: null });
+      },
+      (err: unknown) => {
+        if (!cancelled) setModelRows({ project, response: null, error: errorMessage(err, 'Failed to load model rows.') });
+      },
+    );
     return () => {
       cancelled = true;
     };
@@ -200,9 +260,10 @@ export function ProjectSettings({ project, onUpdated, onDeleted, showToast }: Pr
       cardDefaults:
         cardDefaultsKey(cardDefaults) !== cardDefaultsKey(resolveCardDefaults(config.card_defaults)),
       skills: JSON.stringify(defaultSkills) !== JSON.stringify(config.default_skills ?? null),
-      images: remoteExecutionTouched,
+      images: remoteExecution.touched,
       verify: verifyToString(verify) !== verifyToString(config.verify),
       poc: poc !== (config.poc ?? false),
+      models: LLM_CHANNELS.some(modelDrafts.isDirty),
     };
   }, [
     config,
@@ -212,7 +273,7 @@ export function ProjectSettings({ project, onUpdated, onDeleted, showToast }: Pr
     priorities,
     transitions,
     github,
-    remoteExecutionTouched,
+    remoteExecution,
     verify,
     defaultSkills,
     githubCredential,
@@ -220,6 +281,7 @@ export function ProjectSettings({ project, onUpdated, onDeleted, showToast }: Pr
     knowledgeScope,
     cardDefaults,
     poc,
+    modelDrafts.isDirty,
   ]);
 
   const isDirty = dirty !== null && Object.values(dirty).some(Boolean);
@@ -234,6 +296,7 @@ export function ProjectSettings({ project, onUpdated, onDeleted, showToast }: Pr
     { key: 'source', label: 'Source', dirty: !!dirty && (dirty.repo || dirty.credential || dirty.import || dirty.knowledge) },
     { key: 'workflow', label: 'Workflow', dirty: !!dirty && (dirty.lists || dirty.transitions) },
     { key: 'automation', label: 'Automation', dirty: !!dirty && (dirty.cardDefaults || dirty.skills) },
+    { key: 'models', label: 'Models', dirty: !!dirty && dirty.models },
     { key: 'execution', label: 'Execution', dirty: !!dirty && (dirty.images || dirty.verify || dirty.poc) },
     { key: 'danger', label: 'Danger', danger: true, dirty: false },
   ];
@@ -241,7 +304,18 @@ export function ProjectSettings({ project, onUpdated, onDeleted, showToast }: Pr
   const handleSave = useCallback(async () => {
     if (!dirty || !isDirty || isSaving) return;
     setIsSaving(true);
+    // The save finishes for its own project; once the page shows another, only its error toasts reach it.
+    const left = () => projectRef.current !== project;
+    const sentImages = dirty.images ? imagesToSend(remoteExecution.value) : null;
     try {
+      // The model rows go first, and a refused save of them sends nothing else.
+      if (dirty.models) {
+        const failed = await modelDrafts.save(LLM_CHANNELS);
+        if (failed) {
+          showToast(saveErrorText(failed.error), 'error');
+          return;
+        }
+      }
       const input: UpdateProjectInput = {
         repo: repo || undefined,
         states,
@@ -274,14 +348,7 @@ export function ProjectSettings({ project, onUpdated, onDeleted, showToast }: Pr
         // section this session; the server merges field-by-field and
         // preserves the stored config when the key is omitted. Both images
         // are always sent as strings ("" clears the override).
-        ...(dirty.images
-          ? {
-              remote_execution: {
-                worker_image: remoteExecution.worker_image ?? '',
-                chat_worker_image: remoteExecution.chat_worker_image ?? '',
-              },
-            }
-          : {}),
+        ...(sentImages ? { remote_execution: sentImages } : {}),
         // Only send verify when it changed from the loaded config. The server
         // replaces the whole struct and normalizes a zero-value object to nil,
         // so clearing every field here clears the project's verify config; an
@@ -307,18 +374,25 @@ export function ProjectSettings({ project, onUpdated, onDeleted, showToast }: Pr
         // omitted key preserves the flag server-side.
         ...(dirty.poc ? { poc } : {}),
       };
-      const updated = await api.updateProject(project, input);
-      setConfig(updated);
-      // The save landed; the section state is now the baseline.
-      setRemoteExecutionTouched(false);
-      onUpdated(updated);
+      // A save of the model rows alone leaves the project PUT nothing to carry.
+      if (Object.entries(dirty).some(([section, changed]) => section !== 'models' && changed)) {
+        const updated = await api.updateProject(project, input);
+        if (left()) return;
+        setConfig(updated);
+        // The save landed: the section state is now the baseline, unless it changed while the save ran.
+        if (sentImages) {
+          setRemoteExecution((r) => {
+            const now = imagesToSend(r.value);
+            return now.worker_image === sentImages.worker_image && now.chat_worker_image === sentImages.chat_worker_image ? { ...r, touched: false } : r;
+          });
+        }
+        onUpdated(updated);
+      }
+      if (left()) return;
       showToast('Project settings saved', 'success');
       focusActiveTab();
     } catch (err) {
-      const errMsg = isAPIError(err)
-        ? (err.details ? `${err.error}: ${err.details}` : err.error)
-        : 'Failed to save';
-      showToast(errMsg, 'error');
+      showToast(saveErrorText(err), 'error');
     } finally {
       setIsSaving(false);
     }
@@ -326,6 +400,7 @@ export function ProjectSettings({ project, onUpdated, onDeleted, showToast }: Pr
     dirty,
     isDirty,
     isSaving,
+    modelDrafts,
     repo,
     states,
     types,
@@ -349,8 +424,9 @@ export function ProjectSettings({ project, onUpdated, onDeleted, showToast }: Pr
 
   const handleDiscard = useCallback(() => {
     if (config) applyConfig(config);
+    LLM_CHANNELS.forEach(modelDrafts.discard);
     focusActiveTab();
-  }, [config, applyConfig, focusActiveTab]);
+  }, [config, applyConfig, modelDrafts.discard, focusActiveTab]);
 
   const handleDelete = useCallback(async () => {
     if (isDeleting) return;
@@ -521,6 +597,8 @@ export function ProjectSettings({ project, onUpdated, onDeleted, showToast }: Pr
             </SettingsSection>
           </>
         );
+      case 'models':
+        return <ModelsSection key={project} rows={modelRows.response} loadError={modelRows.error} drafts={modelDrafts} readOnly={readOnly} />;
       case 'execution':
         return (
           <>
@@ -529,11 +607,8 @@ export function ProjectSettings({ project, onUpdated, onDeleted, showToast }: Pr
             </SettingsSection>
             <SettingsSection title="Remote execution">
               <RemoteExecutionSection
-                value={remoteExecution}
-                onChange={(next) => {
-                  setRemoteExecution(next);
-                  setRemoteExecutionTouched(true);
-                }}
+                value={remoteExecution.value}
+                onChange={(next) => setRemoteExecution({ value: next, touched: true })}
                 readOnly={readOnly}
                 taskBackendConfigured={!!taskBackend}
                 chatEnabled={chatEnabled}
@@ -579,23 +654,24 @@ export function ProjectSettings({ project, onUpdated, onDeleted, showToast }: Pr
           (input/select/button/textarea) - every editable control here is a
           native form element, so this covers them without per-section changes.
           `contents` removes the fieldset's own box so it doesn't affect layout.
-          The tab strip sits outside the fieldset so read-only viewers can
-          still move between tabs.
+          The tab strip sits outside the fieldsets so read-only viewers can
+          still move between tabs. The Models tab disables its own role panels
+          and leaves its channel switch usable.
         */}
-        <fieldset disabled={readOnly} className="contents">
-          {tabs.map((t) => (
-            <div
-              key={t.key}
-              id={settingsPanelId(t.key)}
-              role="tabpanel"
-              tabIndex={0}
-              aria-labelledby={settingsTabId(t.key)}
-              hidden={t.key !== activeTab}
-            >
+        {tabs.map((t) => (
+          <div
+            key={t.key}
+            id={settingsPanelId(t.key)}
+            role="tabpanel"
+            tabIndex={0}
+            aria-labelledby={settingsTabId(t.key)}
+            hidden={t.key !== activeTab}
+          >
+            <fieldset disabled={readOnly && t.key !== 'models'} className="contents">
               {renderTab(t.key)}
-            </div>
-          ))}
-        </fieldset>
+            </fieldset>
+          </div>
+        ))}
       </div>
     </div>
   );

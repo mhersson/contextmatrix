@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { channelDefaultModel, hasNoRows, isSingleModelRow, rowsToSave, sameRows } from './modelRows';
-import type { ModelRowsDefaults } from '../types';
+import { activeChannel, channelDefaultModel, hasNoRows, isSingleModelRow, rowsToSave, sameProjectRows, sameRows, shownChannel } from './modelRows';
+import type { LLMChannelView, ModelRowsDefaults } from '../types';
 
 describe('rowsToSave', () => {
   it('keeps every role with a model, in role order, and drops empty rows', () => {
@@ -29,6 +29,38 @@ describe('sameRows', () => {
     expect(sameRows('claude_code', { coder: { models: ['opus', 'sonnet'] } }, saved)).toBe(false);
     expect(sameRows('claude_code', { coder: { models: ['sonnet', 'opus'], effort: 'max' } }, saved)).toBe(false);
     expect(sameRows('claude_code', { coder: { models: ['sonnet', 'opus'] } }, saved)).toBe(true);
+  });
+});
+
+describe('sameProjectRows', () => {
+  it('tells a role with a project row but no model from a role with no project row', () => {
+    expect(sameProjectRows('endpoint', { coder: { models: [] } }, {})).toBe(false);
+    expect(sameRows('endpoint', { coder: { models: [] } }, {})).toBe(true);
+  });
+
+  it('is true for the same roles saving the same, and false for a reorder', () => {
+    const saved = { coder: { models: ['a/one', 'b/two'] } };
+    expect(sameProjectRows('endpoint', { coder: { models: ['a/one', 'b/two'] } }, saved)).toBe(true);
+    expect(sameProjectRows('endpoint', { coder: { models: ['b/two', 'a/one'] } }, saved)).toBe(false);
+    expect(sameProjectRows('claude_code', { coder: { models: ['sonnet'], effort: 'low' } }, { coder: { models: ['sonnet'] } })).toBe(false);
+  });
+});
+
+describe('activeChannel and shownChannel', () => {
+  const view = (mode: LLMChannelView['mode']) => ({ mode }) as LLMChannelView;
+
+  it('takes a lone channel whatever the mode, else the mode once the view answers', () => {
+    expect(activeChannel(['endpoint'], view('claude_code'))).toBe('endpoint');
+    expect(activeChannel(['endpoint', 'claude_code'], view('claude_code'))).toBe('claude_code');
+    expect(activeChannel(['endpoint', 'claude_code'], null)).toBeNull();
+  });
+
+  it('shows the picked channel, else the active one, else the first listed', () => {
+    expect(shownChannel(['endpoint', 'claude_code'], 'endpoint', 'claude_code')).toBe('endpoint');
+    expect(shownChannel(['endpoint'], 'claude_code', 'endpoint')).toBe('endpoint');
+    expect(shownChannel(['endpoint', 'claude_code'], null, 'claude_code')).toBe('claude_code');
+    expect(shownChannel(['endpoint', 'claude_code'], null, null)).toBe('endpoint');
+    expect(shownChannel([], null, null)).toBeNull();
   });
 });
 

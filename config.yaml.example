@@ -422,8 +422,8 @@ backends: {}
 #    # model_priors:
 #    #   model-b: { coder: 0.91, reviewer: 0.88 }
 #
-#    # Optional per-tier model preferences. The card pin and chat pickers offer
-#    # a tier's bare list as chips; card triggers do not carry them.
+#    # Optional per-tier model preferences. GET /api/app/config reports a
+#    # tier's bare list; no picker offers them and card triggers do not carry them.
 #    # Each tier accepts either a bare list (applies to all roles) or a role map.
 #    # favorites:
 #    #   complex: ["anthropic/claude-opus-4.8"]
@@ -437,11 +437,10 @@ backends: {}
 #    api_key: ""
 #    enabled: false
 #
-#    # Default OpenRouter model slug for new chats and the cold-open fallback.
-#    # REQUIRED when this entry is enabled - contextmatrix-chat has no
-#    # server-side default and CM supplies the model as CM_MODEL. The New
-#    # Chat dialog offers the live OpenRouter catalog (autocomplete +
-#    # favorites) as the model source.
+#    # Default model for new chats on the endpoint channel and the
+#    # cold-open fallback. REQUIRED when this entry is enabled -
+#    # contextmatrix-chat has no server-side default and CM supplies the
+#    # model as CM_MODEL. The New chat dialog seeds its model pick with it.
 #    # Env: CONTEXTMATRIX_BACKEND_CHAT_DEFAULT_MODEL
 #    default_model: "anthropic/claude-sonnet-4"
 #

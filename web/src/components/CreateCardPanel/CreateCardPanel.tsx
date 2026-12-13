@@ -61,8 +61,6 @@ export function CreateCardPanel({ config, cards, onClose, onCreate }: CreateCard
     mobGuestNames,
     mobExecuteCheckpoints,
   } = useTheme();
-  // Card model pins: CM's served catalog (GET /api/models) - the vendor-
-  // screened OpenRouter list or the endpoint list. Agent path only.
   const catalog = useModelCatalog(taskBackend === 'agent');
   const models = catalog.models.map((m) => m.id);
   const blacklistedSlugs = catalog.models
@@ -146,6 +144,7 @@ export function CreateCardPanel({ config, cards, onClose, onCreate }: CreateCard
             modelReviewer={form.modelReviewer}
             onModelPinChange={(field, value) => pinSetters[field](value)}
             models={models}
+            modelChannel={catalog.channel}
             blacklistedSlugs={blacklistedSlugs}
             onAutonomousChange={form.setAutonomous}
             onCreatePRChange={form.setCreatePR}
@@ -155,8 +154,6 @@ export function CreateCardPanel({ config, cards, onClose, onCreate }: CreateCard
             onAwaitCopilotReviewChange={form.setAwaitCopilotReview}
             mergePR={form.mergePR}
             onMergePRChange={form.setMergePR}
-            maxCapability={form.maxCapability}
-            onMaxCapabilityChange={form.setMaxCapability}
             mobParticipants={form.mobParticipants}
             mobMaxParticipants={mobMaxParticipants}
             mobDefaultParticipants={mobDefaultParticipants}

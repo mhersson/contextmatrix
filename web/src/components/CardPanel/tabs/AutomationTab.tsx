@@ -33,23 +33,14 @@ export function AutomationTab({
   automationLockedReason,
 }: AutomationTabProps) {
   const {
-    taskBackend, favorites: favsByTier,
+    taskBackend,
     mobMaxParticipants, mobDefaultParticipants, mobGuestNames, mobExecuteCheckpoints,
   } = useTheme();
-  // Card model pins: CM's served catalog (GET /api/models) - the vendor-
-  // screened OpenRouter list or the endpoint list. Agent path only.
   const catalog = useModelCatalog(taskBackend === 'agent');
   const models = catalog.models.map((m) => m.id);
   const blacklistedSlugs = catalog.models
     .filter((m) => m.blacklisted)
     .map((m) => m.id);
-
-  // Flatten all per-tier All slugs into a single de-duplicated list for the
-  // chip row. Only relevant when taskBackend === 'agent'; the prop is ignored
-  // by AutomationCheckboxes on the worker path.
-  const favorites = favsByTier
-    ? [...new Set(Object.values(favsByTier).flat())]
-    : undefined;
 
   return (
     <div className="bf-auto-wrap">
@@ -65,12 +56,8 @@ export function AutomationTab({
             setEditedCard((prev) => ({ ...prev, [field]: value }))
           }
           models={models}
+          modelChannel={catalog.channel}
           blacklistedSlugs={blacklistedSlugs}
-          favorites={favorites}
-          maxCapability={editedCard.max_capability}
-          onMaxCapabilityChange={(v) =>
-            setEditedCard((prev) => ({ ...prev, max_capability: v }))
-          }
           mobParticipants={editedCard.mob_participants}
           mobMaxParticipants={mobMaxParticipants}
           mobDefaultParticipants={mobDefaultParticipants}

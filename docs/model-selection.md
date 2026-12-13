@@ -21,15 +21,17 @@ alias or ID when it starts on Claude Code (see
 | I want to...                                  | Knob                                                                             | Where                                                                                     |
 | --------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Run a role's models in my order on every card | A global [model row](#model-rows)                                                | The Model selection page, `PUT /api/admin/model-rows/{channel}`                           |
-| Use other models in one project               | A project model row                                                              | `PUT /api/projects/{project}/model-rows`                                                  |
+| Use other models in one project               | A project model row                                                              | Project settings, Models tab; `PUT /api/projects/{project}/model-rows`                    |
 | Force one model for one card                  | A card pin: `model_orchestrator`, `model_coder`, `model_reviewer`                | Card panel, `PATCH` card                                                                  |
 | Set what runs when a role has no row          | The channel default: `backends.agent.default_model`, `claude_code.default_model` | `config.yaml`                                                                             |
-| Set Claude Code's effort for one role         | `effort` on that role's `claude_code` row                                        | The Model selection page (global rows), the model-rows routes                             |
+| Set Claude Code's effort for one role         | `effort` on that role's `claude_code` row                                        | The Model selection page, the project Models tab, the model-rows routes                   |
 | Skip a model in every endpoint row walk       | The [blacklist](#the-blacklist)                                                  | The Model selection page's blacklist panel, `POST /api/admin/model-blacklist`             |
 | Let a blacklisted model run again             | Delist it                                                                        | The Model selection page's blacklist panel, `DELETE /api/admin/model-blacklist/{slug...}` |
 
 The web UI's Model selection page, which edits the global rows and the
-blacklist, is described in [web UI](web-ui.md#model-selection).
+blacklist, is described in [web UI](web-ui.md#model-selection), and the
+project settings Models tab, which edits a project's rows, in
+[web UI](web-ui.md#projects).
 
 ## Who computes what
 
@@ -114,9 +116,10 @@ project. A save stores everything or nothing:
   list and must not be blacklisted; while the list cannot be loaded, no entry
   can be added. An entry the stored row already holds always passes, so a
   reorder or a removal saves while the list is down, and a model blacklisted
-  after it was added stays where it is. A project's first row for a role
-  checks against the global row, so an override that starts as a copy of it
-  saves even when it holds a blacklisted or unserved model.
+  after it was added stays where it is. On a project's row, an entry the
+  global row for the same role holds also passes, so an override that starts
+  as a copy of the global row saves even when that row holds a blacklisted or
+  unserved model.
 
 ### Storage and cleanup
 
@@ -564,7 +567,7 @@ each:
 | `backends.agent.model_allowlist`       | Only the unused candidate set and an unused vendor screen                                                                                                               |
 | `backends.agent.model_priors`          | On the `openai` leg with an Artificial Analysis key, only the unused candidate set                                                                                      |
 | `backends.agent.catalog_quality_floor` | Validated at startup (in `[0, 1)`), logged on the startup line, applied to the unused candidate set                                                                     |
-| `backends.agent.favorites`             | Each tier's bare list reaches `GET /api/app/config` as `favorites`, which the card pin and chat pickers offer as chips; runs never carry them                           |
+| `backends.agent.favorites`             | Each tier's bare list reaches `GET /api/app/config` as `favorites`, which the web UI does not read; runs never carry them                                               |
 | `favorites` in a project `.board.yaml` | Parsed, and merged on a shared board; nothing else reads it                                                                                                             |
 | `llm_endpoint.reasoning_effort`        | Validated at startup, an error unless `llm_endpoint.type` is `openai`; there, with an Artificial Analysis key, it picks the rows the unused candidate set is rated from |
 

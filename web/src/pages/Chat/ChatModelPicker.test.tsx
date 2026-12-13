@@ -3,12 +3,6 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { ChatModelPicker } from './ChatModelPicker';
 import type { ChatModel } from '../../types';
 
-// Mock useTheme (returns the favorites map) so the picker renders without
-// pulling in the theme provider.
-vi.mock('../../hooks/useTheme', () => ({
-  useTheme: () => ({ favorites: { complex: ['anthropic/claude-opus-4'] } }),
-}));
-
 const endpointModels: ChatModel[] = [
   { id: 'claude-sonnet-4-6', label: 'Sonnet 4.6', max_tokens: 1_000_000 },
   { id: 'claude-opus-4-8', label: 'Opus 4.8', max_tokens: 1_000_000 },
@@ -41,29 +35,29 @@ describe('ChatModelPicker', () => {
     expect(screen.getByRole('option', { name: /Opus 4\.8/ })).toBeInTheDocument();
   });
 
-  it('claude_code mode: lists the Claude Code models with no price', () => {
-    const models: ChatModel[] = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'].map((id) => ({
-      id,
-      label: id,
-      max_tokens: 1_000_000,
-    }));
+  it('claude_code mode: lists the four aliases and the configured default, and shows the pick', () => {
+    // GET /api/chats/models on claude_code: the aliases, then claude_code.default_model.
+    const ids = ['opus', 'sonnet', 'haiku', 'fable', 'claude-sonnet-5-5'];
+    const models: ChatModel[] = ids.map((id) => ({ id, label: id, max_tokens: 1_000_000 }));
+    const onChange = vi.fn();
     render(
       <ChatModelPicker
         source="claude_code"
         model="claude-sonnet-5-5"
         defaultModel="claude-sonnet-5-5"
         models={models}
-        onChange={vi.fn()}
+        onChange={onChange}
       />,
     );
+    const select = screen.getByLabelText('Model');
+    expect(select.tagName).toBe('SELECT');
     const options = screen.getAllByRole('option');
-    expect(options.map((o) => (o as HTMLOptionElement).value)).toEqual([
-      'claude-opus-5-5',
-      'claude-sonnet-5-5',
-      'claude-haiku-5-5',
-    ]);
+    expect(options.map((o) => (o as HTMLOptionElement).value)).toEqual(ids);
     for (const o of options) expect(o.textContent).not.toMatch(/\$/);
-    expect(screen.getByLabelText('Model')).toHaveValue('claude-sonnet-5-5');
+    expect(select).toHaveValue('claude-sonnet-5-5');
+
+    fireEvent.change(select, { target: { value: 'opus' } });
+    expect(onChange).toHaveBeenCalledWith('opus');
   });
 
   it('endpoint mode: renders nothing when the model list is empty', () => {
@@ -120,21 +114,6 @@ describe('ChatModelPicker', () => {
 
     fireEvent.change(input, { target: { value: 'deepseek/deepseek-v4' } });
     expect(onChange).toHaveBeenCalledWith('deepseek/deepseek-v4');
-  });
-
-  it('openrouter mode: clicking a favorite chip fills the input', () => {
-    const onChange = vi.fn();
-    render(
-      <ChatModelPicker
-        source="openrouter"
-        model=""
-        defaultModel=""
-        models={[]}
-        onChange={onChange}
-      />,
-    );
-    fireEvent.click(screen.getByRole('button', { name: /anthropic\/claude-opus-4/ }));
-    expect(onChange).toHaveBeenCalledWith('anthropic/claude-opus-4');
   });
 
   it('openrouter mode: marks the selected flagged model with the blacklisted chip, unflagged without', () => {
@@ -216,45 +195,6 @@ describe('ChatModelPicker', () => {
     expect(screen.getByRole('option', { name: /Sonnet 4\.6/ })).not.toHaveTextContent(
       'blacklisted',
     );
-  });
-
-  it('openrouter mode: marks a blacklisted favorite chip and keeps it clickable', () => {
-    const onChange = vi.fn();
-    const { unmount } = render(
-      <ChatModelPicker
-        source="openrouter"
-        model=""
-        defaultModel=""
-        models={flaggedModels}
-        onChange={onChange}
-      />,
-    );
-    // The mocked favorite is not in the flagged set - no marker.
-    expect(
-      screen.getByRole('button', { name: /anthropic\/claude-opus-4/ }),
-    ).not.toHaveTextContent('blacklisted');
-    unmount();
-
-    render(
-      <ChatModelPicker
-        source="openrouter"
-        model=""
-        defaultModel=""
-        models={[
-          {
-            id: 'anthropic/claude-opus-4',
-            label: 'anthropic/claude-opus-4',
-            max_tokens: 200_000,
-            blacklisted: true,
-          },
-        ]}
-        onChange={onChange}
-      />,
-    );
-    const chip = screen.getByRole('button', { name: /anthropic\/claude-opus-4/ });
-    expect(chip).toHaveTextContent('blacklisted');
-    fireEvent.click(chip);
-    expect(onChange).toHaveBeenCalledWith('anthropic/claude-opus-4');
   });
 
   it('openrouter mode: combobox wrapper fills the flex row with flex-1', () => {
