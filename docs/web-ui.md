@@ -470,8 +470,9 @@ once someone has.
   blueprint picks one or more target projects, one of four described modes
   (default, auto, auto + emit, yolo), a Plain language switch, an Unattended switch, a model
   (from the list for the mode new blueprints start in, which can differ from
-  the chat list's, defaulting to the architect's default and kept separate from
-  the chat pick) and
+  the chat list's, defaulting to `backends.architect.default_model`, or to
+  `claude_code.default_model` while new blueprints start on Claude Code, and
+  kept separate from the chat pick) and
   a cost cap preset ($1, $2, $5, $10 or no cap), in that order, and runs on the
   architect backend instead of a chat worker. Plain language asks the person
   only what they want and how it should look and work; the architect makes the

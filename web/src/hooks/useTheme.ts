@@ -72,12 +72,6 @@ interface ThemeContextValue {
   /** Whether Jira is configured (`jira_enabled`); false on the slim pre-login payload. */
   jiraEnabled: boolean;
   /**
-   * Operator-configured favorite model slugs per tier, from `/api/app/config`.
-   * Key = tier name, value = All slugs for that tier. Null when the backend
-   * has no favorites configured.
-   */
-  favorites: Record<string, string[]> | null;
-  /**
    * Mob bounds + guest registry names from `/api/app/config`. Undefined on
    * the slim pre-login payload or on servers older than the mob rollout -
    * consumers apply their own fallback (`?? 5` / `?? 3` / `?? []`).
@@ -124,7 +118,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [chatEnabled, setChatEnabled] = useState(false);
   const [architectEnabled, setArchitectEnabled] = useState(false);
   const [jiraEnabled, setJiraEnabled] = useState(false);
-  const [favorites, setFavorites] = useState<Record<string, string[]> | null>(null);
   const [mobMaxParticipants, setMobMaxParticipants] = useState<number | undefined>(undefined);
   const [mobDefaultParticipants, setMobDefaultParticipants] = useState<number | undefined>(undefined);
   const [mobGuestNames, setMobGuestNames] = useState<string[] | undefined>(undefined);
@@ -168,9 +161,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       if (config.jira_enabled !== undefined) {
         setJiraEnabled(config.jira_enabled);
       }
-      if (config.favorites) {
-        setFavorites(config.favorites);
-      }
       if (config.mob_max_participants !== undefined) {
         setMobMaxParticipants(config.mob_max_participants);
       }
@@ -197,7 +187,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       // swallow errors - leave default everforest palette
     });
     // Refetch after login: the pre-login multi-mode payload is slim
-    // (theme/version/auth_mode only); task_backend and favorites arrive
+    // (theme/version/auth_mode only); task_backend and the rest arrive
     // only on the authenticated fetch.
   }, [user?.username]);
 
@@ -213,12 +203,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<ThemeContextValue>(
     () => ({
-      theme, palette, version, taskBackend, chatEnabled, architectEnabled, jiraEnabled, favorites,
+      theme, palette, version, taskBackend, chatEnabled, architectEnabled, jiraEnabled,
       mobMaxParticipants, mobDefaultParticipants, mobGuestNames, knowledgeProviders, mobExecuteCheckpoints,
       instanceId, sharedBoards, boardsRepos,
       setTheme, setPalette,
     }),
-    [theme, palette, version, taskBackend, chatEnabled, architectEnabled, jiraEnabled, favorites,
+    [theme, palette, version, taskBackend, chatEnabled, architectEnabled, jiraEnabled,
       mobMaxParticipants, mobDefaultParticipants, mobGuestNames, knowledgeProviders, mobExecuteCheckpoints,
       instanceId, sharedBoards, boardsRepos,
       setTheme, setPalette],

@@ -564,7 +564,7 @@ each:
 | `backends.agent.model_allowlist`       | Only the unused candidate set and an unused vendor screen                                                                                                               |
 | `backends.agent.model_priors`          | On the `openai` leg with an Artificial Analysis key, only the unused candidate set                                                                                      |
 | `backends.agent.catalog_quality_floor` | Validated at startup (in `[0, 1)`), logged on the startup line, applied to the unused candidate set                                                                     |
-| `backends.agent.favorites`             | Each tier's bare list reaches `GET /api/app/config` as `favorites`, which the chat model picker offers as chips; runs never carry them                                  |
+| `backends.agent.favorites`             | Each tier's bare list reaches `GET /api/app/config` as `favorites`, which the web UI does not read; runs never carry them                                               |
 | `favorites` in a project `.board.yaml` | Parsed, and merged on a shared board; nothing else reads it                                                                                                             |
 | `llm_endpoint.reasoning_effort`        | Validated at startup, an error unless `llm_endpoint.type` is `openai`; there, with an Artificial Analysis key, it picks the rows the unused candidate set is rated from |
 

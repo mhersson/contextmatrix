@@ -670,7 +670,7 @@ export interface AppConfig {
    * Active auth mode: "multi" (login required) or "none" (single-tenant,
    * no auth). Absent on servers older than the multi-user rollout - treat
    * as "none". The slim pre-login shape (unauthenticated multi-mode
-   * response) omits task_backend/favorites, hence both are optional below.
+   * response) omits task_backend, hence it is optional below.
    */
   auth_mode?: AuthMode;
   /**
@@ -692,15 +692,9 @@ export interface AppConfig {
   /** Whether Jira is configured (never probed); shows Import from Jira in the Playbooks tab toolbar. */
   jira_enabled?: boolean;
   /**
-   * Operator-configured favorite model slugs per tier (key = tier name,
-   * value = All slugs for that tier). Only present when the agent backend
-   * has favorites configured. Tiers with only ByRole slugs are excluded.
-   */
-  favorites?: Record<string, string[]>;
-  /**
    * Mob bounds and the guest registry NAMES for the card selector. Only
    * present on the full (post-login) payload - absent from the slim
-   * pre-login multi-mode response, same as task_backend/favorites. Tokens
+   * pre-login multi-mode response, same as task_backend. Tokens
    * and URLs never reach the browser.
    */
   mob_max_participants?: number;
@@ -1083,19 +1077,25 @@ export interface ChatModel {
 }
 
 export interface ChatModelList {
-  // source tells the New Chat picker which mode to render:
-  //  - 'openrouter': dedicated chat backend serves chat → `models` is CM's
-  //    vendor-screened OpenRouter catalog (id/label = slug, max_tokens =
-  //    context window); empty only when the server catalog is unfetched.
-  //  - 'endpoint': server-provided list from the configured OpenAI-compatible
-  //    endpoint; rendered as a <select> over the server models[]. The
-  //    no-backend fallback is an empty endpoint list.
-  //  - 'claude_code': new chats start on the Claude subscription; `models` is
-  //    the Claude Code catalog, which carries no prices.
+  // source tells the New chat dialog's pickers which mode to render for the
+  // session kind asked for:
+  //  - 'openrouter': the gateway is OpenRouter; `models` is every tool-capable
+  //    model it lists (id/label = slug, max_tokens = context window), empty
+  //    while that list cannot be loaded.
+  //  - 'endpoint': the gateway is an OpenAI-compatible endpoint; `models` is
+  //    every tool-capable model it lists. Without a model list the response
+  //    is an empty endpoint list.
+  //  - 'claude_code': sessions of the kind start on Claude Code; `models` is
+  //    the four aliases, then claude_code.default_model when it is not one of
+  //    them, with no prices.
   source: 'openrouter' | 'endpoint' | 'claude_code';
   models: ChatModel[];
   default: string;
-  /** The architect backend's default model; "" when no architect backend is configured. */
+  /**
+   * The model a blueprint naming none starts on: backends.architect.default_model;
+   * in the ?kind=architect answer on Claude Code, claude_code.default_model. ""
+   * when no architect backend is configured.
+   */
   architect_default: string;
 }
 

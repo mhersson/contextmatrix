@@ -1667,7 +1667,7 @@ payload.
 | `version`                                          | always          | Build version; `""` when built without the version ldflag                                          |
 | `auth_mode`                                        | always          | `multi` or `none`                                                                                  |
 | `task_backend`                                     | full only       | `"agent"` when a task backend is configured, else `""`                                             |
-| `favorites`                                        | full, omitempty | Operator-configured preferred model slugs per tier; the chat model picker offers them as chips     |
+| `favorites`                                        | full, omitempty | Operator-configured preferred model slugs per tier; the web UI does not read them                  |
 | `mob_max_participants`, `mob_default_participants` | full, omitempty | Mirror `mob.max_participants` / `default_participants`                                             |
 | `mob_guest_names`                                  | full, omitempty | Names from the `mob.guests` registry - never URLs or tokens                                        |
 | `knowledge_providers`                              | full, omitempty | Names from `knowledge.providers` - never URLs or tokens                                            |
