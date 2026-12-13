@@ -6,6 +6,7 @@ import { useAnnouncer } from '../../hooks/useAnnouncer';
 import { useChannelModels } from '../../hooks/useChannelModels';
 import { useLLMChannel } from '../../hooks/useLLMChannel';
 import { useModelRows } from '../../hooks/useModelRows';
+import { errorMessage } from '../../lib/errors';
 import { channelLabel } from '../../lib/llmChannel';
 import { channelDefaultModel, hasNoRows, isSingleModelRow, ROLE_TITLES } from '../../lib/modelRows';
 import { MODEL_ROLES } from '../../types';
@@ -19,6 +20,8 @@ import { useChannelDrafts } from './useChannelDrafts';
 const EMPTY_BLACKLIST: ModelBlacklist = { models: [] };
 
 const fetchBlacklist = () => api.adminModelBlacklist();
+
+const BLACKLIST_PICKER = 'endpoint:blacklist';
 
 type StatusState = 'unavailable' | 'unsaved' | 'empty-default' | 'empty-agent-default' | 'saved';
 
@@ -51,8 +54,10 @@ export function AdminModelSelectionPage() {
   const blacklist = useAdminResource(fetchBlacklist, EMPTY_BLACKLIST, 'Failed to load model blacklist.');
   const [picked, setPicked] = useState<LLMChannel | null>(null);
   const [delistSlug, setDelistSlug] = useState<string | null>(null);
-  // The one open picker on the page, as channel:role.
+  // The one open picker on the page, as channel:role, or BLACKLIST_PICKER.
   const [openPicker, setOpenPicker] = useState<string | null>(null);
+  // Slugs whose blacklist write has not settled yet.
+  const [posting, setPosting] = useState<ReadonlySet<string>>(() => new Set());
   const { announcement, announce } = useAnnouncer();
   const tabRefs = useRef(new Map<LLMChannel, HTMLButtonElement>());
 
@@ -79,6 +84,12 @@ export function AdminModelSelectionPage() {
   );
   // From the blacklist the table shows, so the picker, the row flags and the table agree, also while the gateway's list is down.
   const blacklistReasons = useMemo(() => new Map(blacklist.items.models.map((m) => [m.slug, m.reason])), [blacklist.items]);
+  // A slug still being written counts as blacklisted, so the picker never offers it twice.
+  const blacklistTaken = useMemo(() => new Set([...blacklistReasons.keys(), ...posting]), [blacklistReasons, posting]);
+  // Until the blacklist answers, a blacklisted model would look addable.
+  const endpointNotReady = endpointList?.available !== true || blacklist.loading;
+  const endpointDownReason = endpointList?.available === false ? "Needs the gateway's model list." : undefined;
+  const endpointPickable = endpointList?.available ? endpointList.models : [];
 
   const label = (channel: LLMChannel) => (view ? channelLabel(view, channel) : channel === 'claude_code' ? 'Claude Code' : 'Endpoint');
 
@@ -109,20 +120,19 @@ export function AdminModelSelectionPage() {
     const single = isSingleModelRow(channel, role);
     const verb = models.length > 0 ? 'Change' : 'Choose';
     // Claude Code needs no list: its options are the aliases and the typed ID.
-    // Until the blacklist answers, a blacklisted model would look addable.
-    const notReady = channel === 'endpoint' && (endpointList?.available !== true || blacklist.loading);
+    const endpoint = channel === 'endpoint';
     return (
       <ModelPickerControl
         channel={channel}
         mode={single ? 'replace' : 'add'}
         title={title}
         taken={new Set(models)}
-        models={endpointList?.available ? endpointList.models : []}
+        models={endpointPickable}
         blacklist={blacklistReasons}
         label={single ? (models.length > 0 ? 'Change model' : '+ Choose model') : '+ Add model'}
         buttonLabel={single ? `${verb} the ${title} model` : `Add a model to ${title}`}
-        disabled={notReady}
-        disabledReason={channel === 'endpoint' && endpointList?.available === false ? "Needs the gateway's model list." : undefined}
+        disabled={endpoint && endpointNotReady}
+        disabledReason={endpoint ? endpointDownReason : undefined}
         open={openPicker === key}
         onOpen={() => setOpenPicker(key)}
         onClose={() => setOpenPicker((k) => (k === key ? null : k))}
@@ -131,6 +141,52 @@ export function AdminModelSelectionPage() {
       />
     );
   };
+
+  // Writes at once, outside the drafts. The announcement waits for the write, so a refused one is never read as done.
+  const blacklistModel = async (id: string) => {
+    setOpenPicker(null);
+    blacklist.setActionError(null);
+    setPosting((s) => new Set(s).add(id));
+    const posted = await api.adminBlacklistModel(id).then(
+      () => true,
+      (err: unknown) => {
+        blacklist.setActionError(errorMessage(err, 'Failed to blacklist model.'));
+        return false;
+      },
+    );
+    if (posted) {
+      announce(`Blacklisted ${id}.`);
+      // The endpoint list carries the blacklist flags.
+      refreshEndpointModels();
+      // Held as taken until the refetched blacklist holds it.
+      await blacklist.refetch();
+    }
+    setPosting((s) => {
+      const next = new Set(s);
+      next.delete(id);
+      return next;
+    });
+  };
+
+  const blacklistControl = (
+    <ModelPickerControl
+      channel="endpoint"
+      mode="blacklist"
+      title="Blacklist"
+      taken={blacklistTaken}
+      models={endpointPickable}
+      blacklist={blacklistReasons}
+      label="+ Blacklist a model"
+      buttonLabel="Blacklist a model"
+      disabled={endpointNotReady}
+      disabledReason={endpointDownReason}
+      open={openPicker === BLACKLIST_PICKER}
+      onOpen={() => setOpenPicker(BLACKLIST_PICKER)}
+      onClose={() => setOpenPicker((k) => (k === BLACKLIST_PICKER ? null : k))}
+      onPick={(id) => void blacklistModel(id)}
+      announce={announce}
+    />
+  );
 
   const onTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const last = channels.length - 1;
@@ -288,7 +344,14 @@ export function AdminModelSelectionPage() {
                       {blacklist.actionError}
                     </p>
                   )}
-                  <ModelBlacklistTable models={blacklist.items.models} loading={blacklist.loading} error={blacklist.listError} onDelist={setDelistSlug} />
+                  <ModelBlacklistTable
+                    models={blacklist.items.models}
+                    loading={blacklist.loading}
+                    error={blacklist.listError}
+                    onDelist={setDelistSlug}
+                    addControl={blacklistControl}
+                    channelLabel={label('endpoint')}
+                  />
                 </>
               )}
             </div>
@@ -303,7 +366,7 @@ export function AdminModelSelectionPage() {
       <ConfirmModal
         open={delistSlug !== null}
         title="Delist model?"
-        message={`Remove ${delistSlug ?? ''} from the blacklist? It becomes selectable for automatic picks again.`}
+        message={`Remove ${delistSlug ?? ''} from the blacklist? It can be added to rows again, and rows that list it use it from the next run.`}
         confirmLabel="Delist"
         onConfirm={() => void confirmDelist()}
         onCancel={() => setDelistSlug(null)}

@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { ModelBlacklistEntry } from '../../types';
 
 interface ModelBlacklistTableProps {
@@ -6,17 +6,27 @@ interface ModelBlacklistTableProps {
   loading: boolean;
   error: string | null;
   onDelist: (slug: string) => void;
+  /** The "+ Blacklist a model" control, under the table. */
+  addControl: ReactNode;
+  /** The endpoint channel's label, the one channel the blacklist applies to. */
+  channelLabel: string;
 }
 
 function fmtSeen(ts: number): string {
   return ts > 0 ? new Date(ts * 1000).toLocaleString() : ' - ';
 }
 
-export function ModelBlacklistTable({ models, loading, error, onDelist }: ModelBlacklistTableProps) {
-  const meta = loading ? 'loading' : models.length === 0 ? 'none blacklisted' : `${models.length} blacklisted · excluded from picks and seats`;
+export function ModelBlacklistTable({ models, loading, error, onDelist, addControl, channelLabel }: ModelBlacklistTableProps) {
+  const meta = loading
+    ? 'loading'
+    : error
+      ? 'unavailable'
+      : models.length === 0
+        ? 'none blacklisted'
+        : `${models.length} blacklisted · skipped wherever a row lists them`;
 
   return (
-    <section className="apd-panel" style={{ '--apd-acc': 'var(--red)' } as CSSProperties}>
+    <section className="apd-panel ms-bl" style={{ '--apd-acc': 'var(--red)' } as CSSProperties}>
       <div className="apd-panel-head">
         <h2 className="apd-panel-title">Blacklisted models</h2>
         <span className="apd-panel-meta">{meta}</span>
@@ -70,9 +80,11 @@ export function ModelBlacklistTable({ models, loading, error, onDelist }: ModelB
           </div>
         )}
       </div>
+      {addControl}
       <p className="tl-foot">
-        Models the agent reported incapable of driving the tool loop. A blacklisted model is excluded from every automatic pick and every panel
-        seat above; only a card pin overrides it. Delisting makes it selectable again on the next run.
+        Models the agent reported incapable of driving the tool loop, or that were blacklisted by hand. A blacklisted model cannot be added to a row,
+        and one already in a row is skipped at run time. Only a card pin overrides the blacklist. The blacklist applies to the {channelLabel} channel
+        only. Delisting makes the model usable again on the next run.
       </p>
     </section>
   );

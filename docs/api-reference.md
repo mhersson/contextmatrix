@@ -770,9 +770,10 @@ posture as project management), admin-gated in `multi` (**403
 `FORBIDDEN`** otherwise).
 
 Returns every model the agent backend has reported incapable via the MCP
-`report_incapable_model` tool or an operator has blacklisted by hand.
-Blacklisted models are excluded from every automatic pick; only a card pin
-overrides ([model-selection.md](model-selection.md) § The blacklist).
+`report_incapable_model` tool or an operator has blacklisted by hand. A
+blacklisted model cannot be added to an `endpoint` model row (see
+`PUT /api/admin/model-rows/{channel}`); one already in a row stays there.
+Only a card pin overrides the blacklist: pins accept blacklisted models.
 Timestamps are unix seconds; `sample_card` is omitted when the report carried
 none:
 

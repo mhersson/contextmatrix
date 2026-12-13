@@ -1138,10 +1138,21 @@ describes how a run's models are picked.
   panel's data. The Claude Code tab flags nothing.
 - **Model list notice.** While the gateway's model list cannot be loaded, the
   endpoint tab says so, every context and price reads `-`, and its Add
-  buttons are disabled.
-- **Blacklist.** Under the endpoint tab only, the blacklist panel lists the
-  models the agent reported incapable, each with a **Delist** behind a
-  confirmation. A delist refreshes the endpoint model list.
+  buttons and **+ Blacklist a model** are disabled.
+- **Blacklist.** The blacklist applies to the endpoint channel only, so its
+  panel sits under the endpoint tab only. It lists the models the agent
+  reported incapable and those blacklisted by hand, with reason, sample
+  card, reporter and when each was first and last seen. **+ Blacklist a
+  model** opens the picker over the gateway's model list, where a model
+  already on the blacklist is listed as `blacklisted` and cannot be picked.
+  A pick writes at once, outside the channel drafts
+  (`POST /api/admin/model-blacklist`, reason "blacklisted by operator"):
+  the table, the row flags and the role pickers update, and a refused write
+  shows its error above the panel. Like the Add buttons, it waits for the
+  gateway's model list and the blacklist to load. **Delist** asks for
+  confirmation, then removes the entry
+  (`DELETE /api/admin/model-blacklist/{slug}`), so the model can be added to
+  rows again. Either change refreshes the endpoint model list.
 
 ## Keyboard shortcuts
 

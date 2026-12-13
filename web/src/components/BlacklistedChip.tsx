@@ -1,14 +1,14 @@
 /**
- * Marker for model-catalog entries on the ops.db blacklist (reported
- * incapable by the agent backend). Purely informational: the blacklist keeps
- * such models out of automatic picks, but a card pin deliberately overrides
- * it, so the chip must never disable or block selection.
+ * Marks a blacklisted model wherever a model is listed. Role pickers on the
+ * Model selection page refuse a blacklisted model; card pin pickers accept
+ * one, since a card pin overrides the blacklist. The chip itself never
+ * disables anything.
  */
 export function BlacklistedChip() {
   return (
     <span
       className="chip-pill"
-      title="Reported incapable; a pin overrides the blacklist"
+      title="Blacklisted; a card pin overrides the blacklist"
       style={{
         background: 'color-mix(in oklab, var(--bg-red) 70%, transparent)',
         color: 'var(--red)',

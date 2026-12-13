@@ -786,7 +786,7 @@ export interface CreateCredentialInput {
   secret: string;
 }
 
-// Admin - blacklisted models (reported incapable by the agent backend).
+// Admin - blacklisted models (reported incapable by the agent backend, or blacklisted by hand).
 // Timestamps are unix seconds.
 export interface ModelBlacklistEntry {
   slug: string;

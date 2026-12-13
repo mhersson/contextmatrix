@@ -71,9 +71,8 @@ export function whyNot(o: PickerOption, mode: ModelPickerMode): string {
   return mode === 'replace' ? 'Already the current model.' : 'Already in this row.';
 }
 
-/** The announcement after a pick. In add mode taken is the row, so the new model lands one past it. */
-export function pickedMessage(mode: ModelPickerMode, id: string, title: string, taken: ReadonlySet<string>): string {
-  if (mode === 'blacklist') return `Blacklisted ${id}.`;
+/** The announcement after a row pick. In add mode taken is the row, so the new model lands one past it. */
+export function pickedMessage(mode: Exclude<ModelPickerMode, 'blacklist'>, id: string, title: string, taken: ReadonlySet<string>): string {
   if (mode === 'replace') return `${title} now runs ${id}.`;
   return `Added ${id} to ${title} at position ${taken.size + 1}.`;
 }

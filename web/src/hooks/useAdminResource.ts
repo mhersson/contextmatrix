@@ -41,6 +41,8 @@ export function useAdminResource<T>(
   const [actionError, setActionError] = useState<string | null>(null);
   // Bumped by replaceItems: a fetch that started before it answers with older data.
   const replacedRef = useRef(0);
+  // Bumped by every fetch: only the newest one may write, whichever answers last.
+  const seqRef = useRef(0);
 
   const replaceItems = useCallback((next: T) => {
     replacedRef.current++;
@@ -48,17 +50,20 @@ export function useAdminResource<T>(
   }, []);
 
   const refetch = useCallback(async () => {
+    const seq = ++seqRef.current;
     const replaced = replacedRef.current;
+    const current = () => seq === seqRef.current && replaced === replacedRef.current;
     try {
       const result = await fetcher();
-      if (replaced !== replacedRef.current) return;
+      if (!current()) return;
       setItems(result);
       setListError(null);
     } catch (err) {
-      if (replaced !== replacedRef.current) return;
+      if (!current()) return;
       setListError(errorMessage(err, loadFailMessage));
     } finally {
-      setLoading(false);
+      // A newer fetch ends the loading state itself.
+      if (seq === seqRef.current) setLoading(false);
     }
   }, [fetcher, loadFailMessage]);
 
@@ -85,12 +90,16 @@ export function useAdminResource<T>(
 
   const refresh = useCallback(
     async (failMessage: string) => {
+      const seq = ++seqRef.current;
       const replaced = replacedRef.current;
+      const current = () => seq === seqRef.current && replaced === replacedRef.current;
       try {
         const result = await fetcher();
-        if (replaced === replacedRef.current) setItems(result);
+        if (current()) setItems(result);
       } catch (err) {
-        if (replaced === replacedRef.current) setActionError(errorMessage(err, failMessage));
+        if (current()) setActionError(errorMessage(err, failMessage));
+      } finally {
+        if (seq === seqRef.current) setLoading(false);
       }
     },
     [fetcher],

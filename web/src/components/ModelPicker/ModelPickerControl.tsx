@@ -39,7 +39,8 @@ export function ModelPickerControl({ label, buttonLabel, open, onOpen, onClose, 
 
   const pick = (id: string) => {
     buttonRef.current?.focus();
-    announce(pickedMessage(picker.mode, id, picker.title, picker.taken));
+    // A blacklist pick is a server write: its caller announces the outcome.
+    if (picker.mode !== 'blacklist') announce(pickedMessage(picker.mode, id, picker.title, picker.taken));
     onPick(id);
   };
 

@@ -3300,6 +3300,13 @@ textarea {
   font-size: 11.5px;
   color: var(--blueprint-quiet-strong);
 }
+/* .apd-panel clips; the blacklist picker leaves the panel. */
+.ms-bl {
+  overflow: visible;
+}
+.ms-bl .ms-add {
+  padding-top: 10px;
+}
 .ms-picker {
   position: absolute;
   left: 14px;

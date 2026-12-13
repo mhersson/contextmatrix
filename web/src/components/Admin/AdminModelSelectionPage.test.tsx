@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   putModelRows: vi.fn(),
   getChannelModels: vi.fn(),
   adminModelBlacklist: vi.fn(),
+  adminBlacklistModel: vi.fn(),
   adminDelistModel: vi.fn(),
 }));
 
@@ -47,6 +48,7 @@ vi.mock('../../api/client', async (importOriginal) => {
       putModelRows: mocks.putModelRows,
       getChannelModels: mocks.getChannelModels,
       adminModelBlacklist: mocks.adminModelBlacklist,
+      adminBlacklistModel: mocks.adminBlacklistModel,
       adminDelistModel: mocks.adminDelistModel,
     },
   };
@@ -1216,14 +1218,158 @@ describe('AdminModelSelectionPage - row flags', () => {
 });
 
 describe('AdminModelSelectionPage - blacklist', () => {
-  it('sits under the endpoint tab only', async () => {
+  const blacklistButton = () => screen.getByRole('button', { name: 'Blacklist a model' });
+  const pickerInput = () => screen.getByRole('combobox', { name: 'Search models' });
+  const highlighted = () => document.getElementById(pickerInput().getAttribute('aria-activedescendant') ?? '');
+
+  async function openBlacklistPicker() {
+    await waitFor(() => expect(blacklistButton()).toBeEnabled());
+    fireEvent.click(blacklistButton());
+    return screen.getByRole('dialog', { name: 'Blacklist a model' });
+  }
+
+  function typeAndEnter(text: string) {
+    fireEvent.change(pickerInput(), { target: { value: text } });
+    fireEvent.keyDown(pickerInput(), { key: 'Enter' });
+  }
+
+  it('sits under the endpoint tab only, with its Blacklist button', async () => {
     mocks.adminModelBlacklist.mockResolvedValue({ models: [blacklistEntry()] });
     await renderLoaded();
     expect(await screen.findByText('moonshotai/kimi-k3')).toBeInTheDocument();
+    expect(blacklistButton()).toBeInTheDocument();
 
     fireEvent.click(tab('Claude Code'));
     expect(screen.queryByText('moonshotai/kimi-k3')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Delist moonshotai/kimi-k3' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Blacklist a model' })).not.toBeInTheDocument();
+  });
+
+  it('a pick posts the slug once, closes the picker onto its button, and refreshes the table, the row flags and the endpoint list', async () => {
+    const added = blacklistEntry({ slug: 'openai/gpt-5.5', reason: 'blacklisted by operator', sample_card: '', reported_by: 'operator' });
+    mocks.adminModelBlacklist.mockResolvedValueOnce({ models: [] }).mockResolvedValue({ models: [added] });
+    mocks.adminBlacklistModel.mockResolvedValue({ slug: 'openai/gpt-5.5', created: true });
+    await renderLoaded();
+    await waitFor(() => expect(mocks.getChannelModels).toHaveBeenCalledTimes(1));
+    expect(blacklistButton()).toHaveAttribute('aria-haspopup', 'dialog');
+    expect(blacklistButton()).toHaveAttribute('aria-expanded', 'false');
+
+    const dialog = await openBlacklistPicker();
+    expect(blacklistButton()).toHaveAttribute('aria-expanded', 'true');
+    expect(blacklistButton()).toHaveAttribute('aria-controls', dialog.id);
+
+    const before = live().firstElementChild;
+    typeAndEnter('gpt');
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(blacklistButton()).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Delist openai/gpt-5.5' })).toBeInTheDocument());
+    expect(mocks.adminBlacklistModel).toHaveBeenCalledOnce();
+    expect(mocks.adminBlacklistModel).toHaveBeenCalledWith('openai/gpt-5.5');
+    expect(mocks.adminModelBlacklist).toHaveBeenCalledTimes(2);
+    // The endpoint list carries the blacklist flags.
+    await waitFor(() => expect(mocks.getChannelModels).toHaveBeenCalledTimes(2));
+    expect(live().firstElementChild).not.toBe(before);
+    expect(live().textContent).not.toBe('');
+    const reviewerEntry = within(region('Reviewer'))
+      .getAllByRole('listitem')
+      .find((li) => cell(li, '.ms-id') === 'openai/gpt-5.5');
+    expect(reviewerEntry).toHaveClass('ms-row--flag-bl');
+    expect(status()).toHaveAttribute('data-state', 'saved');
+  });
+
+  it('a model already blacklisted is disabled in the picker; Enter on it posts nothing and says why', async () => {
+    mocks.adminModelBlacklist.mockResolvedValue({ models: [blacklistEntry({ slug: 'openai/gpt-5.5', reason: 'no tool calls' })] });
+    await renderLoaded();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Delist openai/gpt-5.5' })).toBeInTheDocument());
+    await openBlacklistPicker();
+
+    expectAnnounced(() => typeAndEnter('openai/gpt-5.5'));
+
+    expect(highlighted()).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('dialog', { name: 'Blacklist a model' })).toBeInTheDocument();
+    fireEvent.click(highlighted()!);
+    expect(mocks.adminBlacklistModel).not.toHaveBeenCalled();
+  });
+
+  it('the Blacklist button is disabled with its reason while the endpoint list is unavailable', async () => {
+    mocks.getChannelModels.mockResolvedValue(endpointList(false));
+    await renderLoaded();
+    await waitFor(() => expect(listNotice()).not.toBeNull());
+
+    expect(blacklistButton()).toBeDisabled();
+    expect(document.getElementById(blacklistButton().getAttribute('aria-describedby') ?? '')).toHaveClass('ms-add-reason');
+    fireEvent.click(blacklistButton());
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('the Blacklist button stays disabled, with no reason, until the blacklist answers', async () => {
+    let answer!: (b: { models: ModelBlacklistEntry[] }) => void;
+    mocks.adminModelBlacklist.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await renderLoaded();
+    await waitFor(() => expect(cell(within(region('Coder')).getAllByRole('listitem')[0], '.ms-ctx')).toBe('1.05M'));
+
+    expect(blacklistButton()).toBeDisabled();
+    expect(blacklistButton()).not.toHaveAttribute('aria-describedby');
+
+    await act(async () => answer({ models: [blacklistEntry({ slug: 'openai/gpt-5.5' })] }));
+    await openBlacklistPicker();
+    fireEvent.change(pickerInput(), { target: { value: 'openai/gpt-5.5' } });
+    expect(highlighted()).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('a slug whose write has not settled cannot be picked again: a second pick sends no second POST', async () => {
+    let settle!: (v: { slug: string; created: boolean }) => void;
+    let reread!: (b: { models: ModelBlacklistEntry[] }) => void;
+    mocks.adminModelBlacklist.mockResolvedValueOnce({ models: [] }).mockReturnValue(new Promise((resolve) => (reread = resolve)));
+    mocks.adminBlacklistModel.mockReturnValue(new Promise((resolve) => (settle = resolve)));
+    await renderLoaded();
+    await openBlacklistPicker();
+    typeAndEnter('openai/gpt-5.5');
+    expect(mocks.adminBlacklistModel).toHaveBeenCalledOnce();
+
+    const pickAgain = async () => {
+      await openBlacklistPicker();
+      expectAnnounced(() => typeAndEnter('openai/gpt-5.5'));
+      expect(highlighted()).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(highlighted()!);
+      fireEvent.keyDown(pickerInput(), { key: 'Escape' });
+    };
+    await pickAgain();
+
+    // The POST has settled; the blacklist is still being read again.
+    await act(async () => settle({ slug: 'openai/gpt-5.5', created: true }));
+    expect(mocks.adminModelBlacklist).toHaveBeenCalledTimes(2);
+    await pickAgain();
+
+    await act(async () => reread({ models: [blacklistEntry({ slug: 'openai/gpt-5.5', reason: 'blacklisted by operator' })] }));
+    expect(screen.getByRole('button', { name: 'Delist openai/gpt-5.5' })).toBeInTheDocument();
+    expect(mocks.adminBlacklistModel).toHaveBeenCalledOnce();
+  });
+
+  it('a failed blacklist write shows the alert, keeps the table and announces nothing', async () => {
+    mocks.adminModelBlacklist.mockResolvedValue({ models: [blacklistEntry()] });
+    mocks.adminBlacklistModel.mockRejectedValue({ code: 'INTERNAL_ERROR', error: 'failed to write blacklist entry' });
+    await renderLoaded();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Delist moonshotai/kimi-k3' })).toBeInTheDocument());
+    await waitFor(() => expect(mocks.getChannelModels).toHaveBeenCalledTimes(1));
+    await openBlacklistPicker();
+
+    const before = live().firstElementChild;
+    typeAndEnter('gpt');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('failed to write blacklist entry');
+    expect(mocks.adminBlacklistModel).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'Delist moonshotai/kimi-k3' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delist openai/gpt-5.5' })).not.toBeInTheDocument();
+    expect(mocks.adminModelBlacklist).toHaveBeenCalledOnce();
+    expect(mocks.getChannelModels).toHaveBeenCalledOnce();
+    expect(live().firstElementChild).toBe(before);
+
+    // The refused slug can be picked again.
+    await openBlacklistPicker();
+    fireEvent.change(pickerInput(), { target: { value: 'openai/gpt-5.5' } });
+    expect(highlighted()).not.toHaveAttribute('aria-disabled');
   });
 
   it('renders a row per blacklisted model with slug, reason, sample card, and reporter', async () => {

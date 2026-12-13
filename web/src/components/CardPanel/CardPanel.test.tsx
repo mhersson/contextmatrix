@@ -138,7 +138,7 @@ describe('CardPanel - blacklisted model marker in the pin pickers', () => {
         {...makeProps({ card: { ...baseCard, model_orchestrator: 'vendor/bad-model' } })}
       />,
     );
-    expect(screen.getByTitle(/reported incapable/i)).toBeInTheDocument();
+    expect(screen.getByText('blacklisted')).toBeInTheDocument();
   });
 
   it('renders no marker for an unflagged pin', () => {
@@ -148,7 +148,7 @@ describe('CardPanel - blacklisted model marker in the pin pickers', () => {
         {...makeProps({ card: { ...baseCard, model_orchestrator: 'vendor/good-model' } })}
       />,
     );
-    expect(screen.queryByTitle(/reported incapable/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('blacklisted')).not.toBeInTheDocument();
   });
 
   it('keeps a blacklisted model selectable via the combobox', () => {
@@ -162,7 +162,7 @@ describe('CardPanel - blacklisted model marker in the pin pickers', () => {
     fireEvent.change(orchestrator, { target: { value: 'vendor/bad-model' } });
     fireEvent.blur(orchestrator);
     expect(orchestrator).toHaveValue('vendor/bad-model');
-    expect(screen.getByTitle(/reported incapable/i)).toBeInTheDocument();
+    expect(screen.getByText('blacklisted')).toBeInTheDocument();
   });
 });
 

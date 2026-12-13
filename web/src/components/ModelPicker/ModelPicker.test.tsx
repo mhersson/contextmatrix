@@ -319,6 +319,16 @@ describe('ModelPicker - modes', () => {
     fireEvent.click(option('openai/gpt-5.3-codex'));
     expect(onPick).toHaveBeenCalledWith('openai/gpt-5.3-codex');
   });
+
+  it('blacklist: a pick focuses the button but announces nothing, leaving the outcome to the caller', () => {
+    const onPick = vi.fn();
+    const announce = vi.fn();
+    openPicker({ mode: 'blacklist', onPick, announce });
+    key('Enter');
+    expect(onPick).toHaveBeenCalledWith('mistralai/codestral-2508');
+    expect(addButton()).toHaveFocus();
+    expect(announce).not.toHaveBeenCalled();
+  });
 });
 
 describe('ModelPickerControl - closing', () => {
