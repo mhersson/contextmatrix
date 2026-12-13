@@ -23,7 +23,7 @@ export interface ChannelDrafts {
   setEffort: (channel: LLMChannel, role: ModelRole, effort: Effort | '') => void;
   /** Drops the channel's draft and error; refused while that channel's PUT is in flight. */
   discard: (channel: LLMChannel) => void;
-  /** PUTs the channel's draft and takes the answer as the saved rows; an edit made meanwhile stays as a draft. */
+  /** PUTs the channel's draft and takes the answer as the saved rows; an edit made meanwhile stays as a draft unless it ends at the rows sent. */
   save: (channel: LLMChannel) => Promise<void>;
   /** The channel whose PUT is in flight. */
   saving: LLMChannel | null;
@@ -40,6 +40,12 @@ export function useChannelDrafts(saved: ModelRowsResponse | null, onSaved: (resp
   const [drafts, setDrafts] = useState<PerChannel<ChannelRows>>({});
   const [saving, setSaving] = useState<LLMChannel | null>(null);
   const [saveErrors, setSaveErrors] = useState<PerChannel<string>>({});
+
+  // A draft equal to the saved rows would hide rows a later answer brings, so it goes, but not during its own PUT:
+  // until the answer, the draft is the rows on screen, whatever happens to the saved rows meanwhile.
+  const settled = (d: PerChannel<ChannelRows>) =>
+    (Object.keys(d) as LLMChannel[]).filter((channel) => channel !== saving && saved !== null && sameRows(channel, d[channel] ?? {}, saved.rows[channel] ?? {}));
+  if (settled(drafts).length > 0) setDrafts((d) => settled(d).reduce(without, d));
 
   // A draft gone back to the saved rows takes its save error with it.
   const orphaned = (Object.keys(saveErrors) as LLMChannel[]).filter((channel) => drafts[channel] === undefined);
@@ -61,11 +67,8 @@ export function useChannelDrafts(saved: ModelRowsResponse | null, onSaved: (resp
     (channel: LLMChannel, role: ModelRole, change: (row: ModelRow) => ModelRow) => {
       if (!saved) return;
       setDrafts((d) => {
-        const savedChannel = saved.rows[channel] ?? {};
-        const base = d[channel] ?? savedChannel;
-        const next = { ...base, [role]: change(base[role] ?? { models: [] }) };
-        // A draft equal to the saved rows would hide rows a later answer brings.
-        return sameRows(channel, next, savedChannel) ? without(d, channel) : { ...d, [channel]: next };
+        const base = d[channel] ?? saved.rows[channel] ?? {};
+        return { ...d, [channel]: { ...base, [role]: change(base[role] ?? { models: [] }) } };
       });
     },
     [saved],
@@ -97,18 +100,16 @@ export function useChannelDrafts(saved: ModelRowsResponse | null, onSaved: (resp
     async (channel: LLMChannel) => {
       const draft = drafts[channel];
       if (!draft || !isDirty(channel) || saving !== null) return;
-      // An edit during the PUT that lands on these rows drops the draft; the rows on screen are then these.
-      const before = savedRows(channel);
       setSaving(channel);
       setSaveErrors((e) => without(e, channel));
       try {
         const response = await api.putModelRows(channel, rowsToSave(channel, draft));
         onSaved(response);
-        // The draft goes only when the rows on screen are still what was sent (not the answer, which normalises IDs);
-        // otherwise they stay as a draft over the new rows.
+        // The draft goes when it is still what was sent (not the answer, which normalises IDs); one equal to the
+        // answer goes on the next render, as any draft equal to the saved rows does.
         setDrafts((d) => {
-          const onScreen = d[channel] ?? before;
-          return sameRows(channel, onScreen, draft) ? without(d, channel) : { ...d, [channel]: onScreen };
+          const onScreen = d[channel];
+          return onScreen !== undefined && sameRows(channel, onScreen, draft) ? without(d, channel) : d;
         });
       } catch (err) {
         const message = errorWithDetails(err, 'Failed to save the model rows.');
@@ -117,7 +118,7 @@ export function useChannelDrafts(saved: ModelRowsResponse | null, onSaved: (resp
         setSaving(null);
       }
     },
-    [drafts, isDirty, saving, savedRows, onSaved],
+    [drafts, isDirty, saving, onSaved],
   );
 
   return { rowsFor, isDirty, setModels, setEffort, discard, save, saving, saveErrors };

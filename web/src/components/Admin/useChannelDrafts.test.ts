@@ -23,10 +23,10 @@ function response(): ModelRowsResponse {
   };
 }
 
-/** The page's wiring: the saved rows live beside the drafts and take a save's answer. */
+/** The page's wiring: the saved rows live beside the drafts and take a save's answer; setSaved stands in for a refetch. */
 function useHarness(initial: ModelRowsResponse | null) {
   const [saved, setSaved] = useState(initial);
-  return { saved, drafts: useChannelDrafts(saved, setSaved) };
+  return { saved, setSaved, drafts: useChannelDrafts(saved, setSaved) };
 }
 
 function deferred<T>() {
@@ -310,6 +310,80 @@ describe('useChannelDrafts', () => {
 
     expect(result.current.drafts.rowsFor('claude_code').coder?.models).toEqual(['sonnet', 'claude-opus-5-5']);
     expect(result.current.drafts.isDirty('claude_code')).toBe(false);
+  });
+
+  it('a draft that equals the answer but not what was sent does not linger to hide a later answer', async () => {
+    const put = deferred<ModelRowsResponse>();
+    putModelRows.mockReturnValueOnce(put.promise);
+    const answer = response();
+    answer.rows.claude_code = { ...answer.rows.claude_code, coder: { models: ['sonnet', 'claude-opus-5-5'] } };
+    const { result } = renderHook(() => useHarness(response()));
+    act(() => result.current.drafts.setModels('claude_code', 'coder', ['sonnet', 'claude-opus-5.5']));
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.drafts.save('claude_code');
+    });
+    act(() => result.current.drafts.setModels('claude_code', 'coder', ['sonnet', 'claude-opus-5-5']));
+    await act(async () => {
+      put.resolve(answer);
+      await pending;
+    });
+    expect(result.current.drafts.isDirty('claude_code')).toBe(false);
+
+    // Another save's answer carries rows someone else wrote for this channel; they must show through.
+    const later = response();
+    later.rows.claude_code = { ...later.rows.claude_code, coder: { models: ['haiku'] } };
+    putModelRows.mockResolvedValueOnce(later);
+    act(() => result.current.drafts.setModels('endpoint', 'coder', ['b/two']));
+    await act(() => result.current.drafts.save('endpoint'));
+
+    expect(result.current.drafts.rowsFor('claude_code').coder?.models).toEqual(['haiku']);
+    expect(result.current.drafts.isDirty('claude_code')).toBe(false);
+  });
+
+  it('a change of the saved rows during the PUT neither drops the draft nor turns it clean', async () => {
+    const put = deferred<ModelRowsResponse>();
+    putModelRows.mockReturnValue(put.promise);
+    const refetched = response();
+    refetched.rows.endpoint = { ...refetched.rows.endpoint, coder: { models: ['x/three'] } };
+    const answer = response();
+    answer.rows.endpoint = { ...answer.rows.endpoint, coder: { models: ['b/two'] } };
+    const { result } = renderHook(() => useHarness(response()));
+    act(() => result.current.drafts.setModels('endpoint', 'coder', ['b/two']));
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.drafts.save('endpoint');
+    });
+
+    act(() => result.current.setSaved(refetched));
+    act(() => result.current.drafts.setModels('endpoint', 'coder', ['x/three']));
+    expect(result.current.drafts.rowsFor('endpoint').coder?.models).toEqual(['x/three']);
+    await act(async () => {
+      put.resolve(answer);
+      await pending;
+    });
+
+    expect(result.current.drafts.rowsFor('endpoint').coder?.models).toEqual(['x/three']);
+    expect(result.current.drafts.isDirty('endpoint')).toBe(true);
+  });
+
+  it('a revert during a PUT that fails leaves no draft and no error', async () => {
+    const put = deferred<ModelRowsResponse>();
+    putModelRows.mockReturnValue(put.promise);
+    const { result } = renderHook(() => useHarness(response()));
+    act(() => result.current.drafts.setModels('endpoint', 'coder', ['b/two']));
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.drafts.save('endpoint');
+    });
+    act(() => result.current.drafts.setModels('endpoint', 'coder', ['a/one', 'b/two']));
+    await act(async () => {
+      put.reject({ code: 'VALIDATION_ERROR', error: 'invalid model rows', details: 'coder detail' });
+      await pending;
+    });
+
+    expect(result.current.drafts.isDirty('endpoint')).toBe(false);
+    expect(result.current.drafts.saveErrors).toEqual({});
   });
 
   it('runs one save at a time', async () => {
