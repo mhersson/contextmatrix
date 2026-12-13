@@ -8,7 +8,7 @@ import { useLLMChannel } from '../../hooks/useLLMChannel';
 import { useModelRows } from '../../hooks/useModelRows';
 import { errorMessage } from '../../lib/errors';
 import { channelLabel } from '../../lib/llmChannel';
-import { channelDefaultModel, hasNoRows, isSingleModelRow, ROLE_TITLES } from '../../lib/modelRows';
+import { channelDefaultModel, hasNoRows, isSingleModelRow, MAX_ROW_MODELS, ROLE_TITLES } from '../../lib/modelRows';
 import { MODEL_ROLES } from '../../types';
 import type { ChannelModel, LLMChannel, LLMChannelView, ModelBlacklist, ModelRole } from '../../types';
 import { ConfirmModal } from '../ConfirmModal/ConfirmModal';
@@ -22,6 +22,8 @@ const EMPTY_BLACKLIST: ModelBlacklist = { models: [] };
 const fetchBlacklist = () => api.adminModelBlacklist();
 
 const BLACKLIST_PICKER = 'endpoint:blacklist';
+
+const ROW_FULL_REASON = `A row holds at most ${MAX_ROW_MODELS} models.`;
 
 type StatusState = 'unavailable' | 'unsaved' | 'empty-default' | 'empty-agent-default' | 'saved';
 
@@ -121,6 +123,9 @@ export function AdminModelSelectionPage() {
     const verb = models.length > 0 ? 'Change' : 'Choose';
     // Claude Code needs no list: its options are the aliases and the typed ID.
     const endpoint = channel === 'endpoint';
+    const full = models.length >= MAX_ROW_MODELS;
+    // The list reason wins: until the list loads, freeing a place adds nothing.
+    const reason = (endpoint ? endpointDownReason : undefined) ?? (full ? ROW_FULL_REASON : undefined);
     return (
       <ModelPickerControl
         channel={channel}
@@ -131,8 +136,8 @@ export function AdminModelSelectionPage() {
         blacklist={blacklistReasons}
         label={single ? (models.length > 0 ? 'Change model' : '+ Choose model') : '+ Add model'}
         buttonLabel={single ? `${verb} the ${title} model` : `Add a model to ${title}`}
-        disabled={endpoint && endpointNotReady}
-        disabledReason={endpoint ? endpointDownReason : undefined}
+        disabled={(endpoint && endpointNotReady) || full}
+        disabledReason={reason}
         open={openPicker === key}
         onOpen={() => setOpenPicker(key)}
         onClose={() => setOpenPicker((k) => (k === key ? null : k))}

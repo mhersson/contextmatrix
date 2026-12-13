@@ -7,6 +7,9 @@ export const ROLE_TITLES: Record<ModelRole, string> = {
   reviewer: 'Reviewer',
 };
 
+/** The most models a role row holds. */
+export const MAX_ROW_MODELS = 20;
+
 /** The channel's default model from the config; "" when unset. */
 export function channelDefaultModel(defaults: ModelRowsDefaults, channel: LLMChannel): string {
   return channel === 'endpoint' ? defaults.endpoint.model : defaults.claude_code.model;

@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, fireEvent, within } from '@testing-librar
 import type { Active } from '@dnd-kit/core';
 import { AdminModelSelectionPage } from './AdminModelSelectionPage';
 import { MODEL_ROW_DND_ACCESSIBILITY } from './modelRowDnd';
+import { MAX_ROW_MODELS } from '../../lib/modelRows';
 import { resetChannelModelsCacheForTests } from '../../hooks/useChannelModels';
 import type { ChannelDrafts } from './useChannelDrafts';
 import { EFFORTS } from '../../types';
@@ -687,6 +688,82 @@ describe('AdminModelSelectionPage - adding a model', () => {
     fireEvent.click(addButton('Coder'));
     fireEvent.mouseDown(region('Orchestrator'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+describe('AdminModelSelectionPage - row length cap', () => {
+  const addButton = (role: string) => within(region(role)).getByRole('button', { name: `Add a model to ${role}` });
+  const reasonOf = (button: HTMLElement) => document.getElementById(button.getAttribute('aria-describedby') ?? '');
+  const ids = (n: number, prefix = 'x/m-') => Array.from({ length: n }, (_, i) => `${prefix}${i}`);
+  const draftModels = (ch: LLMChannel, role: 'orchestrator' | 'coder' | 'reviewer') => drafts.current!.rowsFor(ch)[role]?.models ?? [];
+
+  async function renderReady() {
+    await renderLoaded();
+    await waitFor(() => expect(addButton('Coder')).toBeEnabled());
+  }
+
+  it('a full row disables its Add button with the reason; removing an entry enables it again', async () => {
+    await renderReady();
+    edit('endpoint', 'coder', ids(MAX_ROW_MODELS));
+
+    expect(addButton('Coder')).toBeDisabled();
+    expect(reasonOf(addButton('Coder'))).toHaveClass('ms-add-reason');
+    expect(addButton('Reviewer')).toBeEnabled();
+
+    fireEvent.click(within(region('Coder')).getByRole('button', { name: 'Remove x/m-0 from Coder' }));
+
+    expect(draftModels('endpoint', 'coder')).toHaveLength(MAX_ROW_MODELS - 1);
+    expect(addButton('Coder')).toBeEnabled();
+    expect(addButton('Coder')).not.toHaveAttribute('aria-describedby');
+  });
+
+  it('a row one short of full takes one more model, then its Add button is disabled', async () => {
+    await renderReady();
+    edit('endpoint', 'coder', ids(MAX_ROW_MODELS - 1));
+
+    fireEvent.click(addButton('Coder'));
+    const input = screen.getByRole('combobox', { name: 'Search models' });
+    fireEvent.change(input, { target: { value: 'gpt' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(draftModels('endpoint', 'coder')).toEqual([...ids(MAX_ROW_MODELS - 1), 'openai/gpt-5.5']);
+    expect(addButton('Coder')).toBeDisabled();
+    expect(reasonOf(addButton('Coder'))).toHaveClass('ms-add-reason');
+  });
+
+  it("the gateway list's reason wins over the full row's while the list is unavailable", async () => {
+    mocks.getChannelModels.mockResolvedValue(endpointList(false));
+    await renderLoaded();
+    await waitFor(() => expect(listNotice()).not.toBeNull());
+    edit('endpoint', 'coder', ids(MAX_ROW_MODELS));
+
+    expect(addButton('Coder')).toBeDisabled();
+    // The reviewer row is not full, so its reason is the list's.
+    expect(reasonOf(addButton('Coder'))?.textContent).toBe(reasonOf(addButton('Reviewer'))?.textContent);
+  });
+
+  it('a full row names its reason while the blacklist is still loading', async () => {
+    mocks.adminModelBlacklist.mockReturnValue(new Promise(() => {}));
+    await renderLoaded();
+    await waitFor(() => expect(cell(within(region('Coder')).getAllByRole('listitem')[0], '.ms-ctx')).toBe('1.05M'));
+    edit('endpoint', 'coder', ids(MAX_ROW_MODELS));
+
+    expect(reasonOf(addButton('Coder'))).toHaveClass('ms-add-reason');
+    expect(addButton('Reviewer')).toBeDisabled();
+    expect(addButton('Reviewer')).not.toHaveAttribute('aria-describedby');
+  });
+
+  it('caps Claude Code rows too, but not the orchestrator slot beside a full row, nor the Blacklist button', async () => {
+    mocks.adminModelBlacklist.mockResolvedValue({ models: ids(MAX_ROW_MODELS, 'y/bl-').map((slug) => blacklistEntry({ slug })) });
+    await renderReady();
+    edit('endpoint', 'coder', ids(MAX_ROW_MODELS));
+    expect(screen.getByRole('button', { name: 'Blacklist a model' })).toBeEnabled();
+
+    fireEvent.click(tab('Claude Code'));
+    edit('claude_code', 'coder', ids(MAX_ROW_MODELS, 'claude-m-'));
+    expect(addButton('Coder')).toBeDisabled();
+    expect(reasonOf(addButton('Coder'))).toHaveClass('ms-add-reason');
+    expect(within(region('Orchestrator')).getByRole('button', { name: 'Change the Orchestrator model' })).toBeEnabled();
   });
 });
 

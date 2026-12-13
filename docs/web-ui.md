@@ -1106,7 +1106,8 @@ describes how a run's models are picked.
   Claude Code. Models already in the row, and on the endpoint tab models on
   the blacklist (with its reason), are listed but cannot be added: the
   highlight still reaches them, and Enter says why. The endpoint tab's Add
-  buttons wait for the gateway's model list and the blacklist to load.
+  buttons wait for the gateway's model list and the blacklist to load. A row
+  holds at most 20 models: at 20 its Add button is disabled and says why.
 - **Reordering.** Each entry of a row has a grip; the Claude Code
   orchestrator slot, which holds one model, has none. Drag the grip with the
   pointer (a 5 px move starts the drag; on a touch screen, press and hold),
