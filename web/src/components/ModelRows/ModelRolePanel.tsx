@@ -221,7 +221,9 @@ export function ModelRolePanel({
             <span />
           </div>
         )}
+        {/* Leaving edit mode unmounts the list, so a keyboard move still lifted there cannot write the project row back. */}
         <ModelRowList
+          key={editable ? 'edit' : 'view'}
           channel={channel}
           title={title}
           models={models}

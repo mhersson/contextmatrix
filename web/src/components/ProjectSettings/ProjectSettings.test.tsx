@@ -1569,6 +1569,102 @@ describe('ProjectSettings - Models tab', () => {
     });
   });
 
+  it('a picker open when the view moves the tab to the active channel does not reopen on the way back', async () => {
+    llmChannel.view = null;
+    const { rerender, onUpdated, showToast } = await renderModels();
+    // Two channels and no view yet: the first channel shows, under its fallback name.
+    expect(channelButton('Endpoint')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(within(region('Coder')).getByRole('button', { name: 'Add a model to Coder' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    llmChannel.view = channelView('claude_code');
+    rerender(<ProjectSettings project="alpha" onUpdated={onUpdated} onDeleted={vi.fn()} showToast={showToast} />);
+    expect(channelButton('Claude Code')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(channelButton('OpenRouter'));
+
+    expect(region('Coder')).toHaveAttribute('data-channel', 'endpoint');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  describe('a keyboard move left lifted', () => {
+    // dnd-kit's keyboard sorting reads the rows' rects; jsdom lays nothing out, so rows stack in DOM order.
+    beforeEach(() => {
+      Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+        configurable: true,
+        value(this: HTMLElement) {
+          const parent = this.parentElement;
+          const index = this.matches('li.ms-row') && parent ? [...parent.children].indexOf(this) : -1;
+          const top = index < 0 ? 0 : 40 + index * ROW_HEIGHT;
+          const height = index < 0 ? 0 : ROW_HEIGHT;
+          const width = index < 0 ? 0 : 600;
+          return { x: 0, y: top, top, left: 0, width, height, right: width, bottom: top + height, toJSON: () => ({}) };
+        },
+      });
+    });
+    afterEach(() => {
+      Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect');
+    });
+
+    const grip = (role: string) => within(region(role)).getAllByRole('listitem')[0].querySelector<HTMLButtonElement>('button.ms-grip')!;
+    const key = (code: string, k = code) => fireEvent.keyDown(document.activeElement ?? document.body, { key: k, code });
+    const override = (role: string) => fireEvent.click(within(region(role)).getByRole('button', { name: `Override ${role} for this project` }));
+    const useGlobal = (role: string) => fireEvent.click(within(region(role)).getByRole('button', { name: `Use the global ${role} row` }));
+
+    /** Lifts a role's first entry with Space and moves it down one place, without dropping it. */
+    async function liftAndMove(role: string) {
+      act(() => grip(role).focus());
+      key('Space', ' ');
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      key('ArrowDown');
+    }
+
+    it('drops on Enter while the row stays a project row', async () => {
+      await renderModels();
+      override('Orchestrator');
+      await liftAndMove('Orchestrator');
+      key('Enter');
+      expect(modelDrafts.current!.rowsFor('endpoint').orchestrator?.models).toEqual(['openai/gpt-5.5', 'anthropic/claude-sonnet-5.5']);
+    });
+
+    it.each([
+      ['Use the global row', () => useGlobal('Orchestrator')],
+      ['Discard', () => fireEvent.click(screen.getByRole('button', { name: /discard/i }))],
+    ])('%s on an unsaved override abandons it: the next Enter brings no project row back', async (_action, leave) => {
+      await renderModels();
+      override('Orchestrator');
+      await liftAndMove('Orchestrator');
+
+      leave();
+      key('Enter');
+
+      expect(modelDrafts.current!.rowsFor('endpoint').orchestrator).toBeUndefined();
+      expect(region('Orchestrator')).toHaveAttribute('data-scope', 'inherited');
+      expect(isModelsDirty()).toBe(false);
+    });
+
+    it('Use the global row on a saved project row abandons it: the next Enter does not restore the row', async () => {
+      await renderModels();
+      await liftAndMove('Coder');
+
+      useGlobal('Coder');
+      key('Enter');
+
+      expect(modelDrafts.current!.rowsFor('endpoint').coder).toBeUndefined();
+      expect(region('Coder')).toHaveAttribute('data-scope', 'inherited');
+    });
+
+    it('a channel switch abandons it: the next Enter changes no draft', async () => {
+      await renderModels();
+      await liftAndMove('Coder');
+
+      fireEvent.click(channelButton('Claude Code'));
+      key('Enter');
+
+      expect(modelDrafts.current!.rowsFor('endpoint').coder?.models).toEqual(['qwen/qwen3-coder', 'deepseek/deepseek-v4-flash']);
+      expect(isModelsDirty()).toBe(false);
+    });
+  });
+
   describe('read-only viewers', () => {
     // dnd-kit's sorting reads the rows' rects; jsdom lays nothing out, so rows stack in DOM order.
     beforeEach(() => {

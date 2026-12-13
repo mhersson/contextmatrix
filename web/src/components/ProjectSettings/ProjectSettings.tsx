@@ -598,7 +598,7 @@ export function ProjectSettings({ project, onUpdated, onDeleted, showToast }: Pr
           </>
         );
       case 'models':
-        return <ModelsSection rows={modelRows.response} loadError={modelRows.error} drafts={modelDrafts} readOnly={readOnly} />;
+        return <ModelsSection key={project} rows={modelRows.response} loadError={modelRows.error} drafts={modelDrafts} readOnly={readOnly} />;
       case 'execution':
         return (
           <>

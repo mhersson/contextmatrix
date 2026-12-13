@@ -117,6 +117,22 @@ describe('useModelCatalog', () => {
     expect(result.current).toBe(ENDPOINT);
   });
 
+  it('asks again on the next event after a failed request, also one naming the mode it asked for', async () => {
+    getModelCatalog.mockResolvedValueOnce(ENDPOINT).mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce(CLAUDE_CODE);
+    const { result } = await loadHook();
+    await waitFor(() => expect(result.current.channel).toBe('endpoint'));
+    emit({ mode: 'claude_code' });
+    await waitFor(() => expect(getModelCatalog).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    expect(result.current.channel).toBe('endpoint');
+
+    // A usage reading on the new channel fires the same event.
+    emit({ mode: 'claude_code' });
+
+    await waitFor(() => expect(result.current.channel).toBe('claude_code'));
+    expect(getModelCatalog).toHaveBeenCalledTimes(3);
+  });
+
   it('asks again after a request that a mode change overtook', async () => {
     let answerFirst: (l: ChannelModelList) => void = () => {};
     getModelCatalog

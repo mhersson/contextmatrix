@@ -1012,13 +1012,16 @@ opens. The server caches backend answers for 2 seconds and bounds each probe at
     grip, remove, add from the picker, at most 20 models, and on Claude Code
     the effort select and the one-model orchestrator slot. A blacklisted model
     cannot be added. A line names what the row replaces: the global row, else
-    the channel default, else the agent's own default model.
-    **Use the global row** (**Remove project row** when there is no global
-    row) drops the project row from the draft, and focus moves to
-    **Override for this project**. An emptied project row says what saving it
-    does: a row needs a model, so it is removed, and the role falls back as a
-    role without one does, to the global row, else the channel default, else
-    the agent's own default model.
+    the channel default, else the agent's own default model. **Use the global
+    row** (**Remove project row** when there is no global row) drops the
+    project row from the draft, and focus moves to **Override for this
+    project**. Taking the project row away (**Use the global row**, **Remove
+    project row**, or Discard of an unsaved override) or switching the channel
+    abandons a keyboard move still lifted in it: the next Space, Enter, Tab or
+    Escape is used up, and until then the arrow keys stay captured. An emptied
+    project row says what saving it does: a row needs a model, so it is
+    removed, and the role falls back as a role without one does, to the global
+    row, else the channel default, else the agent's own default model.
   - **Saving.** Models edits join Save changes and Discard: the save sends
     `PUT /api/projects/{project}/model-rows` first, carrying both channels'
     rows, and only then the project's other changes; a refused rows save shows

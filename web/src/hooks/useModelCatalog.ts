@@ -30,7 +30,7 @@ function snapshot(): ChannelModelList {
 }
 
 // A failed request keeps the list shown: the empty list (free text) until
-// something has answered.
+// something has answered. It also forgets the mode, so the next event asks again.
 function load(): void {
   if (inflight) return;
   inflight = true;
@@ -43,7 +43,9 @@ function load(): void {
         seenMode ??= list.channel;
         listeners.forEach((l) => l());
       },
-      () => {},
+      () => {
+        seenMode = null;
+      },
     )
     .finally(() => {
       inflight = false;
