@@ -177,7 +177,7 @@ func TestFetchAAModelsReadsPricing(t *testing.T) {
 		assert.Zero(t, bySlug[slug].CompletionPrice, slug)
 	}
 
-	// One priced side is enough: the same rule token_costs applies.
+	// One priced side is enough.
 	assert.True(t, bySlug["output-only"].priced())
 	assert.Zero(t, bySlug["output-only"].PromptPrice)
 	assert.InDelta(t, 4e-6, bySlug["output-only"].CompletionPrice, 1e-15)

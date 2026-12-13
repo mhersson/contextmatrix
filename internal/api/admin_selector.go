@@ -36,7 +36,7 @@ type selectorAdminStore interface {
 // selectorCatalog is the catalog surface the candidates and preview
 // endpoints need: the candidate set, the floor it was built with, and when
 // it was built. Provenance names where each candidate's price came from
-// (gateway, aa, token_costs, none) and which AA row scored it, so the page
+// (gateway, aa, none) and which AA row scored it, so the page
 // can mark a list price and name the row. Implemented by
 // modelcatalog.Builder; wider than catalogProvider (trigger path) for the
 // same narrow-interface reason as blacklistAdminStore.
@@ -391,8 +391,8 @@ type selectorPickView struct {
 	OK            bool    `json:"ok"`
 	PricePerTok   float64 `json:"price_per_tok"`
 	// PriceSource is where PricePerTok came from: gateway, aa (the
-	// Artificial Analysis list price, when the gateway publishes none),
-	// token_costs, or none; empty when the pick is not a candidate.
+	// Artificial Analysis list price, when the gateway publishes none), or
+	// none; empty when the pick is not a candidate.
 	PriceSource string `json:"price_source"`
 }
 

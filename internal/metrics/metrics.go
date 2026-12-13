@@ -229,7 +229,7 @@ var (
 
 	ChatCostUSDTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "contextmatrix_chat_cost_usd_total",
-		Help: "Chat session spend in USD, by project and model: each frame adds the gateway-reported cost when present, else the rate-table price.",
+		Help: "Chat session spend in USD, by project and model: each frame adds the gateway-reported cost when present, else CM's catalog price.",
 	}, []string{"project", "model"})
 
 	ChatSubscriptionCostUSDTotal = prometheus.NewCounterVec(prometheus.CounterOpts{

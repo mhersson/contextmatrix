@@ -46,13 +46,13 @@ With no flag and no file in the XDG location the server logs
 `no config file found; use -config to specify a path` and exits 1.
 
 YAML decoding is strict: an unknown key fails startup with a `parse config`
-error naming the field. Three retired keys still decode so existing configs
-load: `cors_origin`, `mob.max_rounds` and the `best_of_n` block (and the
-`CONTEXTMATRIX_CORS_ORIGIN`, `CONTEXTMATRIX_MOB_MAX_ROUNDS` and
-`CONTEXTMATRIX_BEST_OF_N_MAX_CANDIDATES`, `_DEFAULT_CANDIDATES` and
-`_OUTCOME_FLOOR` env vars). They have no effect and log a startup warning;
-delete them. `mob.default_rounds` and `mob.checkpoint_rounds` accept 1..5
-directly.
+error naming the field. Four retired keys still decode so existing configs
+load: `cors_origin`, `mob.max_rounds`, the `best_of_n` block and the
+`token_costs` block (and the `CONTEXTMATRIX_CORS_ORIGIN`,
+`CONTEXTMATRIX_MOB_MAX_ROUNDS` and `CONTEXTMATRIX_BEST_OF_N_MAX_CANDIDATES`,
+`_DEFAULT_CANDIDATES` and `_OUTCOME_FLOOR` env vars). They have no effect and
+log a startup warning; delete them. An empty `token_costs: {}` logs nothing.
+`mob.default_rounds` and `mob.checkpoint_rounds` accept 1..5 directly.
 
 Containers use rule 1 with a path that does not exist and configure
 everything through environment variables. Defaults resolved relative to the
@@ -136,7 +136,7 @@ Booleans accept `true`, `false`, `1`, `0`. A malformed boolean, integer, or
 chat duration is logged and ignored, keeping the file value; other malformed
 values fail validation at startup.
 
-No env override exists for `stalled_check_interval`, `token_costs`,
+No env override exists for `stalled_check_interval`,
 `chat.resume_budget_tokens`, `chat.rehydration_timeout`, `mob.guests`,
 `knowledge.providers`,
 `backends.agent.favorites`, `model_priors`, `jira.project_map`,
@@ -187,26 +187,6 @@ to the agent with every run. See
 
 The `knowledge` block and the audit log's line format are described in
 [Knowledge providers](knowledge.md).
-
-## Token cost rates
-
-`token_costs` maps a model slug to USD-per-token rates (`prompt`,
-`completion`, optional `cache_read` and `cache_write`) used for card cost
-reporting. When `llm_endpoint.type` is `openai`, rates are filled from the
-endpoint catalog and hand-listed entries act as overrides. A model the
-gateway serves without usable pricing is priced from the Artificial Analysis
-list price when the selection catalog is configured and AA scores the
-model's family, and from `token_costs` only when that is missing too; the
-selector prices its candidates in the same order (see [model
-selection](model-selection.md#endpoint-pricing)). The list price supersedes
-a `token_costs` row matched by the vendor-stripped name or a gateway alias;
-to keep a hand-maintained rate for such a model, key the entry on the exact
-name usage reports carry for it: the served slug on OpenRouter, the name the
-gateway echoes in completions on an `openai` endpoint (the card's models-used
-list shows it). That row wins over the catalog for billing on every cost
-path. Missing cache
-rates derive as prompt x 0.10 (read) and prompt x 1.25 (write); a 0 means
-unset, so a free cache rate cannot be expressed. Config file only.
 
 ## Troubleshooting
 

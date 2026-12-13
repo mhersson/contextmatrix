@@ -541,7 +541,7 @@ order matches seq order.
   cache. `DeleteSession` archives cost columns to `chat_cost_archive` before
   the hard delete, and `AggregateCost` unions both tables. Both use one cost
   per session: a chat's cost (per metered frame the gateway-reported cost,
-  else the rate-table estimate; on the subscription, Claude Code's own
+  else the catalog estimate; on the subscription, Claude Code's own
   figure), a blueprint's recorded `spent_usd` (0 until recorded). The
   archive keeps `has_unpriced`, and the summary reports whether any session
   in the 30-day window has it.

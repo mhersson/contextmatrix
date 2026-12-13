@@ -1044,7 +1044,7 @@ neither is dropped, and so is a favorite rule left empty), the stats count
 Claude Code IDs as served, and `reasoning_effort` is empty.
 
 `price_source` says where the candidate's price came from (`gateway`, `aa`,
-`token_costs`, `none`); `scored_from` is the AA slug an automatic join scored
+`none`); `scored_from` is the AA slug an automatic join scored
 the priors from, empty for a `model_priors` entry and for a served candidate on
 the OpenRouter leg;
 `prior_source` is `aa` when the priors are AA scores and `model_priors` when
@@ -2162,7 +2162,7 @@ present except `subscription_cost_usd`; `card_count` counts cards with a
 
 `subscription_cost_usd` is the part of `estimated_cost_usd` from
 subscription-basis buckets: the API-equivalent cost of flat-rate subscription
-usage (Claude Code's figure, or an older rate-table estimate), not billed. It
+usage (Claude Code's figure, or an older CM estimate), not billed. It
 is omitted when zero. `estimated_cost_usd` leaves out `unpriced` usage, whose
 tokens are still counted.
 
@@ -2292,8 +2292,8 @@ refresh by re-fetching.
 ### POST /api/projects/{project}/recalculate-costs
 
 Admin-only in `auth.mode: multi`. Re-prices every card in the project from
-the current rates (see
-[token cost rates](configuration.md#token-cost-rates)).
+the current catalog prices (see
+[endpoint pricing](model-selection.md#endpoint-pricing)).
 
 ```json
 { "default_model": "claude-sonnet-4-6" }

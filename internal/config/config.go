@@ -23,14 +23,6 @@ import (
 	"github.com/mhersson/contextmatrix/internal/board"
 )
 
-// ModelRate defines per-token cost rates for a model.
-type ModelRate struct {
-	Prompt     float64 `yaml:"prompt"`
-	Completion float64 `yaml:"completion"`
-	CacheRead  float64 `yaml:"cache_read"`
-	CacheWrite float64 `yaml:"cache_write"`
-}
-
 // LLMEndpointConfig is CM's connection to the inference endpoint it reads model
 // metadata from (catalog for agent selection + chat picker proxy). type selects
 // the wire/catalog dialect; base_url + api_key address the endpoint.
@@ -987,14 +979,13 @@ type Config struct {
 	StalledCheckInterval string `yaml:"stalled_check_interval"`
 	// RemovedCORSOrigin only lets a stale cors_origin key decode; it is
 	// warned about and never read.
-	RemovedCORSOrigin string               `yaml:"cors_origin,omitempty"`
-	WorkflowSkillsDir string               `yaml:"workflow_skills_dir"`
-	TaskSkills        TaskSkillsConfig     `yaml:"task_skills"`
-	Theme             string               `yaml:"theme"`
-	TokenCosts        map[string]ModelRate `yaml:"token_costs"`
-	LLMEndpoint       LLMEndpointConfig    `yaml:"llm_endpoint"`
-	ClaudeCode        ClaudeCodeConfig     `yaml:"claude_code"`
-	MCPAPIKey         string               `yaml:"mcp_api_key"`
+	RemovedCORSOrigin string            `yaml:"cors_origin,omitempty"`
+	WorkflowSkillsDir string            `yaml:"workflow_skills_dir"`
+	TaskSkills        TaskSkillsConfig  `yaml:"task_skills"`
+	Theme             string            `yaml:"theme"`
+	LLMEndpoint       LLMEndpointConfig `yaml:"llm_endpoint"`
+	ClaudeCode        ClaudeCodeConfig  `yaml:"claude_code"`
+	MCPAPIKey         string            `yaml:"mcp_api_key"`
 	// Backends declares the agent (task execution) and chat backend entries.
 	// The mapping's key set is closed - see Backends.UnmarshalYAML.
 	Backends      Backends      `yaml:"backends"`
@@ -1009,11 +1000,14 @@ type Config struct {
 	OpStore       OpStoreConfig `yaml:"op_store"`
 	// RemovedBestOfN only lets a stale best_of_n block decode; it is warned
 	// about and never read.
-	RemovedBestOfN map[string]any  `yaml:"best_of_n,omitempty"`
-	Mob            MobConfig       `yaml:"mob"`
-	Knowledge      KnowledgeConfig `yaml:"knowledge"`
-	Auth           AuthConfig      `yaml:"auth"`
-	Instance       InstanceConfig  `yaml:"instance"`
+	RemovedBestOfN map[string]any `yaml:"best_of_n,omitempty"`
+	// RemovedTokenCosts only lets a stale token_costs block decode; it is
+	// warned about and never read.
+	RemovedTokenCosts map[string]any  `yaml:"token_costs,omitempty"`
+	Mob               MobConfig       `yaml:"mob"`
+	Knowledge         KnowledgeConfig `yaml:"knowledge"`
+	Auth              AuthConfig      `yaml:"auth"`
+	Instance          InstanceConfig  `yaml:"instance"`
 }
 
 func defaults() *Config {
@@ -1683,6 +1677,11 @@ func warnRemovedKeys(cfg *Config) {
 	if cfg.RemovedBestOfN != nil {
 		slog.Warn("best_of_n is removed and ignored; delete it from the config",
 			"key", "best_of_n", "value", cfg.RemovedBestOfN)
+	}
+
+	if len(cfg.RemovedTokenCosts) > 0 {
+		slog.Warn("token_costs is removed and ignored; delete it from the config",
+			"key", "token_costs")
 	}
 }
 

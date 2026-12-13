@@ -120,7 +120,7 @@ var (
 // the timeout-checker ticker and the lease rules compare timestamps against
 // the same monotonic reading. The service adopts that clock, so a test that
 // fakes time builds its lock managers with lock.NewManagerWithClock.
-func NewCardServiceRepos(store storage.Store, bus *events.Bus, tokenCosts map[string]ModelRate, repos ...*BoardsRepo) (*CardService, error) {
+func NewCardServiceRepos(store storage.Store, bus *events.Bus, repos ...*BoardsRepo) (*CardService, error) {
 	if len(repos) == 0 {
 		return nil, errors.New("card service: at least one boards repo is required")
 	}
@@ -167,7 +167,6 @@ func NewCardServiceRepos(store storage.Store, bus *events.Bus, tokenCosts map[st
 	svc := &CardService{
 		store:            store,
 		bus:              bus,
-		tokenCosts:       tokenCosts,
 		repos:            repos,
 		repoIndex:        index,
 		heartbeatTimeout: repos[0].Lock.Timeout(),

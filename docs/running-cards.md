@@ -323,10 +323,10 @@ first run in a repository.
 Workers call `report_usage` with prompt, completion and cache tokens, the
 model, an optional provider-reported cost, and a `source`. The agent backend
 is the only collector: its calls carry measured counts. Skills and interactive
-callers report estimates and omit `source`. Rates come from `token_costs` or the
-endpoint catalog; metered usage with neither a provider-reported cost nor a
-known price is stored unpriced (`cost_basis: unpriced`) at `$0`, outside
-the card's cost total. Where it shows:
+callers report estimates and omit `source`. Prices come from the model
+catalog; metered usage with neither a provider-reported cost nor a known price
+is stored unpriced (`cost_basis: unpriced`) at `$0`, outside the card's cost
+total. Where it shows:
 
 - Card **Info** tab, "Models used": a total that includes subtasks, a cost
   bar and legend split by role, this card's models grouped under each role,
@@ -338,13 +338,13 @@ the card's cost total. Where it shows:
   leaves unpriced usage out carries `+`; one at $0 with unpriced usage reads
   "no price".
 - `recalculate_costs` (MCP) or `POST .../recalculate-costs` re-prices
-  estimated buckets after a rate change and prices unpriced usage once its
+  estimated buckets after a price change and prices unpriced usage once its
   model has a price; actual costs are never re-priced and subscription
   buckets are never modified.
 
 A Claude Code run reports with `cost_basis: subscription`. Its reported cost
 is Claude Code's own figure, API-equivalent and not billed; CM never prices
-the report from a rate table (see [Claude Code cost](remote-execution.md#cost)); it is kept in
+the report (see [Claude Code cost](remote-execution.md#cost)); it is kept in
 buckets of its own and the UI marks it `≈` wherever it shows (see
 [web UI](web-ui.md#board-view)). No card budget is enforced on it: a Claude
 Code run has no per-card cost ceiling.

@@ -182,7 +182,7 @@ instead:
 | Eligibility       | trusted-creator allowlist                     | automatic AA family join screened by the same allowlist, or a `model_priors` entry |
 | Quality source    | AA row joined by mapped slug                  | the closest scored row of the joined AA family, or verbatim `model_priors` |
 | Variant handling  | highest-intelligence row per served slug      | the row for the wanted effort (served suffix, else `llm_endpoint.reasoning_effort` for OpenAI families) when scored; else closest row first: the family base row when scored, else the fewest-stripped scored variant |
-| Pricing / window  | OpenRouter catalog                            | window from the endpoint catalog; candidate price from the gateway, else AA, else `token_costs` |
+| Pricing / window  | OpenRouter catalog                            | window from the endpoint catalog; candidate price from the gateway, else AA |
 
 **The automatic join.** Served ids and AA slugs are reduced to one canonical
 family key: lowercase, vendor prefix dropped, dots rewritten to dashes, and
@@ -254,7 +254,7 @@ degenerates into "highest prior wins" - the most expensive frontier model on
 every pick, on every card. Nothing errors, and cost reporting still looks
 right, because card costs are priced separately.
 
-Three sources feed the price, and the candidate and the card-cost paths read
+Two sources feed the price, and the candidate and the card-cost paths read
 them differently.
 
 **Both pricing dialects are read** from the gateway's `/models`. Pricing
@@ -271,8 +271,7 @@ numbers are scaled down. Cache rates resolve independently of the
 prompt/completion pair, so a gateway that omits them still yields usable
 input/output rates. Long-context step pricing (`tiers`) is not read - CM prices
 a model with one rate pair, and the base tier is the honest choice for the
-band; a run crossing a tier boundary is therefore under-costed, and
-`token_costs` is the lever if that matters.
+band; a run crossing a tier boundary is therefore under-costed.
 
 **Artificial Analysis publishes a list price** per row
 (`price_1m_input_tokens`, `price_1m_output_tokens`, `price_1m_cache_hit_tokens`,
@@ -280,60 +279,47 @@ band; a run crossing a tier boundary is therefore under-costed, and
 indices. A row that prices neither the input nor the output side counts as
 unpriced; the cache rates never decide that and only reach card costs.
 
-**`token_costs` is the operator's table**, resolved per model in this order,
-first hit wins: the served slug (`anthropic/claude-opus-5`), the slug with
-its vendor prefix stripped (`claude-opus-5`), then each `alias_names` entry
-the gateway lists - which is how a table keyed on dated model names
-(`claude-sonnet-4-5-20250929`) prices a gateway serving the undated slug. A
-rate row that prices neither prompt nor completion tokens counts as absent.
-
 **The candidate** the selector sees is priced from the gateway when it
 published a non-zero price, else from the joined AA row's list price, else
-from `token_costs`, else 0. AA beats `token_costs` on purpose: the list price is
-live, the table is whatever the operator last typed. The gateway's own price
-always wins, so a gateway that does publish prices is unaffected. The
-`model_priors` path has no AA row and resolves gateway, then `token_costs`,
+0. The gateway's own price always wins, so a gateway that does publish prices
+is unaffected. The `model_priors` path has no AA row and resolves gateway,
 then 0.
 
 **Card costs** follow the same order, except that a model the gateway
 publishes at 0 bills at $0 although the selector ranks it on the list price.
 After the join, every served model the gateway left unpriced adopts the list
-price of the AA row the join chose for it, all four rates, on the catalog entry behind `Rate()`,
-replacing a `token_costs` fill. The floor and the allowlist gate selection,
+price of the AA row the join chose for it, all four rates, on the catalog
+entry behind `Rate()`. The floor and the allowlist gate selection,
 not billing: a model they exclude is priced the same way, so a pinned or
 chat-picked model outside the candidate set still costs. Every cost path
 (usage reports, recalculation, chat pricing) then bills the model at the
-number the selector ranked it on, and a gateway without a pricing block
-needs no `token_costs` table for card costs to come out. A usage report
-names the model the way the gateway echoed it in the completion, which on
+number the selector ranked it on. A usage report names the model the way the
+gateway echoed it in the completion, which on
 a gateway serving vendor-prefixed ids is the bare name (`claude-opus-5`)
 or a dated snapshot (`gpt-5.4-2026-03-05`) or a Bedrock model id (`anthropic.claude-haiku-4-5-20251001-v1:0`); `Rate()` resolves such a name
 to the served id through the vendor-stripped id or a gateway alias, else
 through the name with its date token removed (never an effort word: `sonar`
 is not `sonar-reasoning`), and leaves a name two served models could claim
 unpriced rather than guess. This resolution is endpoint-leg only: OpenRouter
-echoes the served slug, so that leg keeps its exact lookup. What stays on
-`token_costs` (or the gateway): a served model that cannot use tools, one
-no AA family matches, one whose family has no scored row, and the
-`model_priors` path, which has no AA row. An exact-slug `token_costs` entry
-still wins over the catalog for card costs (see
-[token cost rates](configuration.md#token-cost-rates)), so negotiated or
-cache-aware rates remain the operator's lever. A row that omits a cache
-rate leaves it unset, and the prompt-derived multipliers cover it.
+echoes the served slug, so that leg keeps its exact lookup. Only the gateway
+prices a served model that cannot use tools, one no AA family matches, one
+whose family has no scored row, and the `model_priors` path, which has no AA
+row; without a gateway price their usage is stored unpriced. A price that
+omits a cache rate leaves it unset, and the prompt-derived multipliers cover
+it.
 
 The adopted row is the one the priors came from, named by `source` in the
 "endpoint model scored" refresh log line. A family whose scored rows carry
 different prices (dated snapshots of one served id, say) is billed at that
-row's price; an exact-slug `token_costs` entry is the correction. Because
-the list price is now part of the catalog's pricing, an AA outage after a
-successful refresh keeps the last-good priced catalog behind `Rate()`
-rather than swapping in a fresh unpriced one; only a first-ever refresh
-adopts the served set unpriced so pickers and pin validation work.
+row's price. Because the list price is part of the catalog's pricing, an AA
+outage after a successful refresh keeps the last-good priced catalog behind
+`Rate()` rather than swapping in a fresh unpriced one; only a first-ever
+refresh adopts the served set unpriced so pickers and pin validation work.
 
-Every model still unpriced for card costs after both fills is logged at
+Every model still unpriced for card costs after the AA fill is logged at
 WARN, once per refresh, naming the slug: its card usage will be stored
 unpriced, outside the cost total. Every
-candidate still unpriced after all three sources is logged separately: the
+candidate still unpriced after both sources is logged separately: the
 selector will treat it as free and it will win any price comparison it
 enters. Both warnings are the tripwire for a gateway changing its pricing
 schema again.
@@ -374,7 +360,7 @@ What the Builder produces depends on configuration
 | agent backend enabled and `aa_api_key` set                               | `aa+candidates`           | full catalog: candidates, pricing, pickers, validation         |
 | no AA key, `llm_endpoint.type: openai`                                   | `endpoint-pricing-only`   | pricing and pickers only, no candidates                        |
 | no AA key, agent or architect enabled, or chat enabled with an `api_key` | `openrouter-catalog-only` | served set and pricing only, no candidates                     |
-| none of the above                                                        | no Builder                | no pricing beyond `token_costs`, no pickers, no pin validation |
+| none of the above                                                        | no Builder                | no pricing, no pickers, no pin validation                      |
 
 The startup log line `model catalog builder initialized` names the mode.
 
@@ -469,7 +455,7 @@ Each `CandidateModel` carries:
 | Field                                             | Content                                                        |
 | ------------------------------------------------- | -------------------------------------------------------------- |
 | `slug`                                            | the served model identifier the agent passes to the gateway    |
-| `prompt_price_per_tok`, `completion_price_per_tok`| USD per token: the gateway's price, else the AA list price, else `token_costs` (see [endpoint pricing](#endpoint-pricing)) |
+| `prompt_price_per_tok`, `completion_price_per_tok`| USD per token: the gateway's price, else the AA list price (see [endpoint pricing](#endpoint-pricing)) |
 | `context_window`                                  | tokens                                                         |
 | `coder_prior`, `reviewer_prior`                   | normalized quality, `[0, 1]`                                   |
 | `creator`                                         | vendor prefix, drives the agent's vendor-diversity preference; empty on Claude Code candidates |

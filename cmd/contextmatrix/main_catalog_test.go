@@ -207,20 +207,17 @@ func TestUnpricedClaudeCodeDefault(t *testing.T) {
 	tests := []struct {
 		name    string
 		cc      config.ClaudeCodeConfig
-		costs   map[string]config.ModelRate
 		agentAA bool
 		want    string
 	}{
-		{"not configured", config.ClaudeCodeConfig{}, nil, false, ""},
-		{"AA catalog built", configured, nil, true, ""},
-		{"no token_costs rows", configured, nil, false, "claude-sonnet-5-5"},
-		{"default has a row", configured, map[string]config.ModelRate{"claude-sonnet-5-5": {}}, false, ""},
-		{"unrelated rows only", configured, map[string]config.ModelRate{"other/model": {}}, false, "claude-sonnet-5-5"},
+		{"not configured", config.ClaudeCodeConfig{}, false, ""},
+		{"AA catalog built", configured, true, ""},
+		{"no AA catalog", configured, false, "claude-sonnet-5-5"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := &config.Config{ClaudeCode: tt.cc, TokenCosts: tt.costs}
+			cfg := &config.Config{ClaudeCode: tt.cc}
 			assert.Equal(t, tt.want, unpricedClaudeCodeDefault(cfg, tt.agentAA))
 		})
 	}

@@ -7794,8 +7794,8 @@ func TestManager_BackfillBlueprintViews(t *testing.T) {
 }
 
 // TestHandleUsageEntry_GatewayCost verifies a frame's gateway-reported cost
-// wins over the rate table, and that the rate table (and its unknown-model
-// signal) is used only for frames without one.
+// wins over the pricer, and that the pricer (and its unknown-model signal) is
+// used only for frames without one.
 func TestHandleUsageEntry_GatewayCost(t *testing.T) {
 	tests := []struct {
 		name        string

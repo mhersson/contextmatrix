@@ -161,11 +161,11 @@ when Claude Code reported one, and its last-seen windows in
 `subscription_usage`, each `{window, utilization, status?, resets_at}` with a
 non-empty `window`, a non-negative `utilization` and an RFC 3339 `resets_at`.
 CM stores the figure as an API-equivalent cost, not billed, and never prices
-a subscription report from a rate table. `subscription_usage` is refused without
+a subscription report. `subscription_usage` is refused without
 that basis, and any other `cost_basis` value, `unpriced` included, is
 refused. A window whose `resets_at` is the zero time is dropped before CM
 stores the readings. The other rules are in
-[agent workflow](agent-workflow.md#token-cost-configuration).
+[agent workflow](agent-workflow.md#token-costs).
 
 ### Projects
 

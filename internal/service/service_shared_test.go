@@ -56,7 +56,7 @@ func newSharedService(t *testing.T, heartbeat time.Duration) (*CardService, *clo
 	lockMgr.SetShared("lap-a", 5*time.Minute, time.Hour)
 
 	queue := gitops.NewCommitQueue(gitMgr, 0)
-	svc := newTestCardService(t, store, events.NewBus(), nil, &BoardsRepo{
+	svc := newTestCardService(t, store, events.NewBus(), &BoardsRepo{
 		Git:           gitMgr,
 		Dir:           boardsDir,
 		GitAutoCommit: true,

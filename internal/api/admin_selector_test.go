@@ -362,7 +362,7 @@ func previewCatalog() *stubSelectorCatalog {
 			"a/cheap":  {PriceSource: "aa", ScoredFrom: "cheap-1", PriorSource: modelcatalog.PriorSourceAA},
 			"a/mid":    {PriceSource: "gateway", PriorSource: modelcatalog.PriorSourceModelPriors},
 			"b/pricey": {PriceSource: "gateway", PriorSource: modelcatalog.PriorSourceAA},
-			"c/weak":   {PriceSource: "token_costs", PriorSource: modelcatalog.PriorSourceAA},
+			"c/weak":   {PriceSource: "none", PriorSource: modelcatalog.PriorSourceAA},
 		},
 	}
 }
@@ -396,7 +396,7 @@ func TestAdminSelectorCandidates_ReportsInputsSorted(t *testing.T) {
 	assert.InDelta(t, 1e-6, got.Candidates[0].PromptPricePerTok, 1e-15)
 	assert.Equal(t, 200000, got.Candidates[0].ContextWindow)
 	assert.Equal(t, "aa", got.Candidates[0].PriceSource)
-	assert.Equal(t, "token_costs", got.Candidates[3].PriceSource)
+	assert.Equal(t, "none", got.Candidates[3].PriceSource)
 	assert.Equal(t, "cheap-1", got.Candidates[0].ScoredFrom)
 	assert.Equal(t, "aa", got.Candidates[0].PriorSource)
 	assert.Equal(t, "model_priors", got.Candidates[1].PriorSource)

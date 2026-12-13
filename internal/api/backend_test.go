@@ -4345,7 +4345,7 @@ func testSetupSharedBoards(t *testing.T, instance string) (*service.CardService,
 	lockMgr := lock.NewManager(store, 30*time.Minute)
 	lockMgr.SetShared(instance, time.Minute, time.Hour)
 
-	svc, err := service.NewCardServiceRepos(store, bus, nil, &service.BoardsRepo{
+	svc, err := service.NewCardServiceRepos(store, bus, &service.BoardsRepo{
 		Name:          service.DefaultRepoName,
 		Git:           git,
 		Dir:           boardsDir,

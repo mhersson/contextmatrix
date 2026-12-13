@@ -765,8 +765,9 @@ func (m *Manager) handleUsageEntry(ctx context.Context, sessionID, project, fall
 		model = fallbackModel
 	}
 
-	// A metered frame's gateway cost wins; the rate table prices only metered
-	// frames without one, so the unknown-model signal counts table-priced frames.
+	// A metered frame's gateway cost wins; CM's catalog price (the gateway's
+	// published price, else the Artificial Analysis list price) prices only
+	// metered frames without one, so the unknown-model signal counts those.
 	// A subscription frame's cost is Claude Code's API-equivalent figure, carried
 	// on a turn's closing frames; pricing its per-call frames too would count the
 	// turn twice.

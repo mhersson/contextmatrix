@@ -171,7 +171,7 @@ func newImportEnv(t *testing.T, projectMap map[string]config.JiraProjectMapping)
 	require.NoError(t, err)
 
 	bus := events.NewBus()
-	cards, err := service.NewCardServiceRepos(store, bus, nil, &service.BoardsRepo{
+	cards, err := service.NewCardServiceRepos(store, bus, &service.BoardsRepo{
 		Name:          service.DefaultRepoName,
 		Git:           gitMgr,
 		Dir:           boardsDir,

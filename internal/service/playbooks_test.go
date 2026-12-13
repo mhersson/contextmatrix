@@ -88,7 +88,7 @@ func newPlaybookTestEnv(t *testing.T) *playbookTestEnv {
 	gitMgr, err := gitops.NewManager(dir, "", "test", gitopsTestProvider(t))
 	require.NoError(t, err)
 
-	cardSvc := newTestCardService(t, cards, bus, nil, &BoardsRepo{
+	cardSvc := newTestCardService(t, cards, bus, &BoardsRepo{
 		Git:  gitMgr,
 		Dir:  dir,
 		Lock: lock.NewManager(cards, 30*time.Minute),

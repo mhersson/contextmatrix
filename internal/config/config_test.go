@@ -1838,35 +1838,6 @@ func TestValidate_PATMode_RejectsAppFields(t *testing.T) {
 	assert.Contains(t, err.Error(), "github.app.* must be empty")
 }
 
-// TestConfigYamlExampleTokenCosts verifies that config.yaml.example ships with
-// sane token cost entries for every supported model:
-//   - every entry has both prompt and completion > 0 (non-zero rates)
-//   - no rate is absurdly high (> $1000/M tokens = > 0.001/token) - catches unit errors
-func TestConfigYamlExampleTokenCosts(t *testing.T) {
-	examplePath := filepath.Join("..", "..", "config.yaml.example")
-
-	// The example ships with auth_mode:"app" and placeholder zeros. Override to
-	// PAT mode so Validate() passes without real App credentials.
-	t.Setenv("CONTEXTMATRIX_GITHUB_AUTH_MODE", "pat")
-	t.Setenv("CONTEXTMATRIX_GITHUB_PAT_TOKEN", "test-token")
-
-	cfg, err := Load(examplePath)
-	require.NoError(t, err, "config.yaml.example must parse without error")
-
-	require.NotEmpty(t, cfg.TokenCosts, "token_costs must not be empty in config.yaml.example")
-
-	const maxRatePerToken = 0.001 // $1000 per million tokens - unit-error sentinel
-
-	for model, cost := range cfg.TokenCosts {
-		t.Run(model, func(t *testing.T) {
-			assert.Greater(t, cost.Prompt, 0.0, "prompt rate must be > 0 for %s", model)
-			assert.Greater(t, cost.Completion, 0.0, "completion rate must be > 0 for %s", model)
-			assert.Less(t, cost.Prompt, maxRatePerToken, "prompt rate suspiciously high for %s (units error?)", model)
-			assert.Less(t, cost.Completion, maxRatePerToken, "completion rate suspiciously high for %s (units error?)", model)
-		})
-	}
-}
-
 // ---------- HTTPS-only URL validation tests ----------
 
 // validBaseConfig returns a Config that passes Validate() except for the
@@ -4029,9 +4000,32 @@ func (h *slogRecords) warnedKeys() []string {
 	return keys
 }
 
+// logged renders the message and every attribute value of every record, at
+// any level, so a test can prove a value never reached the log.
+func (h *slogRecords) logged() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	var b strings.Builder
+
+	for _, r := range h.records {
+		b.WriteString(r.Message)
+
+		r.Attrs(func(a slog.Attr) bool {
+			b.WriteString(" " + a.Key + "=" + a.Value.String())
+
+			return true
+		})
+
+		b.WriteString("\n")
+	}
+
+	return b.String()
+}
+
 func TestLoad_RemovedKeysDecodeAndWarn(t *testing.T) {
 	removed := []string{
-		"cors_origin", "mob.max_rounds", "best_of_n",
+		"cors_origin", "mob.max_rounds", "best_of_n", "token_costs",
 		"CONTEXTMATRIX_CORS_ORIGIN", "CONTEXTMATRIX_MOB_MAX_ROUNDS",
 		"CONTEXTMATRIX_BEST_OF_N_MAX_CANDIDATES", "CONTEXTMATRIX_BEST_OF_N_DEFAULT_CANDIDATES",
 		"CONTEXTMATRIX_BEST_OF_N_OUTCOME_FLOOR",
@@ -4050,6 +4044,35 @@ func TestLoad_RemovedKeysDecodeAndWarn(t *testing.T) {
 		loadConfigFromYAML(t, "best_of_n:\n  max_candidates: 5\n  default_candidates: 3\n  outcome_floor: 0.4\n")
 
 		assert.Contains(t, logs.warnedKeys(), "best_of_n")
+	})
+
+	t.Run("yaml token_costs rows", func(t *testing.T) {
+		logs := recordSlog(t)
+		loadConfigFromYAML(t, "token_costs:\n"+
+			"  vendor/secret-model: { prompt: 0.000777, completion: 0.000888, cache_read: 0.000666 }\n"+
+			"  other-model: { prompt: 0.000555, completion: 0.000444 }\n")
+
+		var warned int
+
+		for _, k := range logs.warnedKeys() {
+			if k == "token_costs" {
+				warned++
+			}
+		}
+
+		assert.Equal(t, 1, warned, "one warning naming the key")
+
+		out := logs.logged()
+		for _, value := range []string{"secret-model", "other-model", "777", "888", "666", "555", "444"} {
+			assert.NotContains(t, out, value, "the log carries no value from the rows")
+		}
+	})
+
+	t.Run("yaml empty token_costs is silent", func(t *testing.T) {
+		logs := recordSlog(t)
+		loadConfigFromYAML(t, "token_costs: {}\n")
+
+		assert.NotContains(t, logs.warnedKeys(), "token_costs")
 	})
 
 	t.Run("env", func(t *testing.T) {
@@ -4090,6 +4113,7 @@ func TestDefaults_OmitsRemovedKeys(t *testing.T) {
 
 	assert.NotContains(t, m, "cors_origin")
 	assert.NotContains(t, m, "best_of_n")
+	assert.NotContains(t, m, "token_costs")
 
 	mob, ok := m["mob"].(map[string]any)
 	require.True(t, ok)

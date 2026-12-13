@@ -107,7 +107,7 @@ func newTwoRepoService(t *testing.T) (*twoRepos, func()) {
 
 	one, two := build(fOne), build(fTwo)
 
-	svc, err := NewCardServiceRepos(composite, bus, nil, one, two)
+	svc, err := NewCardServiceRepos(composite, bus, one, two)
 	require.NoError(t, err)
 
 	cleanup := func() {
@@ -175,7 +175,7 @@ func TestNewCardServiceRepos_Rejects(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := NewCardServiceRepos(f.store, bus, nil, tt.repos...)
+			_, err := NewCardServiceRepos(f.store, bus, tt.repos...)
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}

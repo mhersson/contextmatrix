@@ -50,7 +50,6 @@ func TestDefaultsRoundTrip(t *testing.T) {
 	assert.Equal(t, "boards", boards["name"])
 
 	// Free-form maps print empty, not null.
-	assert.Contains(t, text, "token_costs: {}")
 	assert.NotContains(t, text, ": null")
 
 	// Host-dependent paths stay empty for the installer to fill.

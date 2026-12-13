@@ -190,7 +190,7 @@ func setupDashboardServiceAt(t *testing.T, now time.Time) (*CardService, string,
 	lockMgr := lock.NewManagerWithClock(store, 30*time.Minute, fake)
 
 	commitQueue := gitops.NewCommitQueue(gitMgr, 0)
-	svc := newTestCardService(t, store, bus, nil, &BoardsRepo{
+	svc := newTestCardService(t, store, bus, &BoardsRepo{
 		Git:           gitMgr,
 		Dir:           boardsDir,
 		GitAutoCommit: true,
@@ -766,7 +766,7 @@ func TestGetDashboard_CostHasEstimates_RecentEstimatedCard_BothTrue(t *testing.T
 	svc, project, cleanup := setupDashboardServiceAt(t, now)
 	t.Cleanup(cleanup)
 
-	// Legacy TokenUsage with no breakdown is rate-table-estimated by
+	// Legacy TokenUsage with no breakdown is estimated by
 	// costHasEstimates's fallback rule; Updated defaults to card creation
 	// time (now), which is inside the last-30d window.
 	createCardWithUsage(ctx, t, svc, project, "recent-est", "model-a", 100, 50, 1.00)

@@ -45,7 +45,7 @@ func newStalledTestService(t *testing.T) (*CardService, *clock.FakeClock, func()
 	lockMgr := lock.NewManagerWithClock(store, 1*time.Millisecond, fake)
 
 	commitQueue := gitops.NewCommitQueue(gitMgr, 0)
-	svc := newTestCardService(t, store, bus, nil, &BoardsRepo{
+	svc := newTestCardService(t, store, bus, &BoardsRepo{
 		Git:           gitMgr,
 		Dir:           boardsDir,
 		GitAutoCommit: true,

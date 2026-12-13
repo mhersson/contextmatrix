@@ -2,8 +2,9 @@ package sentinel
 
 import protocol "github.com/mhersson/contextmatrix-protocol"
 
-// Pricer estimates a model's cost from CM's rate table and catalog; false when
-// the model has no price.
+// Pricer estimates a model's cost from CM's model catalog (the gateway's
+// published price, else the Artificial Analysis list price); false when the
+// model has no price.
 type Pricer interface {
 	PriceTokens(model string, prompt, cacheRead, cacheCreation, completion int64) (float64, bool)
 }

@@ -365,7 +365,7 @@ Each recorded run-kind status charges the heal's ledger one row on the LLM
 channel mode its dispatch ran on, once per run ID (`spend.go`):
 
 - Each usage row is charged its gateway cost (`cost_usd`) when the gateway
-  reported one, else the estimate from CM's rate table and model catalog
+  reported one, else the estimate from CM's model catalog
   (`CardService.PriceTokens`), the same rule card runs and chats use. A row
   priced neither way charges nothing. A published price of 0 is a price, so a
   free model charges $0.

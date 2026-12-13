@@ -52,7 +52,7 @@ type ModelCost struct {
 	EstimatedCostUSD float64 `json:"estimated_cost_usd"`
 	CardCount        int     `json:"card_count"`
 	// HasEstimates is true when any card folded into this row carries a
-	// rate-table-estimated cost. On the breakdown path this is bucket-level -
+	// CM-estimated cost. On the breakdown path this is bucket-level -
 	// only rows whose own (agent, model) bucket is estimated are flagged, so
 	// a card mixing actual and estimated buckets does not mark this row's
 	// actual-cost buckets; on the legacy fallback path (no breakdown) it is
@@ -75,7 +75,7 @@ type CardCost struct {
 	CompletionTokens int64   `json:"completion_tokens"`
 	EstimatedCostUSD float64 `json:"estimated_cost_usd"`
 	// HasEstimates is true when this card - or any subtask folded into it -
-	// carries a rate-table-estimated cost. See costHasEstimates.
+	// carries a CM-estimated cost. See costHasEstimates.
 	HasEstimates bool `json:"has_estimates,omitempty"`
 	// HasUnpriced is true when this card - or any subtask folded into it -
 	// holds usage EstimatedCostUSD leaves out. See costHasUnpriced.
@@ -121,7 +121,7 @@ type DashboardData struct {
 	// API-equivalent estimate of flat-rate subscription usage, not billed spend.
 	TotalSubscriptionCostUSD float64 `json:"total_subscription_cost_usd,omitempty"`
 	// TotalCostHasEstimates is true when any card contributing to
-	// TotalCostUSD carries a rate-table-estimated cost. See costHasEstimates.
+	// TotalCostUSD carries a CM-estimated cost. See costHasEstimates.
 	TotalCostHasEstimates bool `json:"total_cost_has_estimates,omitempty"`
 	// TotalCostHasUnpriced is true when any card counted in TotalCostUSD
 	// holds usage the total leaves out. See costHasUnpriced.
@@ -129,7 +129,7 @@ type DashboardData struct {
 	TotalCostUSDLast30d  float64 `json:"total_cost_usd_last_30d"`
 	// TotalCostHasEstimatesLast30d is true when any card contributing to
 	// TotalCostUSDLast30d (the same last-30d window bucketCostSeries walks)
-	// carries a rate-table-estimated cost. Scoped separately from
+	// carries a CM-estimated cost. Scoped separately from
 	// TotalCostHasEstimates so a legacy estimated card outside the 30d
 	// window does not permanently mark a fully-measured 30d figure.
 	TotalCostHasEstimatesLast30d bool `json:"total_cost_has_estimates_last_30d,omitempty"`
@@ -436,9 +436,9 @@ func bucketSparkline(cards []*board.Card, now time.Time, tz *time.Location) Metr
 	return ms
 }
 
-// costHasEstimates reports whether the card's cost includes any rate-table
-// estimate: an estimated breakdown bucket, or legacy non-zero cost with no
-// breakdown at all (predates cost_source and was rate-table priced).
+// costHasEstimates reports whether the card's cost includes any CM estimate:
+// an estimated breakdown bucket, or legacy non-zero cost with no breakdown at
+// all (predates cost_source and was priced by CM).
 func costHasEstimates(c *board.Card) bool {
 	for _, b := range c.UsageBreakdown {
 		if b.CostSource == board.CostSourceEstimated {

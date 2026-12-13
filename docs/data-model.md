@@ -474,7 +474,7 @@ one card. Empty-agent buckets roll up to the dashboard's `unassigned` label.
   subscription, `unpriced` for metered usage with neither a gateway cost nor
   a known price, and empty for priced metered usage. CM sets `unpriced`
   itself; `report_usage` refuses it as input.
-- `report_usage` never prices a subscription report from a rate table. Its
+- `report_usage` never prices a subscription report. Its
   bucket holds Claude Code's own figure (`cost_source: actual`), API-equivalent, not billed (see
   [Claude Code cost](remote-execution.md#cost)). A report without a figure
   adds its tokens at `$0` and opens its bucket with `cost_source: none`; an
@@ -650,7 +650,7 @@ and get reads carry it; a failure reading it leaves the cards unmarked.
 
 `subtask_cost_usd` sums the `estimated_cost_usd` of direct subtasks
 (single-card GET only; omitted when zero) and `subtask_cost_has_estimates`
-reports whether any of those costs include rate-table-estimated buckets.
+reports whether any of those costs include CM-estimated buckets.
 `subtask_cost_has_unpriced` reports whether any direct subtask holds an
 `unpriced` bucket with tokens: usage with no price, which `subtask_cost_usd`
 leaves out. Both flags are omitted when false.

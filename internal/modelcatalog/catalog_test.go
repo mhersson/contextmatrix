@@ -374,8 +374,7 @@ func TestBuilderLastRefreshed(t *testing.T) {
 }
 
 // TestCandidatePricePrecedence pins the selector-facing price order: the
-// gateway's own price, else the AA list price, else the token_costs fill,
-// else nothing. Rate() never sees the AA price; only candidates do.
+// gateway's own price, else the AA list price, else nothing.
 func TestCandidatePricePrecedence(t *testing.T) {
 	aaPriced := &aaModel{Slug: "row", PromptPrice: 2e-6, CompletionPrice: 8e-6}
 	aaUnpriced := &aaModel{Slug: "row"}
@@ -388,11 +387,8 @@ func TestCandidatePricePrecedence(t *testing.T) {
 		source             priceSource
 	}{
 		{"gateway beats aa", orEntry{PromptPrice: 1e-6, CompletionPrice: 5e-6, PriceSource: priceSourceGateway}, aaPriced, 1e-6, 5e-6, priceSourceGateway},
-		{"an untagged priced entry is the gateway's", orEntry{PromptPrice: 1e-6, CompletionPrice: 5e-6}, aaPriced, 1e-6, 5e-6, priceSourceGateway},
-		{"aa beats token_costs", orEntry{PromptPrice: 3e-6, CompletionPrice: 15e-6, PriceSource: priceSourceTokenCosts}, aaPriced, 2e-6, 8e-6, priceSourceAA},
 		{"aa on an unpriced entry", orEntry{}, aaPriced, 2e-6, 8e-6, priceSourceAA},
-		{"token_costs when aa is unpriced", orEntry{PromptPrice: 3e-6, CompletionPrice: 15e-6, PriceSource: priceSourceTokenCosts}, aaUnpriced, 3e-6, 15e-6, priceSourceTokenCosts},
-		{"token_costs on the priors path", orEntry{PromptPrice: 3e-6, CompletionPrice: 15e-6, PriceSource: priceSourceTokenCosts}, nil, 3e-6, 15e-6, priceSourceTokenCosts},
+		{"gateway on the priors path", orEntry{PromptPrice: 1e-6, CompletionPrice: 5e-6, PriceSource: priceSourceGateway}, nil, 1e-6, 5e-6, priceSourceGateway},
 		{"nothing", orEntry{}, aaUnpriced, 0, 0, priceSourceNone},
 		{"nothing on the priors path", orEntry{}, nil, 0, 0, priceSourceNone},
 	}
@@ -408,15 +404,16 @@ func TestCandidatePricePrecedence(t *testing.T) {
 }
 
 // TestBuildEndpointCandidatesPricesCandidates proves the build routes both
-// paths through candidatePrice: the AA join takes the row's list price over
-// the fill, and the model_priors path (no row) takes the fill.
+// paths through candidatePrice: the AA join takes the row's list price where
+// the gateway published none, and the model_priors path (no row) takes the
+// gateway's price.
 func TestBuildEndpointCandidatesPricesCandidates(t *testing.T) {
 	aa := []aaModel{
 		{Slug: "vendor-x-1", Creator: "vendor", IntelIndex: new(80.0), PromptPrice: 2e-6, CompletionPrice: 8e-6},
 	}
 	endpoint := map[string]orEntry{
-		"vendor-x-1": {PromptPrice: 3e-6, CompletionPrice: 15e-6, ContextWindow: 200000, Tools: true, PriceSource: priceSourceTokenCosts},
-		"model-c":    {PromptPrice: 5e-6, CompletionPrice: 25e-6, ContextWindow: 200000, Tools: true, PriceSource: priceSourceTokenCosts},
+		"vendor-x-1": {ContextWindow: 200000, Tools: true},
+		"model-c":    {PromptPrice: 5e-6, CompletionPrice: 25e-6, ContextWindow: 200000, Tools: true, PriceSource: priceSourceGateway},
 	}
 	priors := map[string]PriorOverride{"model-c": {Coder: 0.9, Reviewer: 0.88}}
 
@@ -433,14 +430,14 @@ func TestBuildEndpointCandidatesPricesCandidates(t *testing.T) {
 	assert.InDelta(t, 2e-6, bySlug["vendor-x-1"].Candidate.PromptPricePerTok, 1e-15)
 	assert.InDelta(t, 8e-6, bySlug["vendor-x-1"].Candidate.CompletionPricePerTok, 1e-15)
 
-	assert.Equal(t, priceSourceTokenCosts, bySlug["model-c"].PriceSource)
+	assert.Equal(t, priceSourceGateway, bySlug["model-c"].PriceSource)
 	assert.InDelta(t, 5e-6, bySlug["model-c"].Candidate.PromptPricePerTok, 1e-15)
 }
 
 // TestBuilderRateAdoptsAAListPriceWhenGatewayUnpriced: on the openai leg a
 // served model the gateway left unpriced is priced for card costs from the
-// AA row it was scored from, all four rates, ahead of the token_costs fill;
-// the candidate and Rate() then agree.
+// AA row it was scored from, all four rates; the candidate and Rate() then
+// agree.
 func TestBuilderRateAdoptsAAListPriceWhenGatewayUnpriced(t *testing.T) {
 	endpointSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"data":[{"id":"vendor/model-a","context_length":200000,
@@ -456,8 +453,7 @@ func TestBuilderRateAdoptsAAListPriceWhenGatewayUnpriced(t *testing.T) {
 	defer aaSrv.Close()
 
 	b := NewBuilder("aa-key", 0.5, []string{"vendor"}, time.Hour,
-		WithEndpoint(endpointSrv.URL, "secret", nil),
-		WithTokenCosts(map[string]ModelPrice{"model-a": {Prompt: 3e-6, Completion: 15e-6}}))
+		WithEndpoint(endpointSrv.URL, "secret", nil))
 	b.aaEndpoint = aaSrv.URL
 
 	cands := b.Candidates(context.Background())
@@ -467,7 +463,7 @@ func TestBuilderRateAdoptsAAListPriceWhenGatewayUnpriced(t *testing.T) {
 
 	price, ok := b.Rate(context.Background(), "vendor/model-a")
 	require.True(t, ok)
-	assert.InDelta(t, 2e-6, price.Prompt, 1e-15, "card costs adopt the AA list price over the token_costs fill")
+	assert.InDelta(t, 2e-6, price.Prompt, 1e-15, "card costs adopt the AA list price")
 	assert.InDelta(t, 8e-6, price.Completion, 1e-15)
 	assert.InDelta(t, 0.2e-6, price.CacheRead, 1e-15)
 	assert.InDelta(t, 2.5e-6, price.CacheWrite, 1e-15)
@@ -528,7 +524,7 @@ func TestBuildEndpointCandidatesAutomaticJoin(t *testing.T) {
 		{Slug: "claude-4-5-sonnet", Creator: "anthropic", IntelIndex: new(65.0)},
 	}
 	endpoint := map[string]orEntry{
-		"openai/gpt-5.2":             {PromptPrice: 3e-6, CompletionPrice: 15e-6, ContextWindow: 400000, Tools: true, PriceSource: priceSourceTokenCosts},
+		"openai/gpt-5.2":             {ContextWindow: 400000, Tools: true},
 		"deepseek-v4-flash":          {ContextWindow: 128000, Tools: true},
 		"vendor-dated-alias":         {ContextWindow: 128000, Tools: true, Aliases: []string{"gpt-5.2-2026-01-15"}},
 		"claude-sonnet-4-5-20250929": {PromptPrice: 3e-6, CompletionPrice: 15e-6, ContextWindow: 200000, Tools: true, PriceSource: priceSourceGateway},
@@ -536,7 +532,7 @@ func TestBuildEndpointCandidatesAutomaticJoin(t *testing.T) {
 		"outsider-1":                 {ContextWindow: 1000, Tools: true},
 		"weak-1":                     {ContextWindow: 1000, Tools: true},
 		"nothing-like-it":            {ContextWindow: 1000, Tools: true, Aliases: []string{"still-nothing"}},
-		"private-1":                  {PromptPrice: 5e-6, CompletionPrice: 25e-6, ContextWindow: 1000, Tools: true, PriceSource: priceSourceTokenCosts},
+		"private-1":                  {PromptPrice: 5e-6, CompletionPrice: 25e-6, ContextWindow: 1000, Tools: true, PriceSource: priceSourceGateway},
 		"embed-1":                    {ContextWindow: 1000, Tools: false},
 		"embed-prior-1":              {ContextWindow: 1000, Tools: false},
 	}
@@ -555,7 +551,8 @@ func TestBuildEndpointCandidatesAutomaticJoin(t *testing.T) {
 	}
 
 	// openai/gpt-5.2: vendor prefix and dot handled; the scored base row wins
-	// over the stronger medium variant; the AA list price beats the fill.
+	// over the stronger medium variant; the AA list price prices what the
+	// gateway did not.
 	require.Contains(t, bySlug, "openai/gpt-5.2")
 	got := bySlug["openai/gpt-5.2"]
 	assert.Equal(t, "gpt-5-2", got.Source)
@@ -587,13 +584,13 @@ func TestBuildEndpointCandidatesAutomaticJoin(t *testing.T) {
 	assert.Equal(t, "claude-4-5-sonnet", bySlug["claude-sonnet-4-5-20250929"].Source)
 	assert.Equal(t, priceSourceGateway, bySlug["claude-sonnet-4-5-20250929"].PriceSource)
 
-	// private-1: model_priors verbatim, no join, no creator, the fill's price.
+	// private-1: model_priors verbatim, no join, no creator, the gateway's price.
 	require.Contains(t, bySlug, "private-1")
 	assert.Equal(t, joinModelPriors, bySlug["private-1"].Join)
 	assert.Equal(t, "model_priors override", bySlug["private-1"].Source)
 	assert.InDelta(t, 0.9, bySlug["private-1"].Candidate.CoderPrior, 1e-9)
 	assert.Empty(t, bySlug["private-1"].Candidate.Creator)
-	assert.Equal(t, priceSourceTokenCosts, bySlug["private-1"].PriceSource)
+	assert.Equal(t, priceSourceGateway, bySlug["private-1"].PriceSource)
 
 	assert.NotContains(t, bySlug, "embed-1", "tool-incapable models are never scored")
 	assert.NotContains(t, bySlug, "embed-prior-1", "tool-incapable models are never scored")

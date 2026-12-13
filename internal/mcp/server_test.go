@@ -78,7 +78,7 @@ func setupMCP(t *testing.T, opts ...func(*ServerConfig)) *testEnv {
 	bus := events.NewBus()
 	lockMgr := lock.NewManager(store, 30*time.Minute)
 
-	svc, err := service.NewCardServiceRepos(store, bus, nil, &service.BoardsRepo{
+	svc, err := service.NewCardServiceRepos(store, bus, &service.BoardsRepo{
 		Name:          service.DefaultRepoName,
 		Git:           gitMgr,
 		Dir:           boardsDir,
@@ -1816,8 +1816,8 @@ func TestReportUsage(t *testing.T) {
 	assert.Equal(t, int64(2500), updated.TokenUsage.CompletionTokens)
 }
 
-// setupMCPWithCosts creates an MCP test environment with a token-cost map so
-// cost arithmetic can be verified in round-trip tests.
+// setupMCPWithCosts creates an MCP test environment whose catalog prices a
+// model, so cost arithmetic can be verified in round-trip tests.
 func setupMCPWithCosts(t *testing.T) *testEnv {
 	t.Helper()
 
@@ -1838,10 +1838,7 @@ func setupMCPWithCosts(t *testing.T) *testEnv {
 	bus := events.NewBus()
 	lockMgr := lock.NewManager(store, 30*time.Minute)
 
-	tokenCosts := map[string]service.ModelRate{
-		"claude-opus-4-7": {Prompt: 0.000005, Completion: 0.000025},
-	}
-	svc, err := service.NewCardServiceRepos(store, bus, tokenCosts, &service.BoardsRepo{
+	svc, err := service.NewCardServiceRepos(store, bus, &service.BoardsRepo{
 		Name:          service.DefaultRepoName,
 		Git:           gitMgr,
 		Dir:           boardsDir,
@@ -1849,6 +1846,14 @@ func setupMCPWithCosts(t *testing.T) *testEnv {
 		Lock:          lockMgr,
 	})
 	require.NoError(t, err)
+
+	svc.SetCatalogRateLookup(func(model string) (service.ModelRate, bool) {
+		if model == "claude-opus-4-7" {
+			return service.ModelRate{Prompt: 0.000005, Completion: 0.000025}, true
+		}
+
+		return service.ModelRate{}, false
+	})
 
 	workflowSkillsDir := filepath.Join(tmpDir, "workflow-skills")
 	require.NoError(t, os.MkdirAll(workflowSkillsDir, 0o755))

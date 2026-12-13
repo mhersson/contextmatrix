@@ -13,14 +13,14 @@ import (
 // newTestCardService builds a one-repo CardService through
 // NewCardServiceRepos, the constructor production wiring uses. An empty
 // repo.Name defaults to DefaultRepoName.
-func newTestCardService(tb testing.TB, store storage.Store, bus *events.Bus, tokenCosts map[string]ModelRate, repo *BoardsRepo) *CardService {
+func newTestCardService(tb testing.TB, store storage.Store, bus *events.Bus, repo *BoardsRepo) *CardService {
 	tb.Helper()
 
 	if repo.Name == "" {
 		repo.Name = DefaultRepoName
 	}
 
-	svc, err := NewCardServiceRepos(store, bus, tokenCosts, repo)
+	svc, err := NewCardServiceRepos(store, bus, repo)
 	require.NoError(tb, err)
 
 	return svc

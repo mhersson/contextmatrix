@@ -43,8 +43,7 @@ type aaModel struct {
 }
 
 // priced reports whether AA publishes a usable price for the row. A row that
-// prices neither side counts as unpriced, the same rule token_costs uses for
-// a rate row.
+// prices neither side counts as unpriced.
 func (m aaModel) priced() bool {
 	return m.PromptPrice != 0 || m.CompletionPrice != 0
 }

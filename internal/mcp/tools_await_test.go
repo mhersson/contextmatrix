@@ -65,7 +65,7 @@ func setupAwaitMCP(t *testing.T, awaitMax time.Duration) *awaitEnv {
 	fake := clock.Fake(start)
 	// The service adopts the lock manager's clock, so the fake must go in here.
 	lockMgr := lock.NewManagerWithClock(store, 30*time.Minute, fake)
-	svc, err := service.NewCardServiceRepos(store, bus, nil, &service.BoardsRepo{
+	svc, err := service.NewCardServiceRepos(store, bus, &service.BoardsRepo{
 		Name:          service.DefaultRepoName,
 		Git:           gitMgr,
 		Dir:           boardsDir,

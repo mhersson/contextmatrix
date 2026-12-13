@@ -1024,7 +1024,7 @@ export interface SentinelInfo {
 }
 
 /** Where a candidate's price came from; `aa` is the Artificial Analysis list price, shown when the gateway publishes none. */
-export type SelectorPriceSource = 'gateway' | 'aa' | 'token_costs' | 'none' | '';
+export type SelectorPriceSource = 'gateway' | 'aa' | 'none' | '';
 
 /** Whether a candidate's priors are AA scores or an operator model_priors entry. */
 export type SelectorPriorSource = 'aa' | 'model_priors';

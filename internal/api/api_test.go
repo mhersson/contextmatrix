@@ -115,7 +115,7 @@ transitions:
 	lockMgr := lock.NewManager(store, 30*time.Minute)
 
 	// Initialize service
-	svc, err := service.NewCardServiceRepos(store, bus, nil, &service.BoardsRepo{
+	svc, err := service.NewCardServiceRepos(store, bus, &service.BoardsRepo{
 		Name:          service.DefaultRepoName,
 		Git:           git,
 		Dir:           boardsDir,
@@ -736,7 +736,7 @@ transitions:
 
 	bus2 := events.NewBus()
 	lockMgr := lock.NewManager(store, 30*time.Minute)
-	svc2, err := service.NewCardServiceRepos(store, bus2, nil, &service.BoardsRepo{
+	svc2, err := service.NewCardServiceRepos(store, bus2, &service.BoardsRepo{
 		Name:          service.DefaultRepoName,
 		Git:           git,
 		Dir:           boardsDir,
@@ -1916,7 +1916,7 @@ func emptyTestSetup(t *testing.T) (*service.CardService, *events.Bus) {
 
 	bus := events.NewBus()
 	lockMgr := lock.NewManager(store, 30*time.Minute)
-	svc, err := service.NewCardServiceRepos(store, bus, nil, &service.BoardsRepo{
+	svc, err := service.NewCardServiceRepos(store, bus, &service.BoardsRepo{
 		Name:          service.DefaultRepoName,
 		Git:           git,
 		Dir:           boardsDir,
@@ -2627,7 +2627,7 @@ func testSetupWithRemoteExecution(t *testing.T, boardConfigYAML string) (*servic
 
 	bus := events.NewBus()
 	lockMgr := lock.NewManager(store, 30*time.Minute)
-	svc, err := service.NewCardServiceRepos(store, bus, nil, &service.BoardsRepo{
+	svc, err := service.NewCardServiceRepos(store, bus, &service.BoardsRepo{
 		Name:          service.DefaultRepoName,
 		Git:           git,
 		Dir:           boardsDir,
