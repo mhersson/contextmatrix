@@ -271,7 +271,7 @@ describe('SessionsPage', () => {
     expect(within(unrecorded).getByText('default')).toBeInTheDocument();
   });
 
-  it('a blueprint on Claude Code reads its spend as an API-equivalent estimate', async () => {
+  it('a blueprint on Claude Code reads its spend as API-equivalent', async () => {
     store = store.map((s) => (s.id === 'b1' ? { ...s, llm_channel: 'claude_code', subscription_cost_usd: 1.2 } : s));
     renderAt();
     await screen.findByText('Recipe box');

@@ -475,10 +475,16 @@ once someone has.
   except at a real gate, and to put the checks a person makes after the run in
   the playbook's follow-ups. It opens on for yolo and off for the other modes,
   follows the mode until the person flips it, is not remembered between dialogs,
-  and cannot be changed once the blueprint exists. The footer says why
-  Create is disabled, including a cost cap on a model CM cannot price;
-  Ctrl+Enter anywhere, or Enter in the title, creates. The button names the
-  outcome (Create chat, Create blueprint, or Create and run for yolo). A
+  and cannot be changed once the blueprint exists. A note under the cost cap
+  presets says what the cap does. While new blueprints start on Claude Code,
+  Claude Code applies it per run: each run gets at most what is left of the
+  cap, and the spend moves when a run ends. On an endpoint model CM has no
+  price for, the note reads "cost cap not applied: no price": the cap stops no
+  run while it works, and the architect starts no further run once the spend
+  the endpoint reports uses the cap up. A cap never disables Create. The
+  footer says why Create is disabled; Ctrl+Enter anywhere, or Enter in the
+  title, creates. The button names the outcome (Create chat, Create
+  blueprint, or Create and run for yolo). A
   blueprint whose architect does not start keeps the dialog open with the error,
   and with unchanged settings, Create then retries the same session. Opened from
   a chat's hand-off, the dialog is a New blueprint dialog without the tiles: a
@@ -496,8 +502,9 @@ once someone has.
   linking back to the chat ("handed over from a chat" without a link when the
   chat is gone). The pane header shows a blueprint's mode and cost cap,
   and the architect's spend from the blueprint view (the figure the scale bar
-  shows) where a chat's header shows its cost (the gateway's reported cost per
-  turn, else CM's estimate from token counts). A cost that includes Claude
+  shows) where a chat's header shows its cost (per metered turn the gateway's
+  reported cost, else CM's estimate from token counts; on the subscription,
+  Claude Code's own figure). A cost that includes Claude
   subscription usage reads "≈ $Y" when all of it does and
   "$X (≈ $Y subscription)" when mixed, with the same tooltip; a blueprint on
   Claude Code reads its whole spend as "≈ $Y", since the architect's figure
@@ -621,19 +628,25 @@ once someone has.
     architect's spend against the blueprint cap; the meter turns orange at 80%
     and red at the cap. The session's LLM channel labels that spend, each
     step's cost, the popover's spend and the board sheet's run cost:
-    ", API-equivalent" on Claude Code, and ", includes an API-equivalent
-    estimate" on the endpoint once the blueprint ran on the subscription
-    before. Click it (it is a button, also with no cap set) for a popover with
-    the labelled spend, the cap, +$2 / +$5 / +$10 raises (added to the cap, or
-    to the spend with no cap), an amount field and a "No cap" choice. An
-    amount at or below the spend is refused, as is any amount on a model CM
-    cannot price (only "No cap" is offered, and only when a cap is set). Raising
-    the cap continues a blueprint that stopped on its cap. The change goes to
-    the architect as a `cap` command that the transcript does not show; the
-    architect's confirmation line is the visible record, and the cell follows
-    the cap the architect republishes; the pane header's cap follows after a
-    successful save. Left of the spend sits the blueprint's mode over a small
-    "Mode" caption, in orange for yolo. Until the sign-off is approved or the
+    ", API-equivalent" on Claude Code, and ", includes API-equivalent cost,
+    not billed" on the endpoint once the blueprint ran on the subscription
+    before. On the endpoint, once a run had no price the spend and the board
+    sheet's run cost add ", some runs unpriced"; a session on Claude Code
+    never does, since Claude Code applies the cap to every run. Click the
+    spend (it is a button, also with no cap set) for a popover with the
+    labelled spend, the cap, +$2 / +$5 / +$10 raises (added to the cap, or to
+    the spend with no cap), an amount field and a "No cap" choice. An amount
+    at or below the spend is refused, and "No cap" saves only when a cap is
+    set. Under the choices a quiet note says what a cap does on this session:
+    on Claude Code that Claude Code applies it per run, and on an endpoint
+    model CM has no price for "cost cap not applied: no price"; the cap saves
+    on both. Raising the cap continues a blueprint that stopped on its cap.
+    The change goes to the architect as a `cap` command that the transcript
+    does not show; the architect's confirmation line is the visible record,
+    and the cell follows the cap the architect republishes; the pane header's
+    cap follows after a successful save. Left of the spend sits the
+    blueprint's mode over a small "Mode" caption, in orange for yolo. Until
+    the sign-off is approved or the
     pipeline ends it is a button too, for a popover listing the new-blueprint
     dialog's four modes with their descriptions, the current one marked; Switch
     sends the pick, and picking Yolo turns it into an orange Switch and run, as
@@ -826,8 +839,9 @@ dashboard.
   tick box, the pin, the title with a status dot (green while active and
   yellow while warm-idle, as in the sidebar), the project or projects, the
   mode as stored (Blueprints only), the cost and the last activity. The cost
-  follows the one-cost rule: a chat's is the gateway's reported cost per turn,
-  else CM's estimate from token counts; a blueprint's is the architect's
+  follows the one-cost rule: a chat's is, per metered turn, the gateway's
+  reported cost, else CM's estimate from token counts, and on the
+  subscription Claude Code's own figure; a blueprint's is the architect's
   recorded spend and "-" until one is recorded, never CM's estimate. A Claude
   subscription share and usage with no price are labelled as in the pane
   header.

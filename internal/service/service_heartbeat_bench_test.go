@@ -207,7 +207,7 @@ func newMultiProjectService(b *testing.B, numProjects int) *CardService {
 	bus := events.NewBus()
 	lockMgr := lock.NewManager(store, 30*time.Minute)
 	q := gitops.NewCommitQueue(gitMgr, 0)
-	svc := newTestCardService(b, store, bus, nil, &BoardsRepo{
+	svc := newTestCardService(b, store, bus, &BoardsRepo{
 		Git:           gitMgr,
 		Dir:           boardsDir,
 		GitAutoCommit: true,

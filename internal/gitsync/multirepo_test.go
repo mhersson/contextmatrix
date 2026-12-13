@@ -115,7 +115,7 @@ func newMultiNode(t *testing.T, upstream, instance string) *multiNode {
 		Lock: lock.NewManagerWithClock(privView, 30*time.Minute, clk), Queue: privQueue,
 	}
 
-	svc, err := service.NewCardServiceRepos(composite, bus, nil, private, team)
+	svc, err := service.NewCardServiceRepos(composite, bus, private, team)
 	require.NoError(t, err)
 
 	syncer := NewSyncer(teamGit, teamView, svc, bus, teamDir, true, true, time.Minute,

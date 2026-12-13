@@ -320,7 +320,7 @@ export interface CostText {
   /** Meter fill against the cap; null without a cap. */
   percent: number | null;
   tone: 'ok' | 'warn' | 'over';
-  /** The suffix naming a subscription estimate in the spend; '' when there is none. */
+  /** The suffix naming the API-equivalent subscription part of the spend; '' when there is none. */
   basis: string;
 }
 
@@ -330,18 +330,24 @@ export interface CostSession {
   subscription_cost_usd?: number;
 }
 
-/** The suffix naming a subscription estimate in a blueprint's spend; '' when there is none. */
+/** The suffix naming the API-equivalent subscription part of a blueprint's spend; '' when there is none. */
 export function costBasis(session: CostSession | undefined): string {
   if (session?.llm_channel === 'claude_code') return ', API-equivalent';
-  return (session?.subscription_cost_usd ?? 0) > 0 ? ', includes an API-equivalent estimate' : '';
+  return (session?.subscription_cost_usd ?? 0) > 0 ? ', includes API-equivalent cost, not billed' : '';
+}
+
+/** The suffix a spend carries when some runs had no price; '' when every run was priced. */
+export function unpricedRuns(priced: boolean, session: CostSession | undefined): string {
+  // Keyed on the channel: a Claude Code blueprint can hold `priced: false` events for good, yet Claude Code caps every run.
+  return priced || session?.llm_channel === 'claude_code' ? '' : ', some runs unpriced';
 }
 
 export function costLabel(cost: BlueprintCost, session?: CostSession): CostText {
   const spent = money(cost.spent_usd);
-  const unpriced = cost.priced ? '' : ', some runs unpriced';
+  const unpriced = unpricedRuns(cost.priced, session);
   const basis = costBasis(session);
   if (cost.cap_usd <= 0) {
-    const text = cost.priced ? `${spent}, no cap` : `${spent}${unpriced}`;
+    const text = unpriced ? `${spent}${unpriced}` : `${spent}, no cap`;
     return { text: `${text}${basis}`, percent: null, tone: 'ok', basis };
   }
   const percent = Math.min(100, (cost.spent_usd / cost.cap_usd) * 100);

@@ -52,7 +52,7 @@ type ModelCost struct {
 	EstimatedCostUSD float64 `json:"estimated_cost_usd"`
 	CardCount        int     `json:"card_count"`
 	// HasEstimates is true when any card folded into this row carries a
-	// rate-table-estimated cost. On the breakdown path this is bucket-level -
+	// CM-estimated cost. On the breakdown path this is bucket-level -
 	// only rows whose own (agent, model) bucket is estimated are flagged, so
 	// a card mixing actual and estimated buckets does not mark this row's
 	// actual-cost buckets; on the legacy fallback path (no breakdown) it is
@@ -62,7 +62,7 @@ type ModelCost struct {
 	// with no price: its tokens count here, its cost is left out.
 	HasUnpriced bool `json:"has_unpriced,omitempty"`
 	// Subscription is true when EstimatedCostUSD includes any API-equivalent
-	// estimate of flat-rate subscription usage; that part was not billed.
+	// cost of flat-rate subscription usage; that part was not billed.
 	Subscription bool `json:"subscription,omitempty"`
 }
 
@@ -75,13 +75,13 @@ type CardCost struct {
 	CompletionTokens int64   `json:"completion_tokens"`
 	EstimatedCostUSD float64 `json:"estimated_cost_usd"`
 	// HasEstimates is true when this card - or any subtask folded into it -
-	// carries a rate-table-estimated cost. See costHasEstimates.
+	// carries a CM-estimated cost. See costHasEstimates.
 	HasEstimates bool `json:"has_estimates,omitempty"`
 	// HasUnpriced is true when this card - or any subtask folded into it -
 	// holds usage EstimatedCostUSD leaves out. See costHasUnpriced.
 	HasUnpriced bool `json:"has_unpriced,omitempty"`
-	// SubscriptionCostUSD is the part of EstimatedCostUSD that is an
-	// API-equivalent estimate of flat-rate subscription usage.
+	// SubscriptionCostUSD is the part of EstimatedCostUSD that is
+	// API-equivalent cost of flat-rate subscription usage, not billed.
 	SubscriptionCostUSD float64 `json:"subscription_cost_usd,omitempty"`
 }
 
@@ -117,11 +117,11 @@ type DashboardData struct {
 	StateCountsParents map[string]int `json:"state_counts_parents"`
 	ActiveAgents       []ActiveAgent  `json:"active_agents"`
 	TotalCostUSD       float64        `json:"total_cost_usd"`
-	// TotalSubscriptionCostUSD is the part of TotalCostUSD that is an
-	// API-equivalent estimate of flat-rate subscription usage, not billed spend.
+	// TotalSubscriptionCostUSD is the part of TotalCostUSD that is
+	// API-equivalent cost of flat-rate subscription usage, not billed spend.
 	TotalSubscriptionCostUSD float64 `json:"total_subscription_cost_usd,omitempty"`
 	// TotalCostHasEstimates is true when any card contributing to
-	// TotalCostUSD carries a rate-table-estimated cost. See costHasEstimates.
+	// TotalCostUSD carries a CM-estimated cost. See costHasEstimates.
 	TotalCostHasEstimates bool `json:"total_cost_has_estimates,omitempty"`
 	// TotalCostHasUnpriced is true when any card counted in TotalCostUSD
 	// holds usage the total leaves out. See costHasUnpriced.
@@ -129,7 +129,7 @@ type DashboardData struct {
 	TotalCostUSDLast30d  float64 `json:"total_cost_usd_last_30d"`
 	// TotalCostHasEstimatesLast30d is true when any card contributing to
 	// TotalCostUSDLast30d (the same last-30d window bucketCostSeries walks)
-	// carries a rate-table-estimated cost. Scoped separately from
+	// carries a CM-estimated cost. Scoped separately from
 	// TotalCostHasEstimates so a legacy estimated card outside the 30d
 	// window does not permanently mark a fully-measured 30d figure.
 	TotalCostHasEstimatesLast30d bool `json:"total_cost_has_estimates_last_30d,omitempty"`
@@ -158,8 +158,8 @@ type DashboardData struct {
 	ChatCostUSDLast30d  float64   `json:"chat_cost_usd_last_30d"`
 	ChatCostUSDPrior30d float64   `json:"chat_cost_usd_prior_30d"`
 	ChatCostSeries30d   []float64 `json:"chat_cost_series_30d,omitempty"`
-	// ChatSubscriptionCostUSD is the part of ChatCostUSDLast30d that is a
-	// subscription estimate.
+	// ChatSubscriptionCostUSD is the part of ChatCostUSDLast30d that is
+	// API-equivalent subscription cost.
 	ChatSubscriptionCostUSD float64 `json:"chat_subscription_cost_usd,omitempty"`
 	// ChatCostHasUnpricedLast30d is true when ChatCostUSDLast30d leaves out the usage
 	// of a session with no gateway cost and no price.
@@ -436,9 +436,9 @@ func bucketSparkline(cards []*board.Card, now time.Time, tz *time.Location) Metr
 	return ms
 }
 
-// costHasEstimates reports whether the card's cost includes any rate-table
-// estimate: an estimated breakdown bucket, or legacy non-zero cost with no
-// breakdown at all (predates cost_source and was rate-table priced).
+// costHasEstimates reports whether the card's cost includes any CM estimate:
+// an estimated breakdown bucket, or legacy non-zero cost with no breakdown at
+// all (predates cost_source and was priced by CM).
 func costHasEstimates(c *board.Card) bool {
 	for _, b := range c.UsageBreakdown {
 		if b.CostSource == board.CostSourceEstimated {
@@ -470,7 +470,7 @@ func bucketUnpriced(b board.UsageBucket) bool {
 }
 
 // subscriptionCost sums the card's subscription-basis buckets: the part of its
-// cost that is an API-equivalent estimate, not billed spend.
+// cost that is API-equivalent, not billed spend.
 func subscriptionCost(c *board.Card) float64 {
 	var sum float64
 

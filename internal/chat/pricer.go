@@ -6,7 +6,7 @@ package chat
 // directly, avoiding a circular dependency.
 type Pricer interface {
 	// PriceTokens returns the estimated USD cost for the given token counts
-	// using the model's configured rates. Returns (cost, true) when the model
-	// is known, (0, false) when it is not.
+	// using the model's catalog price. Returns (cost, true) when the model
+	// has a price, (0, false) when it does not.
 	PriceTokens(model string, prompt, cacheRead, cacheCreation, completion int64) (float64, bool)
 }

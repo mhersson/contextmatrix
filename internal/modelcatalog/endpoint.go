@@ -52,13 +52,12 @@ func (b *Builder) EndpointModels(ctx context.Context) []EndpointModel {
 //   - per-million: USD per 1M tokens, as JSON numbers.
 //
 // A gateway switching dialects (or dropping the block) silently zeroes every
-// price, which is why endpointPricing.rate falls back across both and
-// applyTokenCosts covers the remainder.
+// price, which is why endpointPricing.rate falls back across both.
 //
 // Long-context step pricing (`tiers`) is deliberately not read: CM prices a
 // model with one rate pair, and the base tier is the honest choice for the
 // selector's price band. Cost accounting of a run that crosses a tier boundary
-// therefore understates it - `token_costs` is the lever if that matters.
+// therefore understates it.
 type endpointPricing struct {
 	// OpenRouter dialect: USD per token, as strings.
 	Prompt          string `json:"prompt"`
@@ -123,9 +122,9 @@ func perMillionPrice(v *float64) (float64, bool) {
 // and flattens it to the same orEntry shape used by the OpenRouter leg, so the
 // fusion and cost code are leg-agnostic. Tool capability is read from
 // capabilities.features, pricing from either dialect endpointPricing supports.
-// A gateway that publishes no pricing at all yields unpriced entries;
-// alias_names is carried so applyTokenCosts can resolve those against the
-// operator's rate table.
+// A gateway that publishes no pricing at all yields unpriced entries.
+// alias_names is carried for the AA join and for resolving usage-report model
+// names.
 func fetchEndpointCatalog(ctx context.Context, endpoint, apiKey string) (map[string]orEntry, error) {
 	url := strings.TrimRight(endpoint, "/") + "/models"
 

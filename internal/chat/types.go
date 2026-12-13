@@ -112,8 +112,8 @@ type Session struct {
 	// accumulated from all usage frames. Precision floor is ~$0.0001; migrate
 	// to integer cents if sub-cent billing accuracy is ever required.
 	EstimatedCostUSD float64 `json:"estimated_cost_usd,omitempty"`
-	// SubscriptionCostUSD is the part of EstimatedCostUSD priced at the list
-	// rate for subscription usage, which is not billed spend.
+	// SubscriptionCostUSD is the part of EstimatedCostUSD that is API-equivalent
+	// cost of subscription usage, which is not billed spend.
 	SubscriptionCostUSD float64 `json:"subscription_cost_usd,omitempty"`
 	// HasUnpriced is true once a metered usage frame had no gateway cost and
 	// no price: the session's cost (SpentUSD for a blueprint) leaves that usage out.
@@ -198,7 +198,8 @@ type TokenUsage struct {
 	OutputTokens      int64 `json:"output_tokens"`
 	CacheReadTokens   int64 `json:"cache_read_tokens"`
 	CacheCreateTokens int64 `json:"cache_creation_tokens"`
-	// CostUSD is the gateway-reported cost of this turn; 0 means none reported.
+	// CostUSD is the gateway-reported cost of this turn, or on a subscription
+	// frame Claude Code's API-equivalent figure; 0 means none reported.
 	CostUSD float64 `json:"cost_usd,omitempty"`
 	// CostBasis is protocol.CostBasisSubscription for a flat-rate subscription
 	// frame; empty for metered usage.

@@ -61,7 +61,7 @@ func newSharedAndPrivateService(t *testing.T) (*sharedPrivate, func()) {
 		Lock: lock.NewManagerWithClock(privView, 30*time.Minute, clk), Queue: gitops.NewCommitQueue(fPriv.git, 0),
 	}
 
-	svc, err := NewCardServiceRepos(composite, events.NewBus(), nil, team, private)
+	svc, err := NewCardServiceRepos(composite, events.NewBus(), team, private)
 	require.NoError(t, err)
 
 	runner := &fakeRunner{svc: svc, repo: "team"}

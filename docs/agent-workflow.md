@@ -730,40 +730,28 @@ execute-task's parent body) becomes a pointer note while metadata and sibling
 briefs are unchanged. Leave it unset unless certain; `run-autonomous`'s fast
 path reads the injected body directly.
 
-## Token cost configuration
+## Token costs
 
 Every skill step and the orchestrator call `report_usage` with the model that
-served them, so cost accumulates on the parent card. Rates live in
-`config.yaml` under `token_costs` as USD per token. Models served through an
-`openai`-type `llm_endpoint` are priced from the endpoint catalog and listed
-entries act as overrides; where that catalog publishes no usable pricing, the
-listed entries price the models for card costs; the selector reads them
-only when neither the gateway nor the Artificial Analysis list price
-prices the model (see [endpoint
-pricing](model-selection.md#endpoint-pricing)). See
-[configuration](configuration.md).
-
-```yaml
-token_costs:
-  claude-haiku-4-5:  { prompt: 0.000001, completion: 0.000005 } # $1 / $5 MTok
-  claude-sonnet-4-6: { prompt: 0.000003, completion: 0.000015 } # $3 / $15 MTok
-  claude-opus-4-6:   { prompt: 0.000005, completion: 0.000025 } # $5 / $25 MTok
-```
+served them, so cost accumulates on the parent card. CM holds no price table:
+it prices a report without a reported cost from the gateway's published price
+in the model catalog, and from nothing else (see [endpoint
+pricing](model-selection.md#endpoint-pricing)).
 
 Rules for `report_usage`:
 
 - `model` is the model that actually served the calls, read from system
   context, never derived from an agent's name: an agent named
   `claude-opus-5-orchestrator` is no proof its calls ran on `claude-opus-5`,
-  and a wrong name prices the tokens against the wrong row.
+  and a wrong name prices the tokens at the wrong model's price.
 - `prompt_tokens`, `completion_tokens`, `cache_read_tokens` and
   `cache_creation_tokens` are deltas since the last report; negative values
   are rejected. `actual_cost_usd` records provider-reported cost. A
   subscription run sends `cost_basis: "subscription"`, Claude Code's own
   figure in `actual_cost_usd` when Claude Code reported one, and its
   last-seen windows in `subscription_usage` (`window`, `utilization`,
-  `status`, RFC 3339 `resets_at`). CM never prices a subscription report from
-  a rate table: without a figure it records the tokens at `$0`.
+  `status`, RFC 3339 `resets_at`). CM never prices a subscription report:
+  without a figure it records the tokens at `$0`.
 - Metered usage with no `actual_cost_usd` and no known price for the
   model lands in a `cost_basis: unpriced` bucket at `$0`, outside the card's
   cost total.
@@ -779,11 +767,12 @@ Rules for `report_usage`:
 - While the card is claimed `agent_id` must match the holder; after release
   any `agent_id` is accepted, the post-release final-report path.
 
-`recalculate_costs` reprices from the current rate table: cards with a usage
-breakdown get every metered estimated bucket re-priced and their unpriced usage
-priced once its model has a price, while reported costs are never re-priced
-and subscription buckets are never modified; cards without a breakdown gain a
-cost only where tokens are non-zero and the stored cost is zero.
+`recalculate_costs` reprices from the current catalog prices: cards with a
+usage breakdown get every metered estimated bucket re-priced and their
+unpriced usage priced once its model has a price, while reported costs are
+never re-priced and subscription buckets are never modified; cards without a
+breakdown gain a cost only where tokens are non-zero and the stored cost is
+zero.
 
 ### Reporting measured usage (collector protocol)
 

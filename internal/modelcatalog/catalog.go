@@ -23,7 +23,7 @@ import (
 const refreshFailureCooldown = 60 * time.Second
 
 // CandidateProvenance is where a candidate's inputs came from, for the admin
-// selector views: PriceSource is gateway, aa, token_costs or none; ScoredFrom
+// selector views: PriceSource is gateway, aa or none; ScoredFrom
 // is the AA slug an automatic join scored the priors from, empty for a
 // model_priors entry and for a served candidate on the OpenRouter leg.
 type CandidateProvenance struct {
@@ -72,10 +72,6 @@ type Builder struct {
 	// carrying it for OpenAI families and ignores it for every other
 	// creator. Empty when unknown.
 	reasoningEffort string
-	// tokenCosts is the operator's token_costs rate table. On the endpoint leg
-	// it prices models the gateway serves without a pricing block; see
-	// applyTokenCosts.
-	tokenCosts map[string]ModelPrice
 
 	// favorites are operator-configured slugs (flattened across tiers/roles).
 	// They pass the Served() vendor screen even when their vendor is not
@@ -149,14 +145,6 @@ func WithReasoningEffort(effort string) BuilderOption {
 // Served() vendor screen regardless of vendor.
 func WithFavorites(favs []string) BuilderOption {
 	return func(b *Builder) { b.favorites = favs }
-}
-
-// WithTokenCosts registers the operator's token_costs rate table. On the
-// endpoint leg it prices models the gateway publishes without pricing, so the
-// selector's price band has something to work with; the gateway's own prices
-// still win where it publishes them.
-func WithTokenCosts(costs map[string]ModelPrice) BuilderOption {
-	return func(b *Builder) { b.tokenCosts = costs }
 }
 
 // NewBuilder constructs a Builder. floor<=0 defaults to 0.50; ttl<=0 to 6h.
@@ -606,23 +594,14 @@ func (b *Builder) refresh(ctx context.Context) ([]protocol.CandidateModel, error
 			return nil, err
 		}
 
-		// A gateway that publishes no pricing leaves every entry at 0, which
-		// makes the selector's price band vacuous. Fill those from token_costs
-		// before anything reads the catalog for card costs, and name what stays
-		// unpriced. Whether the selector sees a price is decided per candidate
-		// below, where the AA list price also counts.
-		filled, unpriced := applyTokenCosts(ep, b.tokenCosts)
-		if filled > 0 {
-			slog.Info("endpoint models priced from token_costs", "count", filled)
-		}
+		// Prices come from the gateway alone, so its list is adopted before
+		// the AA fetch: an AA outage leaves Rate on the fresh list and the
+		// candidates on their last good set.
+		b.setCatalog(ep)
 
 		// Without an AA key there are no selection candidates (the complexity
-		// selector is an agent-only concern) and no AA list price to fall
-		// back on, but per-slug pricing is populated.
+		// selector is an agent-only concern), but per-slug pricing is populated.
 		if b.aaKey == "" {
-			warnUnpriced(ep, unpriced)
-
-			b.setCatalog(ep)
 			b.provenance = map[string]CandidateProvenance{}
 			b.stats = CatalogStats{}
 
@@ -631,14 +610,6 @@ func (b *Builder) refresh(ctx context.Context) ([]protocol.CandidateModel, error
 
 		aaCat, err := fetchAAModels(ctx, b.aaEndpoint, b.aaKey)
 		if err != nil {
-			// The AA list price is part of the catalog's pricing now, so an
-			// AA outage keeps the last-good priced catalog rather than
-			// swapping in a fresh unpriced one. Only a first-ever refresh
-			// adopts the served set so Rate, Served and Validate work.
-			if b.lastCatalog == nil {
-				b.setCatalog(ep)
-			}
-
 			return nil, err
 		}
 
@@ -646,20 +617,7 @@ func (b *Builder) refresh(ctx context.Context) ([]protocol.CandidateModel, error
 
 		b.refreshClaudeCode(aa, ep)
 
-		built, exclusions, listPrices := buildEndpointCandidates(aa, ep, b.priors, b.floor, b.allowlist, b.reasoningEffort)
-
-		// The join found an AA row for each served model it could; adopt its
-		// list price for card costs where the gateway published none, so the
-		// number the selector ranked on is the number the card is billed at,
-		// and a pinned or chat-picked model outside the candidate set still
-		// costs. Only what AA also cannot price is left for the operator.
-		if n := applyAAListPrices(ep, listPrices); n > 0 {
-			slog.Info("endpoint models priced from the Artificial Analysis list price; a token_costs fill for them is replaced", "count", n)
-		}
-
-		warnUnpriced(ep, unpriced)
-
-		b.setCatalog(ep)
+		built, exclusions := buildEndpointCandidates(aa, ep, b.priors, b.floor, b.allowlist, b.reasoningEffort)
 
 		// Deterministic audit trail: the build iterates the endpoint map, so
 		// both lists arrive in map order. Sort by slug so refresh-to-refresh
@@ -700,7 +658,7 @@ func (b *Builder) refresh(ctx context.Context) ([]protocol.CandidateModel, error
 				"source", s.Source, "effort", s.Effort, "price_source", s.PriceSource)
 
 			if s.PriceSource == priceSourceNone {
-				slog.Warn("candidate has no price from the gateway, Artificial Analysis or token_costs; the selector will treat it as free",
+				slog.Warn("candidate has no price from the gateway or Artificial Analysis; the selector will treat it as free",
 					"slug", s.Candidate.Slug)
 			}
 		}
@@ -966,24 +924,16 @@ type aaExclusion struct {
 	Source string
 }
 
-// candidatePrice resolves the price a selection candidate carries and where
-// it came from: the gateway's own price when it published one, else the
-// joined AA row's list price, else the token_costs fill, else 0. A priced
-// entry not tagged token_costs is the gateway's, so an untagged catalog (a
-// test fixture) still ranks correctly. applyAAListPrices then copies an AA
-// price onto the catalog entry, so Rate() and card costs follow the same
-// order, except that a model the gateway published at 0 keeps its $0 card
-// price. row is nil on the model_priors path.
+// candidatePrice resolves the price a selection candidate ranks on and where
+// it came from: the gateway's own price when it published a non-zero one,
+// else the joined AA row's list price, else 0. It never reaches the catalog
+// entry behind Rate(). row is nil on the model_priors path.
 func candidatePrice(e orEntry, row *aaModel) (prompt, completion float64, source priceSource) {
-	entryPriced := e.PromptPrice != 0 || e.CompletionPrice != 0
-
 	switch {
-	case entryPriced && e.PriceSource != priceSourceTokenCosts:
+	case e.PromptPrice != 0 || e.CompletionPrice != 0:
 		return e.PromptPrice, e.CompletionPrice, priceSourceGateway
 	case row != nil && row.priced():
 		return row.PromptPrice, row.CompletionPrice, priceSourceAA
-	case entryPriced:
-		return e.PromptPrice, e.CompletionPrice, priceSourceTokenCosts
 	default:
 		return 0, 0, priceSourceNone
 	}
@@ -1017,15 +967,10 @@ type aaScored struct {
 // (the served name's own suffix, else the gateway's `effort` argument, which
 // reaches OpenAI families only); its creator must pass the allowlist.
 // Everything that yields no floor-clearing candidate is returned as an
-// exclusion with its reason and what was tried. listPrices carries, per
-// served slug, the AA list price (all four rates) of the row the join chose
-// whenever candidatePrice resolved the price to AA; it is captured before the
-// allowlist and floor screens because those gate selection, not billing.
-func buildEndpointCandidates(aa []aaModel, endpoint map[string]orEntry, priors map[string]PriorOverride, floor float64, allow []string, effort string) (scored []aaScored, exclusions []aaExclusion, listPrices map[string]ModelPrice) {
+// exclusion with its reason and what was tried.
+func buildEndpointCandidates(aa []aaModel, endpoint map[string]orEntry, priors map[string]PriorOverride, floor float64, allow []string, effort string) (scored []aaScored, exclusions []aaExclusion) {
 	maxIntel := maxIntelligence(aa)
 	idx := indexFamilies(aa)
-
-	listPrices = map[string]ModelPrice{}
 
 	for slug, e := range endpoint {
 		if !e.Tools {
@@ -1088,16 +1033,6 @@ func buildEndpointCandidates(aa []aaModel, endpoint map[string]orEntry, priors m
 			continue
 		}
 
-		prompt, completion, priceSrc := candidatePrice(e, &m)
-		if priceSrc == priceSourceAA {
-			listPrices[slug] = ModelPrice{
-				Prompt:     m.PromptPrice,
-				Completion: m.CompletionPrice,
-				CacheRead:  m.CacheReadPrice,
-				CacheWrite: m.CacheWritePrice,
-			}
-		}
-
 		if !isTrusted(m.Creator, allow) {
 			exclusions = append(exclusions, aaExclusion{Slug: slug, Reason: exclNotAllowed, Source: m.Slug})
 
@@ -1110,6 +1045,8 @@ func buildEndpointCandidates(aa []aaModel, endpoint map[string]orEntry, priors m
 
 			continue
 		}
+
+		prompt, completion, priceSrc := candidatePrice(e, &m)
 
 		scored = append(scored, aaScored{
 			Candidate: protocol.CandidateModel{
@@ -1128,7 +1065,7 @@ func buildEndpointCandidates(aa []aaModel, endpoint map[string]orEntry, priors m
 		})
 	}
 
-	return scored, exclusions, listPrices
+	return scored, exclusions
 }
 
 // lookupKey is one family key a served model is looked up under, with the

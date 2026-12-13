@@ -67,8 +67,7 @@ const (
 type CardService struct {
 	store          storage.Store
 	bus            *events.Bus
-	tokenCosts     map[string]ModelRate
-	catalogRate    func(model string) (ModelRate, bool)        // optional catalog-backed fallback
+	catalogRate    func(model string) (ModelRate, bool)        // optional catalog price lookup; nil prices nothing
 	modelValidator func(ctx context.Context, slug string) bool // optional catalog-backed pin validation
 
 	// repos are the boards repositories in config order; repoIndex maps a

@@ -110,7 +110,7 @@ func newSharedNode(t *testing.T, upstream, instance string) *sharedNode {
 
 	// The service names this repo "team" so the syncer's WithRepo("team")
 	// resolves to it for the write lock, the sync stamp and the leases.
-	svc, err := service.NewCardServiceRepos(store, bus, nil, &service.BoardsRepo{
+	svc, err := service.NewCardServiceRepos(store, bus, &service.BoardsRepo{
 		Name:          "team",
 		Store:         store,
 		Git:           gitMgr,

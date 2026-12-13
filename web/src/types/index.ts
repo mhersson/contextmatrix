@@ -384,7 +384,7 @@ export interface ModelCost {
   has_estimates?: boolean;
   /** True when the row includes usage with no price: its tokens count, its cost is 0. */
   has_unpriced?: boolean;
-  /** True when the row includes subscription usage (an API-equivalent estimate); a row can mix both bases. */
+  /** True when the row includes subscription usage (API-equivalent cost, not billed); a row can mix both bases. */
   subscription?: boolean;
 }
 
@@ -399,7 +399,7 @@ export interface CardCost {
   has_estimates?: boolean;
   /** True when this card, or any subtask folded into it, has usage with no price, which estimated_cost_usd leaves out. */
   has_unpriced?: boolean;
-  /** The part of estimated_cost_usd that is a subscription estimate. */
+  /** The part of estimated_cost_usd that is API-equivalent subscription cost, not billed. */
   subscription_cost_usd?: number;
 }
 
@@ -418,7 +418,7 @@ export interface DashboardData {
   state_counts_parents: Record<string, number>;
   active_agents: ActiveAgent[];
   total_cost_usd: number;
-  /** The part of total_cost_usd that is a subscription estimate, not billed spend. */
+  /** The part of total_cost_usd that is API-equivalent subscription cost, not billed. */
   total_subscription_cost_usd?: number;
   /** True when any card contributing to total_cost_usd carries a cost estimated from a known price. */
   total_cost_has_estimates?: boolean;
@@ -445,7 +445,7 @@ export interface DashboardData {
   chat_cost_usd_last_30d?: number;
   chat_cost_usd_prior_30d?: number;
   chat_cost_series_30d?: number[];
-  /** The part of chat_cost_usd_last_30d that is a subscription estimate. */
+  /** The part of chat_cost_usd_last_30d that is API-equivalent subscription cost, not billed. */
   chat_subscription_cost_usd?: number;
   /** True when a session in chat_cost_usd_last_30d had usage with no price, which the figure leaves out. */
   chat_cost_has_unpriced_last_30d?: boolean;
@@ -1024,7 +1024,7 @@ export interface SentinelInfo {
 }
 
 /** Where a candidate's price came from; `aa` is the Artificial Analysis list price, shown when the gateway publishes none. */
-export type SelectorPriceSource = 'gateway' | 'aa' | 'token_costs' | 'none' | '';
+export type SelectorPriceSource = 'gateway' | 'aa' | 'none' | '';
 
 /** Whether a candidate's priors are AA scores or an operator model_priors entry. */
 export type SelectorPriorSource = 'aa' | 'model_priors';
@@ -1167,7 +1167,7 @@ export interface ChatSession {
   cache_creation_tokens?: number;
   /** Running total in USD. Precision floor ~$0.0001. */
   estimated_cost_usd?: number;
-  /** The part of estimated_cost_usd that is a subscription estimate. */
+  /** The part of estimated_cost_usd that is API-equivalent subscription cost, not billed. */
   subscription_cost_usd?: number;
   /** Once set, never cleared: the session had usage with no price, which its cost (spent_usd for a blueprint) leaves out. */
   has_unpriced?: boolean;
@@ -1201,7 +1201,12 @@ export interface ChatModel {
   max_tokens: number;
   /** Present with true when the slug is on the ops.db model blacklist. */
   blacklisted?: boolean;
-  /** Present with true when CM cannot price the model, so a cost cap cannot hold. */
+  /**
+   * Endpoint channel only: present with true when CM has no price for the
+   * model, so a blueprint cap cannot stop a run while it works; the next run
+   * does not start once the spend the endpoint reports uses the cap up. Never
+   * set on Claude Code, where Claude Code applies the cap per run.
+   */
   unpriced?: boolean;
 }
 
@@ -1601,7 +1606,7 @@ export interface BlueprintCost {
   /** 0 means no blueprint cap. */
   cap_usd: number;
   run_cap_usd: number;
-  /** False when any run was unpriced. */
+  /** False when any run was unpriced; a Claude Code session reads as priced whatever it says. */
   priced: boolean;
 }
 

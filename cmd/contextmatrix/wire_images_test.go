@@ -67,7 +67,7 @@ func wireSharedBoards(t *testing.T) (*boardsBundles, *config.Config, *service.Ca
 		}
 	})
 
-	svc, err := service.NewCardServiceRepos(boards.composite, events.NewBus(), nil, boards.svcRepos...)
+	svc, err := service.NewCardServiceRepos(boards.composite, events.NewBus(), boards.svcRepos...)
 	require.NoError(t, err)
 
 	return boards, cfg, svc
@@ -176,7 +176,7 @@ func TestWireImages_WithoutSharedReposIsAPlainStore(t *testing.T) {
 		}
 	})
 
-	svc, err := service.NewCardServiceRepos(boards.composite, events.NewBus(), nil, boards.svcRepos...)
+	svc, err := service.NewCardServiceRepos(boards.composite, events.NewBus(), boards.svcRepos...)
 	require.NoError(t, err)
 
 	layered, err := wireImages(context.Background(), cfg, boards, svc)

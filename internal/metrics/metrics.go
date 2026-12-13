@@ -142,7 +142,7 @@ var (
 	// names in active chat sessions.
 	ChatUsageUnknownModelTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "contextmatrix_chat_usage_unknown_model_total",
-		Help: "Chat usage frames with no gateway cost and no price for the model (metered usage flags its session has_unpriced).",
+		Help: "Metered chat usage frames with no gateway cost and no price for the model (one with tokens flags its session has_unpriced).",
 	}, []string{"model"})
 
 	// GitHubPagesTruncatedTotal counts FetchOpenIssues / FetchBranches calls
@@ -229,12 +229,12 @@ var (
 
 	ChatCostUSDTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "contextmatrix_chat_cost_usd_total",
-		Help: "Chat session spend in USD, by project and model: each frame adds the gateway-reported cost when present, else the rate-table price.",
+		Help: "Chat session spend in USD, by project and model: each frame adds the gateway-reported cost when present, else CM's catalog price.",
 	}, []string{"project", "model"})
 
 	ChatSubscriptionCostUSDTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "contextmatrix_chat_subscription_cost_usd_total",
-		Help: "Chat subscription usage as an API-equivalent estimate in USD priced from the rate table, by project and model; not billed spend and never added to the chat cost counter.",
+		Help: "Chat subscription usage in USD at Claude Code's own API-equivalent figure, by project and model; not billed spend and never added to the chat cost counter.",
 	}, []string{"project", "model"})
 
 	ChatTokensTotal = prometheus.NewCounterVec(prometheus.CounterOpts{

@@ -54,7 +54,7 @@ func newAsyncTestService(t *testing.T, extraProjects ...string) (*CardService, *
 	bus := events.NewBus()
 	lockMgr := lock.NewManager(store, 30*time.Minute)
 	q := gitops.NewCommitQueue(gitMgr, 0)
-	svc := newTestCardService(t, store, bus, nil, &BoardsRepo{
+	svc := newTestCardService(t, store, bus, &BoardsRepo{
 		Git:           gitMgr,
 		Dir:           boardsDir,
 		GitAutoCommit: true,

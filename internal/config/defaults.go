@@ -44,10 +44,6 @@ func Defaults() *Config {
 	cfg.Images.DBPath, cfg.OpStore.DBPath = "", ""
 	cfg.Knowledge.LogPath = ""
 
-	// Empty maps print as {} rather than null; the installer treats {} as
-	// an opaque node whose user content is kept verbatim.
-	cfg.TokenCosts = map[string]ModelRate{}
-
 	// nil means enabled; print that default explicitly so the key shows
 	// "true" instead of "null".
 	enabled := true

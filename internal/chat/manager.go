@@ -221,11 +221,14 @@ type Config struct {
 	// bearer for architect sessions, over the architect entry's api_key.
 	// nil leaves the token empty.
 	ArchitectWorkerCredentialsToken func(sessionID string) string
-	// ArchitectPrice resolves the per-token price of a blueprint's model so
-	// the start payload can carry it and the architect's cost cap binds. nil
-	// or a false return leaves the price off the payload; the architect then
-	// refuses capped runs. Production wires this over the card service's
-	// ResolvedRate in cmd/contextmatrix/wire_chat.go.
+	// ArchitectPrice resolves the per-token price of an endpoint blueprint's
+	// model so the start payload can carry it and the architect's cost cap
+	// binds. nil or a false return leaves the price off the payload; the
+	// architect then runs unpriced and the cap stops no run while it works,
+	// only the next one once reported spend uses it up. A claude_code
+	// start never asks: Claude Code caps the run on its own figure.
+	// Production wires this over the card service's ResolvedRate in
+	// cmd/contextmatrix/wire_chat.go.
 	ArchitectPrice func(model string) (protocol.ModelPrice, bool)
 
 	// ArchitectContextWindow returns a blueprint model's context length in
@@ -701,9 +704,10 @@ func roleFromLogType(typ string) Role {
 // backend. Each frame carries per-turn (per-assistant-message) token counts -
 // NOT cumulative session totals. The values are passed directly to
 // IncrementSessionCost, which atomically accumulates them into the session row.
-// The session row's context_tokens are also updated and a session_updated SSE
-// event is published so the UI header indicator refreshes in real time.
-// Errors are non-fatal - usage is a UI niceness, not a correctness property.
+// A frame that reads the context window also updates the session row's
+// context_tokens, and a session_updated SSE event is published so the UI
+// header indicator refreshes in real time. Errors are non-fatal - usage is a
+// UI niceness, not a correctness property.
 //
 // Invoked only from the per-session worker-log consumer goroutine.
 // IncrementSessionCost is atomic so any future change weakening that invariant
@@ -711,22 +715,6 @@ func roleFromLogType(typ string) Role {
 // An architect row's model is never rewritten; see rowModel.
 func (m *Manager) handleUsageEntry(ctx context.Context, sessionID, project, fallbackModel string, kind SessionKind, e LogEntry) {
 	if e.Usage == nil {
-		return
-	}
-
-	tokens := e.Usage.InputTokens + e.Usage.CacheReadTokens + e.Usage.CacheCreateTokens
-
-	updatedAt := e.Timestamp
-	if updatedAt.IsZero() {
-		updatedAt = m.clk.Now().UTC()
-	}
-
-	if err := m.store.UpdateContextTokens(ctx, sessionID, tokens, updatedAt); err != nil {
-		// Session may have been deleted between the backend emitting the
-		// event and CM consuming it - log at debug rather than warn.
-		m.logger.Debug("chat: handleUsageEntry: update context_tokens failed",
-			"session_id", sessionID, "error", err)
-
 		return
 	}
 
@@ -738,30 +726,57 @@ func (m *Manager) handleUsageEntry(ctx context.Context, sessionID, project, fall
 	cacheRead := e.Usage.CacheReadTokens
 	cacheCreate := e.Usage.CacheCreateTokens
 
+	hasTokens := prompt+completion+cacheRead+cacheCreate > 0
+
+	subscription := e.Usage.CostBasis == protocol.CostBasisSubscription
+
+	// The protocol says cost is never negative; a bad frame must not lower the total.
+	cost := max(e.Usage.CostUSD, 0)
+
+	// Only per-call frames with tokens read the context window and name the serving
+	// model. A subscription frame with a cost is a closing frame (one per model per
+	// turn, side models included, with the tokens Claude Code did not stream), so
+	// it moves neither the gauge nor the row and live model.
+	reading := hasTokens && !(subscription && cost > 0)
+
+	var (
+		tokens    int64
+		updatedAt time.Time
+	)
+
+	if reading {
+		tokens = prompt + cacheRead + cacheCreate
+
+		updatedAt = e.Timestamp
+		if updatedAt.IsZero() {
+			updatedAt = m.clk.Now().UTC()
+		}
+
+		if err := m.store.UpdateContextTokens(ctx, sessionID, tokens, updatedAt); err != nil {
+			// Session may have been deleted between the backend emitting the
+			// event and CM consuming it - log at debug rather than warn.
+			m.logger.Debug("chat: handleUsageEntry: update context_tokens failed",
+				"session_id", sessionID, "error", err)
+
+			return
+		}
+	}
+
 	// Resolve model: prefer the frame's model, else the session's fallback.
 	model := e.Model
 	if model == "" {
 		model = fallbackModel
 	}
 
-	// The gateway's reported cost wins; the rate table prices only frames
-	// without one, so the unknown-model signal counts table-priced frames.
-	// A subscription frame has no billed cost: any producer figure is dropped
-	// so it can only take the API-equivalent estimate priced from the rate table.
-	subscription := e.Usage.CostBasis == protocol.CostBasisSubscription
-
-	cost := e.Usage.CostUSD
-	if subscription {
-		cost = 0
-	}
-	// The protocol says cost is never negative; a bad frame must not lower the total.
-	if cost < 0 {
-		cost = 0
-	}
-
+	// A metered frame's gateway cost wins; the gateway's published price in
+	// CM's catalog prices only metered frames without one, so the
+	// unknown-model signal counts those.
+	// A subscription frame's cost is Claude Code's API-equivalent figure, carried
+	// on a turn's closing frames; pricing its per-call frames too would count the
+	// turn twice.
 	priced := cost > 0
 
-	if !priced && m.pricer != nil {
+	if !subscription && !priced && m.pricer != nil {
 		c, known := m.pricer.PriceTokens(model, prompt, cacheRead, cacheCreate, completion)
 		if !known {
 			m.logger.Warn("chat: handleUsageEntry: no gateway cost and no price for the model",
@@ -774,18 +789,23 @@ func (m *Manager) handleUsageEntry(ctx context.Context, sessionID, project, fall
 
 	// Metered tokens with neither a gateway cost nor a price add $0 to the
 	// session's cost, so the session is flagged instead.
-	unpriced := !subscription && !priced && prompt+completion+cacheRead+cacheCreate > 0
+	unpriced := !subscription && !priced && hasTokens
+
+	shownModel := model
+	if !reading {
+		shownModel = ""
+	}
 
 	// A blueprint's model is fixed once its first open persists it: it is the
 	// next reopen's start model and price key, so a frame from a persona
 	// override must not move it. An empty model keeps the column. Chat rows
 	// take the echoed name.
-	rowModel := model
+	rowModel := shownModel
 	if kind == KindArchitect {
 		rowModel = ""
 	}
 
-	// Subscription usage is kept out of billed spend: its estimate is the
+	// Subscription usage is kept out of billed spend: its figure is the
 	// subscription share and the billed delta is zero.
 	var subscriptionCost float64
 	if subscription {
@@ -800,8 +820,9 @@ func (m *Manager) handleUsageEntry(ctx context.Context, sessionID, project, fall
 		return // Do NOT publish SessionUpdate - mirrors UpdateContextTokens early-return.
 	}
 
-	// Cost may be $0 (unknown model) - added anyway, matching the persisted
-	// value; tokens skip zero kinds so no empty series appear.
+	// Cost may be $0 (unknown model, or a subscription frame without the
+	// figure) - added anyway, matching the persisted value; tokens skip zero
+	// kinds so no empty series appear.
 	if subscription {
 		metrics.ChatSubscriptionCostUSDTotal.WithLabelValues(project, model).Add(subscriptionCost)
 
@@ -831,7 +852,7 @@ func (m *Manager) handleUsageEntry(ctx context.Context, sessionID, project, fall
 		m.hub.PublishSessionUpdate(sessionID, SessionUpdate{
 			ContextTokens:          tokens,
 			ContextTokensUpdatedAt: updatedAt,
-			Model:                  model,
+			Model:                  shownModel,
 			EstimatedCostUSD:       totals.EstimatedCostUSD,
 			SubscriptionCostUSD:    totals.SubscriptionCostUSD,
 			HasUnpriced:            totals.HasUnpriced,
@@ -2019,12 +2040,12 @@ func (m *Manager) coldPrep(ctx context.Context, sess Session, mode llmchannel.Mo
 			},
 		}
 
-		if m.architectPrice != nil {
+		if m.architectPrice != nil && mode != llmchannel.ModeClaudeCode {
 			if price, ok := m.architectPrice(model); ok {
 				start.Architect.Price = &price
-			} else {
-				m.logger.Warn("chat: blueprint model has no price, the architect cannot bind its cost cap",
-					"session_id", sess.ID, "model", model)
+			} else if sess.CostCapUSD > 0 {
+				m.logger.Warn("chat: blueprint model has no price, its cost cap cannot stop a run while it works",
+					"session_id", sess.ID, "model", model, "cost_cap_usd", sess.CostCapUSD)
 			}
 		}
 

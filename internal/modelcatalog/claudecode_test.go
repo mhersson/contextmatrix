@@ -98,9 +98,6 @@ func TestBuilder_ClaudeCodeCandidates_BelowFloorExcluded(t *testing.T) {
 	}
 
 	assert.ElementsMatch(t, []string{"claude-opus-5-5", "claude-sonnet-5-5"}, slugs)
-
-	_, ok := b.ClaudeCodeRate(context.Background(), "claude-haiku-5-5")
-	assert.True(t, ok, "a below-floor ID still prices")
 }
 
 func TestBuilder_ClaudeCodeSharesAAFetch(t *testing.T) {
@@ -111,37 +108,18 @@ func TestBuilder_ClaudeCodeSharesAAFetch(t *testing.T) {
 
 	assert.NotEmpty(t, b.Candidates(ctx))
 	assert.NotEmpty(t, b.ClaudeCodeCandidates(ctx))
-	_, ok := b.ClaudeCodeRate(ctx, "claude-opus-5-5")
-	assert.True(t, ok)
 	assert.EqualValues(t, 1, hits.Load())
 }
 
-func TestBuilder_ClaudeCodeRate(t *testing.T) {
+// The Claude Code catalog needs both WithClaudeCode and the AA key.
+func TestBuilder_ClaudeCodeCandidatesNeedOptionAndKey(t *testing.T) {
 	t.Parallel()
-
-	t.Run("list price", func(t *testing.T) {
-		t.Parallel()
-
-		b, _ := claudeCodeBuilder(t, "aa-key", WithClaudeCode())
-
-		p, ok := b.ClaudeCodeRate(context.Background(), "claude-opus-5-5")
-		require.True(t, ok)
-		assert.InDelta(t, 5.0/1e6, p.Prompt, 1e-15)
-		assert.InDelta(t, 25.0/1e6, p.Completion, 1e-15)
-		assert.InDelta(t, 0.5/1e6, p.CacheRead, 1e-15)
-		assert.InDelta(t, 6.25/1e6, p.CacheWrite, 1e-15)
-
-		_, ok = b.ClaudeCodeRate(context.Background(), "claude-unknown-5-5")
-		assert.False(t, ok)
-	})
 
 	t.Run("without WithClaudeCode", func(t *testing.T) {
 		t.Parallel()
 
 		b, _ := claudeCodeBuilder(t, "aa-key")
 
-		_, ok := b.ClaudeCodeRate(context.Background(), "claude-opus-5-5")
-		assert.False(t, ok)
 		assert.Empty(t, b.ClaudeCodeCandidates(context.Background()))
 	})
 
@@ -150,8 +128,6 @@ func TestBuilder_ClaudeCodeRate(t *testing.T) {
 
 		b, _ := claudeCodeBuilder(t, "", WithClaudeCode())
 
-		_, ok := b.ClaudeCodeRate(context.Background(), "claude-opus-5-5")
-		assert.False(t, ok)
 		assert.Empty(t, b.ClaudeCodeCandidates(context.Background()))
 	})
 }
@@ -232,10 +208,8 @@ func TestBuilder_ClaudeCodeFailedRefreshKeepsLastGood(t *testing.T) {
 
 	ctx := context.Background()
 
-	require.Len(t, b.ClaudeCodeCandidates(ctx), 3)
-
-	want, ok := b.ClaudeCodeRate(ctx, "claude-opus-5-5")
-	require.True(t, ok)
+	want := b.ClaudeCodeCandidates(ctx)
+	require.Len(t, want, 3)
 
 	failAA.Store(true)
 	b.mu.Lock()
@@ -243,11 +217,7 @@ func TestBuilder_ClaudeCodeFailedRefreshKeepsLastGood(t *testing.T) {
 	b.lastRefreshAttempt = time.Time{}
 	b.mu.Unlock()
 
-	assert.Len(t, b.ClaudeCodeCandidates(ctx), 3)
-
-	got, ok := b.ClaudeCodeRate(ctx, "claude-opus-5-5")
-	require.True(t, ok)
-	assert.Equal(t, want, got)
+	assert.Equal(t, want, b.ClaudeCodeCandidates(ctx))
 }
 
 // The endpoint (openai-compatible) leg derives the Claude Code pair from the
@@ -282,11 +252,6 @@ func TestBuilder_ClaudeCodeEndpointLeg(t *testing.T) {
 	assert.InDelta(t, 48.0/60, got["claude-sonnet-5-5"], 1e-12)
 	assert.InDelta(t, 36.0/60, got["claude-haiku-5-5"], 1e-12)
 	assert.Len(t, got, 3)
-
-	p, ok := b.ClaudeCodeRate(ctx, "claude-opus-5-5")
-	require.True(t, ok)
-	assert.InDelta(t, 5.0/1e6, p.Prompt, 1e-15)
-	assert.InDelta(t, 25.0/1e6, p.Completion, 1e-15)
 }
 
 func TestBuilder_ClaudeCodeProvenanceAndStats(t *testing.T) {
@@ -381,17 +346,6 @@ func TestBuildClaudeCode_DerivesIDsFromAA(t *testing.T) {
 
 	assert.NotContains(t, catalog, "gpt-5-4")
 	assert.NotContains(t, catalog, "claude-opus-5-5-thinking")
-	assert.InDelta(t, 10.0/1e6, catalog["claude-fable-5-5"].PromptPrice, 1e-15)
-}
-
-func TestClaudeCodeRate_PricesDerivedID(t *testing.T) {
-	t.Parallel()
-
-	b, _ := claudeCodeBuilder(t, "aa-key", WithClaudeCode())
-
-	p, ok := b.ClaudeCodeRate(context.Background(), "claude-haiku-5-5")
-	require.True(t, ok)
-	assert.InDelta(t, 1.0/1e6, p.Prompt, 1e-15)
 }
 
 // On the OpenRouter leg the candidate takes the served window by snapshot key;

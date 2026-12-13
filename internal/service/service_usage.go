@@ -19,8 +19,8 @@ import (
 
 // ModelRate defines per-token cost rates for a model. CacheRead and CacheWrite
 // are optional per-token cache rates; zero means "derive from Prompt with the
-// Anthropic-convention multipliers below" so existing configs keep pricing
-// identically.
+// Anthropic-convention multipliers below", for a catalog price that names no
+// cache rates.
 type ModelRate struct {
 	Prompt     float64
 	Completion float64
@@ -60,8 +60,8 @@ func PriceTokens(rate ModelRate, prompt, cacheRead, cacheCreation, completion in
 		float64(completion)*r.Completion
 }
 
-// SetCatalogRateLookup installs a catalog-backed rate fallback used when a
-// model is not in the static token_costs override map.
+// SetCatalogRateLookup installs the catalog price lookup every cost path
+// prices through. Without one, no model has a price.
 func (s *CardService) SetCatalogRateLookup(fn func(model string) (ModelRate, bool)) {
 	s.catalogRate = fn
 }
@@ -73,15 +73,10 @@ func (s *CardService) SetModelValidator(fn func(ctx context.Context, slug string
 	s.modelValidator = fn
 }
 
-// rateFor resolves a model's per-token rate: the static token_costs override
-// wins first (e.g. cache-aware rates), else the catalog fallback, else false.
-// Used by every cost path so ReportUsage, RecalculateCosts, and the PriceTokens
-// method all price identically.
+// rateFor resolves a model's per-token rate from the catalog lookup, else
+// false. Used by every cost path so ReportUsage, RecalculateCosts, and the
+// PriceTokens method all price identically.
 func (s *CardService) rateFor(model string) (ModelRate, bool) {
-	if rate, ok := s.tokenCosts[model]; ok {
-		return rate, true
-	}
-
 	if s.catalogRate != nil {
 		return s.catalogRate(model)
 	}
@@ -89,10 +84,10 @@ func (s *CardService) rateFor(model string) (ModelRate, bool) {
 	return ModelRate{}, false
 }
 
-// PriceTokens looks up the model via rateFor (static token_costs first, then
-// catalog fallback) and delegates to the package-level PriceTokens helper.
-// Returns (cost, true) when the model is known and (0, false) when it is not.
-// Chat and other callers use this via the chat.Pricer interface.
+// PriceTokens looks up the model via rateFor and delegates to the
+// package-level PriceTokens helper. Returns (cost, true) when the model is
+// known and (0, false) when it is not. Chat and other callers use this via
+// the chat.Pricer interface.
 func (s *CardService) PriceTokens(model string, prompt, cacheRead, cacheCreation, completion int64) (float64, bool) {
 	rate, ok := s.rateFor(model)
 	if !ok {
@@ -103,8 +98,8 @@ func (s *CardService) PriceTokens(model string, prompt, cacheRead, cacheCreation
 }
 
 // ResolvedRate resolves a model's per-token rate the way every cost path
-// does (static token_costs first, then the catalog) and applies the cache
-// defaults. Returns (ModelRate{}, false) for an unknown model.
+// does and applies the cache defaults. Returns (ModelRate{}, false) for an
+// unknown model.
 func (s *CardService) ResolvedRate(model string) (ModelRate, bool) {
 	rate, ok := s.rateFor(model)
 	if !ok {
@@ -129,9 +124,9 @@ type ReportUsageInput struct {
 	CacheCreationTokens int64
 	// ActualCostUSD is the provider-reported cost for this delta, or Claude
 	// Code's API-equivalent figure on a subscription report. When set it
-	// bypasses the rate-table estimate for this call. The bucket records
+	// bypasses the catalog estimate for this call. The bucket records
 	// cost_source "actual"; EstimatedCostUSD is incremented by this value
-	// rather than the rate-table result.
+	// rather than the catalog estimate.
 	ActualCostUSD *float64
 	// Source is who produced the token counts: "" or "self" (agent-estimated,
 	// the default) or "collector" (measured from real usage frames). Sets
@@ -146,9 +141,9 @@ type ReportUsageInput struct {
 	Phase      string
 	Step       string
 	DurationMS int64
-	// CostBasis is "" (metered) or protocol.CostBasisSubscription. A
-	// subscription report is never priced from a rate table: it carries
-	// Claude Code's figure or counts at $0, and lands in its own bucket.
+	// CostBasis is "" (metered) or protocol.CostBasisSubscription. CM never
+	// prices a subscription report: it carries Claude Code's figure or counts
+	// at $0, and lands in its own bucket.
 	CostBasis string
 }
 
@@ -159,8 +154,8 @@ type ProjectUsage struct {
 	CacheReadTokens     int64   `json:"cache_read_tokens"`
 	CacheCreationTokens int64   `json:"cache_creation_tokens"`
 	EstimatedCostUSD    float64 `json:"estimated_cost_usd"`
-	// SubscriptionCostUSD is the part of EstimatedCostUSD that is an
-	// API-equivalent estimate of flat-rate subscription usage.
+	// SubscriptionCostUSD is the part of EstimatedCostUSD that is
+	// API-equivalent cost of flat-rate subscription usage, not billed.
 	SubscriptionCostUSD float64 `json:"subscription_cost_usd,omitempty"`
 	CardCount           int     `json:"card_count"`
 }
@@ -194,11 +189,11 @@ func (s *CardService) ReportUsage(ctx context.Context, project, id string, input
 
 	subscription := input.CostBasis == protocol.CostBasisSubscription
 
-	// Resolve the model rate BEFORE taking writeMu: the catalog fallback can
+	// Resolve the model rate BEFORE taking writeMu: the catalog lookup can
 	// block on network I/O (stale-cache refresh), and holding the global card
 	// write lock across that stalls every claim/heartbeat/transition. Nothing
-	// the lookup reads is guarded by writeMu - tokenCosts is immutable after
-	// construction and catalogRate is wired once at startup.
+	// the lookup reads is guarded by writeMu - catalogRate is wired once at
+	// startup.
 	var (
 		rate   ModelRate
 		rateOK bool
@@ -245,7 +240,8 @@ func (s *CardService) ReportUsage(ctx context.Context, project, id string, input
 	// len(UsageBreakdown) > 0 - would attribute only the new delta and silently
 	// drop the legacy spend. Tokens-but-zero-cost cards (the old fill-missing
 	// population) are seeded too so token rollups stay complete and
-	// RecalculateCosts can later price the migrated bucket from the rate table.
+	// RecalculateCosts can later price the migrated bucket once its model has
+	// a catalog price.
 	// Seeded before the model-store and increments below so it reflects the
 	// legacy model and pre-existing totals only. Agent is the card's
 	// AssignedAgent (may be empty, mapping to the dashboard's "unassigned"
@@ -426,7 +422,7 @@ func (s *CardService) AggregateUsage(ctx context.Context, project string) (*Proj
 // updated; cards that already have a cost are not modified.
 func (s *CardService) RecalculateCosts(ctx context.Context, project, defaultModel string) (*RecalculateCostsResult, error) {
 	// Pre-resolve every rate this pass could need BEFORE taking writeMu: the
-	// catalog fallback can block on network I/O and must never run under the
+	// catalog lookup can block on network I/O and must never run under the
 	// global card write lock. The lock-free ListCards pass walks the same
 	// model fallback chains as the locked pass below; resolveRate memoizes,
 	// so a model that only appears mid-pass (concurrent ReportUsage between
@@ -528,7 +524,7 @@ func (s *CardService) RecalculateCosts(ctx context.Context, project, defaultMode
 
 			rate, ok := resolveRate(model)
 			if !ok {
-				ctxlog.Logger(ctx).Warn("recalculate_costs: model not in cost map, skipping card",
+				ctxlog.Logger(ctx).Warn("recalculate_costs: model has no price, skipping card",
 					"model", model,
 					"card_id", card.ID,
 				)
@@ -703,7 +699,7 @@ func repriceEstimatedBuckets(ctx context.Context, card *board.Card, defaultModel
 
 		rate, ok := resolveRate(model)
 		if !ok {
-			ctxlog.Logger(ctx).Warn("recalculate_costs: model not in cost map, skipping bucket",
+			ctxlog.Logger(ctx).Warn("recalculate_costs: model has no price, skipping bucket",
 				"model", model,
 				"card_id", card.ID,
 			)
@@ -745,7 +741,7 @@ func usageModel(bucketModel, cardModel, defaultModel string) string {
 // received an actual-cost report stays "actual", and one that has ever
 // received a collector-sourced report stays "collector" - mixed-source sums
 // are still real spend/counts, and the flags' job is to protect the bucket
-// from rate-table recalculation and from being mistaken for an estimate.
+// from recalculation and from being mistaken for an estimate.
 // A report with no tokens and no positive cost opens no bucket.
 func upsertUsageBucket(card *board.Card, in ReportUsageInput, basis string, cost float64, source string) {
 	bucketAgent := in.AgentID

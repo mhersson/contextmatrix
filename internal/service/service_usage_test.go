@@ -125,10 +125,14 @@ func TestCardServicePriceTokens(t *testing.T) {
 	svc, _, cleanup := setupTest(t)
 	defer cleanup()
 
-	// Inject a known model into tokenCosts so we can assert correct delegation.
-	svc.tokenCosts = map[string]ModelRate{
-		"test-model": {Prompt: 0.000003, Completion: 0.000015},
-	}
+	// Price a known model in the catalog so we can assert correct delegation.
+	svc.SetCatalogRateLookup(func(model string) (ModelRate, bool) {
+		if model == "test-model" {
+			return ModelRate{Prompt: 0.000003, Completion: 0.000015}, true
+		}
+
+		return ModelRate{}, false
+	})
 
 	t.Run("known model returns cost and true", func(t *testing.T) {
 		t.Parallel()
@@ -184,7 +188,13 @@ func TestResolvedRate_PricesLikePriceTokens(t *testing.T) {
 	svc, _, cleanup := setupTest(t)
 	defer cleanup()
 
-	svc.tokenCosts = map[string]ModelRate{"priced": {Prompt: 2e-6, Completion: 8e-6}}
+	svc.SetCatalogRateLookup(func(model string) (ModelRate, bool) {
+		if model == "priced" {
+			return ModelRate{Prompt: 2e-6, Completion: 8e-6}, true
+		}
+
+		return ModelRate{}, false
+	})
 
 	rate, ok := svc.ResolvedRate("priced")
 	require.True(t, ok)
@@ -196,29 +206,6 @@ func TestResolvedRate_PricesLikePriceTokens(t *testing.T) {
 	assert.InDelta(t, viaService, byHand, 1e-15)
 
 	_, ok = svc.ResolvedRate("unknown")
-	assert.False(t, ok)
-}
-
-// TestRateForFallsBackToCatalog verifies that rateFor (and the methods that
-// route through it) uses the catalog fallback when a model is absent from the
-// static tokenCosts map.
-func TestRateForFallsBackToCatalog(t *testing.T) {
-	svc, _, cleanup := setupTest(t)
-	defer cleanup()
-
-	svc.SetCatalogRateLookup(func(model string) (ModelRate, bool) {
-		if model == "catalog-model" {
-			return ModelRate{Prompt: 3e-6, Completion: 15e-6}, true
-		}
-
-		return ModelRate{}, false
-	})
-
-	cost, ok := svc.PriceTokens("catalog-model", 1_000_000, 0, 0, 0)
-	require.True(t, ok)
-	assert.InDelta(t, 3.0, cost, 1e-9)
-
-	_, ok = svc.PriceTokens("unknown", 1, 0, 0, 0)
 	assert.False(t, ok)
 }
 
@@ -262,26 +249,10 @@ func TestRateForUnpricedAndFreeCatalogModels(t *testing.T) {
 	}
 }
 
-// TestStaticTokenCostsOverrideCatalog verifies that a static tokenCosts entry
-// wins over a catalog fallback for the same model slug.
-func TestStaticTokenCostsOverrideCatalog(t *testing.T) {
-	svc, _, cleanup := setupTest(t)
-	defer cleanup()
-
-	svc.tokenCosts = map[string]ModelRate{"catalog-model": {Prompt: 1e-6, Completion: 1e-6}}
-	svc.SetCatalogRateLookup(func(string) (ModelRate, bool) {
-		return ModelRate{Prompt: 9e-6, Completion: 9e-6}, true
-	})
-
-	cost, ok := svc.PriceTokens("catalog-model", 1_000_000, 0, 0, 0)
-	require.True(t, ok)
-	assert.InDelta(t, 1.0, cost, 1e-9) // static override wins
-}
-
-// TestReportUsageCatalogFallbackRecordsNonZeroCost is the Blocker assertion:
-// an agent calling ReportUsage without ActualCostUSD must record a non-zero cost
-// when the model is priced only via the catalog fallback (not in static tokenCosts).
-func TestReportUsageCatalogFallbackRecordsNonZeroCost(t *testing.T) {
+// TestReportUsageCatalogPriceRecordsNonZeroCost: an agent calling ReportUsage
+// without ActualCostUSD records a non-zero cost when the catalog prices the
+// model.
+func TestReportUsageCatalogPriceRecordsNonZeroCost(t *testing.T) {
 	svc, _, cleanup := setupTest(t)
 	defer cleanup()
 
@@ -376,7 +347,7 @@ func TestReportUsageBreakdown(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// First call: estimated (model in cost map, no actual cost).
+	// First call: estimated (the catalog prices the model, no actual cost).
 	_, err = svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
 		AgentID:          "cmx-agent-x",
 		Model:            "claude-sonnet-4-6",
@@ -385,7 +356,7 @@ func TestReportUsageBreakdown(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Second call: actual cost provided, model also in cost map - actual wins.
+	// Second call: another model, with an actual cost the bucket takes as is.
 	cost := 0.42
 	got, err := svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
 		AgentID:          "cmx-agent-x",
@@ -430,7 +401,7 @@ func TestReportUsageBreakdown(t *testing.T) {
 
 // TestReportUsageBreakdownStickyActual verifies that a bucket which starts as
 // "estimated" flips to "actual" on an actual-cost report and stays "actual"
-// on a subsequent estimated report - protecting real spend from rate-table
+// on a subsequent estimated report - protecting real spend from
 // recalculation.
 func TestReportUsageBreakdownStickyActual(t *testing.T) {
 	svc, _, cleanup := setupTestWithCosts(t)
@@ -485,7 +456,7 @@ func TestReportUsageBreakdownStickyActual(t *testing.T) {
 }
 
 // TestReportUsageBreakdownActualUnknownModel verifies that an actual-cost report
-// for a model absent from tokenCosts still records the cost in the bucket.
+// for a model the catalog does not price still records the cost in the bucket.
 func TestReportUsageBreakdownActualUnknownModel(t *testing.T) {
 	svc, _, cleanup := setupTestWithCosts(t)
 	defer cleanup()
@@ -831,7 +802,7 @@ func TestReportUsageSeedsMigrationBucketForLegacyTokensZeroCost(t *testing.T) {
 	require.NoError(t, err)
 
 	// Seed a legacy card: tokens but no cost (the old fill-missing
-	// population), model in the rate table, NO usage breakdown.
+	// population), model priced by the catalog, NO usage breakdown.
 	refreshed, err := svc.GetCard(ctx, "test-project", card.ID)
 	require.NoError(t, err)
 
@@ -889,7 +860,7 @@ func TestReportUsageSeedsMigrationBucketForLegacyTokensZeroCost(t *testing.T) {
 	assert.Equal(t, int64(500), byModel["claude-sonnet-4-6"].CompletionTokens)
 	assert.Equal(t, int64(50), byModel["openai/gpt-5.5"].PromptTokens)
 
-	// RecalculateCosts prices the migrated bucket from the rate table;
+	// RecalculateCosts prices the migrated bucket from the catalog;
 	// the actual-cost delta bucket stays untouched.
 	_, err = svc.RecalculateCosts(ctx, "test-project", "")
 	require.NoError(t, err)
@@ -905,7 +876,7 @@ func TestReportUsageSeedsMigrationBucketForLegacyTokensZeroCost(t *testing.T) {
 	for _, b := range after.UsageBreakdown {
 		switch b.Model {
 		case "claude-sonnet-4-6":
-			assert.InDelta(t, wantMigration, b.CostUSD, 1e-9, "migrated bucket re-priced from rate table")
+			assert.InDelta(t, wantMigration, b.CostUSD, 1e-9, "migrated bucket re-priced from the catalog")
 		case "openai/gpt-5.5":
 			assert.InDelta(t, 1.0, b.CostUSD, 1e-9, "actual bucket untouched")
 		}
@@ -917,7 +888,7 @@ func TestReportUsageSeedsMigrationBucketForLegacyTokensZeroCost(t *testing.T) {
 }
 
 // TestRecalculateCostsSkipsActualBuckets verifies that RecalculateCosts re-prices
-// estimated buckets from the rate table but leaves actual buckets byte-identical.
+// estimated buckets from the catalog but leaves actual buckets byte-identical.
 // The cumulative EstimatedCostUSD must equal the bucket sum after recalculation.
 func TestRecalculateCostsSkipsActualBuckets(t *testing.T) {
 	svc, _, cleanup := setupTestWithCosts(t)
@@ -932,7 +903,7 @@ func TestRecalculateCostsSkipsActualBuckets(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Seed the card directly: bucket A estimated (model in rate table, cost 0),
+	// Seed the card directly: bucket A estimated (model priced, cost 0),
 	// bucket B actual (cost 0.42). The estimated bucket at CostUSD=0 is what
 	// gets re-priced - the breakdown path processes the card regardless of the
 	// cumulative EstimatedCostUSD.
@@ -972,7 +943,7 @@ func TestRecalculateCostsSkipsActualBuckets(t *testing.T) {
 	after, err := svc.GetCard(ctx, "test-project", card.ID)
 	require.NoError(t, err)
 
-	// Bucket A (estimated) must be re-priced from the rate table.
+	// Bucket A (estimated) must be re-priced from the catalog.
 	// claude-sonnet-4-6: Prompt=0.000003, Completion=0.000015
 	// 1000*0.000003 + 500*0.000015 = 0.003 + 0.0075 = 0.0105
 	wantA := PriceTokens(
@@ -1002,8 +973,8 @@ func TestRecalculateCostsSkipsActualBuckets(t *testing.T) {
 }
 
 // TestRecalculateCostsRepricesStaleEstimatedBuckets verifies that an estimated
-// bucket with a NON-zero cost is re-priced when the rate table gives a
-// different price (e.g. rates were corrected after the usage was reported).
+// bucket with a NON-zero cost is re-priced when the catalog gives a
+// different price (e.g. prices changed after the usage was reported).
 // The actual bucket stays untouched and the cumulative cost equals the bucket
 // sum. This also exercises the breakdown path on a card whose cumulative
 // EstimatedCostUSD is already non-zero - the legacy "skip costed cards" gate
@@ -1038,7 +1009,7 @@ func TestRecalculateCostsRepricesStaleEstimatedBuckets(t *testing.T) {
 			Model:            "claude-sonnet-4-6",
 			PromptTokens:     1000,
 			CompletionTokens: 500,
-			CostUSD:          0.999, // stale price from an outdated rate table
+			CostUSD:          0.999, // stale price from an outdated catalog
 			CostSource:       "estimated",
 		},
 		{
@@ -1077,7 +1048,7 @@ func TestRecalculateCostsRepricesStaleEstimatedBuckets(t *testing.T) {
 	}
 
 	assert.InDelta(t, wantA, bucketA.CostUSD, 1e-9,
-		"stale estimated bucket must be re-priced from the current rate table")
+		"stale estimated bucket must be re-priced from the current catalog")
 	assert.InDelta(t, 0.42, bucketB.CostUSD, 1e-9, "actual bucket must not be modified")
 	assert.InDelta(t, bucketA.CostUSD+bucketB.CostUSD, after.TokenUsage.EstimatedCostUSD, 1e-9,
 		"EstimatedCostUSD must equal bucket sum after recalculation")
@@ -1553,7 +1524,7 @@ func TestGetCard_SubtaskCostListFailureDoesNotFailRead(t *testing.T) {
 		Queue: gitops.NewCommitQueue(f.git, 0),
 	}
 
-	svc, err := NewCardServiceRepos(composite, events.NewBus(), nil, repo)
+	svc, err := NewCardServiceRepos(composite, events.NewBus(), repo)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = repo.Queue.Close(context.Background()) })
 
@@ -1853,7 +1824,7 @@ func TestReportUsage_SubscriptionBasis(t *testing.T) {
 	assert.Equal(t, int64(1000), b.PromptTokens)
 	assert.Equal(t, int64(500), b.CompletionTokens)
 	assert.InDelta(t, figure, got.TokenUsage.EstimatedCostUSD, 1e-9)
-	assert.Zero(t, lookups.Load(), "a subscription report is never priced from a rate table")
+	assert.Zero(t, lookups.Load(), "a subscription report is never priced")
 
 	// A metered report for the same agent/model/role is a separate bucket.
 	got, err = svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
@@ -1896,7 +1867,7 @@ func TestReportUsage_SubscriptionWithoutFigure(t *testing.T) {
 	assert.Equal(t, int64(1000), b.PromptTokens)
 	assert.Equal(t, int64(500), b.CompletionTokens)
 	assert.Zero(t, got.TokenUsage.EstimatedCostUSD)
-	assert.Zero(t, lookups.Load(), "a subscription report is never priced from a rate table")
+	assert.Zero(t, lookups.Load(), "a subscription report is never priced")
 	assert.InDelta(t, unknownBase,
 		testutil.ToFloat64(metrics.ReportUsageUnknownModelTotal.WithLabelValues(subscriptionModel)), 1e-9)
 
@@ -2162,7 +2133,13 @@ func TestReportUsage_ZeroTokenReportOpensNoBucket(t *testing.T) {
 			svc, _, cleanup := setupTestWithCosts(t)
 			defer cleanup()
 
-			svc.SetCatalogRateLookup(unpricedLookup)
+			svc.SetCatalogRateLookup(func(model string) (ModelRate, bool) {
+				if rate, ok := testRateLookup(model); ok {
+					return rate, true
+				}
+
+				return unpricedLookup(model)
+			})
 
 			ctx := context.Background()
 

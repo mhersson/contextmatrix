@@ -102,7 +102,7 @@ type Card struct {
 	// subtasks. Computed on read (GetCard enrichment), never persisted.
 	SubtaskCostUSD float64 `yaml:"-" json:"subtask_cost_usd,omitempty"`
 	// SubtaskCostHasEstimates reports whether any direct subtask's cost
-	// includes rate-table-estimated buckets. Computed on read alongside
+	// includes CM-estimated buckets. Computed on read alongside
 	// SubtaskCostUSD, never persisted.
 	SubtaskCostHasEstimates bool `yaml:"-" json:"subtask_cost_has_estimates,omitempty"`
 	// SubtaskCostHasUnpriced reports whether any direct subtask holds metered

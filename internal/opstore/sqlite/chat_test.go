@@ -1622,7 +1622,7 @@ func TestAggregateCost_SubscriptionPart(t *testing.T) {
 	_, err = store.IncrementSessionCost(ctx, live, 1, 1, 0, 0, 0, 0.25, false, "m")
 	require.NoError(t, err)
 
-	// Blueprint whose recorded spend is below CM's own subscription estimate:
+	// Blueprint whose recorded spend is below the subscription cost CM booked:
 	// the subscription part is capped at the session total.
 	spend := 0.10
 	bp := newTestBlueprintAtTime(t, store, at, 0, &spend)

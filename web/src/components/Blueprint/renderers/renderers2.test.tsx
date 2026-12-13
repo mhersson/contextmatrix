@@ -398,6 +398,25 @@ describe('BoardSheet', () => {
   });
 
   it.each([
+    ['on Claude Code', 'claude_code', true],
+    ['on the endpoint', 'endpoint', false],
+  ])('reads the run cost %s by the session channel, then by the stored flag', (_name, llmChannel, same) => {
+    setChatLiveData('S1', { llmChannel });
+    const costLine = (priced: boolean) => {
+      const artifact = { ...BOARD_V1, data: { ...(BOARD_V1.data as object), priced } };
+      const { unmount } = render(<ArtifactRenderer chatId="S1" artifact={artifact} previous={null} mode="plain" view={view} />);
+      const text = screen.getByText(/^The architect's runs cost/).textContent;
+      unmount();
+      return text;
+    };
+    try {
+      expect(costLine(false) === costLine(true)).toBe(same);
+    } finally {
+      clearChatLiveData('S1');
+    }
+  });
+
+  it.each([
     ['on Claude Code', { llmChannel: 'claude_code' }, `The architect's runs cost $0.41${costBasis({ llm_channel: 'claude_code' })}.`],
     ['back on the endpoint', { llmChannel: 'endpoint', subscriptionCostUsd: 0.2 }, `The architect's runs cost $0.41${costBasis({ llm_channel: 'endpoint', subscription_cost_usd: 0.2 })}.`],
   ])('labels the cost by the session record %s', (_name, live, text) => {

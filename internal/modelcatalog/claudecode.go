@@ -110,8 +110,8 @@ func WithCatalogURLs(aaURL, orURL string) BuilderOption {
 
 // buildClaudeCode derives the Claude Code catalog from the AA rows and scores
 // it. A served entry with a window sizes its ID. It returns the candidates
-// (Creator blanked), the priced catalog, each candidate's provenance and how
-// many catalog IDs joined a scored AA row.
+// (Creator blanked), the catalog of windows, each candidate's provenance and
+// how many catalog IDs joined a scored AA row.
 func buildClaudeCode(aa []aaModel, served map[string]orEntry, floor float64) ([]protocol.CandidateModel, map[string]orEntry, map[string]CandidateProvenance, int) {
 	names, snapshots := indexCatalogNames(served)
 	ids := claudeCodeIDs(aa)
@@ -126,7 +126,7 @@ func buildClaudeCode(aa []aaModel, served map[string]orEntry, floor float64) ([]
 		static[id] = orEntry{ContextWindow: window, Tools: true}
 	}
 
-	scored, exclusions, listPrices := buildEndpointCandidates(aa, static, nil, floor, nil, "")
+	scored, exclusions := buildEndpointCandidates(aa, static, nil, floor, nil, "")
 
 	cands := make([]protocol.CandidateModel, 0, len(scored))
 	for _, s := range scored {
@@ -138,8 +138,6 @@ func buildClaudeCode(aa []aaModel, served map[string]orEntry, floor float64) ([]
 	slices.SortFunc(cands, func(a, c protocol.CandidateModel) int {
 		return strings.Compare(a.Slug, c.Slug)
 	})
-
-	applyAAListPrices(static, listPrices)
 
 	return cands, static, scoredProvenance(scored), endpointServedScored(scored, exclusions)
 }
@@ -196,29 +194,4 @@ func (b *Builder) ClaudeCodeStats(ctx context.Context) CatalogStats {
 	stats.ServedScored = b.claudeCodeServedScored
 
 	return stats
-}
-
-// ClaudeCodeRate returns the AA list price of a Claude Code catalog ID. ok is
-// false for an unknown ID or a builder without Claude Code data.
-func (b *Builder) ClaudeCodeRate(ctx context.Context, id string) (ModelPrice, bool) {
-	if b == nil || !b.claudeCode {
-		return ModelPrice{}, false
-	}
-
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	b.refreshIfStaleLocked(ctx)
-
-	e, ok := b.claudeCodeCatalog[id]
-	if !ok || (e.PromptPrice == 0 && e.CompletionPrice == 0) {
-		return ModelPrice{}, false
-	}
-
-	return ModelPrice{
-		Prompt:     e.PromptPrice,
-		Completion: e.CompletionPrice,
-		CacheRead:  e.CacheReadPrice,
-		CacheWrite: e.CacheWritePrice,
-	}, true
 }

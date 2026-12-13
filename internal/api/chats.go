@@ -385,8 +385,9 @@ type chatModelEntry struct {
 	// Blacklisted is true only for models in the opstore blacklist; omitempty
 	// keeps the key off the wire for every other model.
 	Blacklisted bool `json:"blacklisted,omitempty"`
-	// Unpriced is true only when CM cannot price the model, so a blueprint
-	// cost cap on it could never bind.
+	// Unpriced is set on the endpoint channel only, when CM has no price for
+	// the model, so a blueprint cost cap cannot stop a run while it works.
+	// Never set on Claude Code, where Claude Code applies a cap per run.
 	Unpriced bool `json:"unpriced,omitempty"`
 }
 
@@ -451,7 +452,7 @@ func (h *chatHandlers) listModels(w http.ResponseWriter, r *http.Request) {
 
 		writeJSON(w, http.StatusOK, response{
 			Source:           string(llmchannel.ModeClaudeCode),
-			Models:           h.annotateModels(r.Context(), models),
+			Models:           h.annotateModels(r.Context(), models, nil),
 			Default:          def,
 			ArchitectDefault: archDefault,
 		})
@@ -478,7 +479,7 @@ func (h *chatHandlers) listModels(w http.ResponseWriter, r *http.Request) {
 			models = []chatModelEntry{}
 		}
 
-		models = h.annotateModels(r.Context(), models)
+		models = h.annotateModels(r.Context(), models, h.priced)
 
 		writeJSON(w, http.StatusOK, response{
 			Source: "endpoint", Models: models, Default: h.orDefault, ArchitectDefault: h.architectDefault,
@@ -493,7 +494,7 @@ func (h *chatHandlers) listModels(w http.ResponseWriter, r *http.Request) {
 			models = h.servedModels(r.Context())
 		}
 
-		models = h.annotateModels(r.Context(), models)
+		models = h.annotateModels(r.Context(), models, h.priced)
 
 		writeJSON(w, http.StatusOK, response{
 			Source:           "openrouter",
@@ -536,18 +537,18 @@ func (h *chatHandlers) claudeCodeModels(ctx context.Context, def string) []chatM
 }
 
 // annotateModels returns the picker list with Blacklisted set on entries in
-// the opstore blacklist and Unpriced set on entries the price predicate
-// rejects. Best-effort: a failed blacklist read (or a nil reader or predicate)
-// leaves that flag off; only the flag read is swallowed, never the model
-// fetch. The input may be a shared cached slice, so the output is always a
-// fresh slice - the cache is never mutated.
-func (h *chatHandlers) annotateModels(ctx context.Context, models []chatModelEntry) []chatModelEntry {
+// the opstore blacklist and Unpriced set on entries priced rejects; the
+// Claude Code list passes nil. Best-effort: a failed blacklist read (or a nil
+// reader or predicate) leaves that flag off; only the flag read is swallowed,
+// never the model fetch. The input may be a shared cached slice, so the
+// output is always a fresh slice - the cache is never mutated.
+func (h *chatHandlers) annotateModels(ctx context.Context, models []chatModelEntry, priced func(string) bool) []chatModelEntry {
 	flagged := blacklistedSet(ctx, h.blacklist)
 
 	out := make([]chatModelEntry, len(models))
 	for i, m := range models {
 		m.Blacklisted = flagged[m.ID]
-		m.Unpriced = h.priced != nil && !h.priced(m.ID)
+		m.Unpriced = priced != nil && !priced(m.ID)
 		out[i] = m
 	}
 

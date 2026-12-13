@@ -1044,7 +1044,7 @@ neither is dropped, and so is a favorite rule left empty), the stats count
 Claude Code IDs as served, and `reasoning_effort` is empty.
 
 `price_source` says where the candidate's price came from (`gateway`, `aa`,
-`token_costs`, `none`); `scored_from` is the AA slug an automatic join scored
+`none`); `scored_from` is the AA slug an automatic join scored
 the priors from, empty for a `model_priors` entry and for a served candidate on
 the OpenRouter leg;
 `prior_source` is `aa` when the priors are AA scores and `model_priors` when
@@ -2162,7 +2162,7 @@ present except `subscription_cost_usd`; `card_count` counts cards with a
 
 `subscription_cost_usd` is the part of `estimated_cost_usd` from
 subscription-basis buckets: the API-equivalent cost of flat-rate subscription
-usage (Claude Code's figure, or an older rate-table estimate), not billed. It
+usage (Claude Code's figure, or an older CM estimate), not billed. It
 is omitted when zero. `estimated_cost_usd` leaves out `unpriced` usage, whose
 tokens are still counted.
 
@@ -2265,9 +2265,9 @@ Prometheus counters related to chat cost (admin `/metrics` listener):
 
 | Counter                                        | Labels  | Meaning                                                                                   |
 | ---------------------------------------------- | ------- | ----------------------------------------------------------------------------------------- |
-| `contextmatrix_chat_usage_unknown_model_total` | `model` | A chat usage frame had no gateway cost and no price for its model; tokens accumulate, cost stays `$0`, and a metered frame with tokens sets the session's `has_unpriced` |
+| `contextmatrix_chat_usage_unknown_model_total` | `model` | A metered chat usage frame had no gateway cost and no price for its model; tokens accumulate, cost stays `$0`, and a frame with tokens sets the session's `has_unpriced`. A subscription frame never counts |
 | `contextmatrix_chat_cost_summary_errors_total` | -       | The chat-cost summary failed inside the dashboard; chat-cost fields render as zero        |
-| `contextmatrix_chat_subscription_cost_usd_total` | `project`, `model` | Chat subscription usage priced from the rate table as an API-equivalent estimate; not billed spend, never added to `contextmatrix_chat_cost_usd_total` |
+| `contextmatrix_chat_subscription_cost_usd_total` | `project`, `model` | Chat and blueprint subscription usage at Claude Code's own API-equivalent figure; not billed spend, never added to `contextmatrix_chat_cost_usd_total` |
 
 ### GET /api/projects/{project}/activity
 
@@ -2292,8 +2292,8 @@ refresh by re-fetching.
 ### POST /api/projects/{project}/recalculate-costs
 
 Admin-only in `auth.mode: multi`. Re-prices every card in the project from
-the current rates (see
-[token cost rates](configuration.md#token-cost-rates)).
+the current catalog prices (see
+[endpoint pricing](model-selection.md#endpoint-pricing)).
 
 ```json
 { "default_model": "claude-sonnet-4-6" }
@@ -3187,12 +3187,12 @@ management lives under `/api/admin/chats`.
 | `plain_language`                                                                   | omitempty | Architect sessions only; set at creation and never changed. Every start sends it |
 | `unattended`                                                                       | omitempty | Architect sessions only; set at creation and never changed. Every start sends it |
 | `origin_chat`, `origin_seq`                                                        | omitempty | Architect sessions started from a hand-off only: the chat and its `handoff` row; set at creation and never changed |
-| `context_tokens`                                                                   | omitempty | Last `input + cache_read + cache_create` reported by the model                             |
-| `context_tokens_updated_at`                                                        | always    | Zero time (`0001-01-01T00:00:00Z`) until the first usage entry                             |
+| `context_tokens`                                                                   | omitempty | Last `input + cache_read + cache_create` reported by the model; a closing subscription frame (see [`GET /logs`](remote-execution.md#get-backend_urllogs)) or a usage frame with no tokens leaves it |
+| `context_tokens_updated_at`                                                        | always    | Zero time (`0001-01-01T00:00:00Z`) until the first usage entry that sets `context_tokens`  |
 | `rehydration_active`, `rehydration_started_at`                                     | omitempty | `true` between a cold reopen and the agent's `chat_rehydration_complete` call              |
 | `prompt_tokens`, `completion_tokens`, `cache_read_tokens`, `cache_creation_tokens` | omitempty | Cumulative totals across usage frames                                                      |
-| `estimated_cost_usd`                                                               | omitempty | Running cost: per usage frame the gateway's `cost_usd` when reported, else the `report_usage` cache-tier formula. A subscription frame always takes the formula, never a gateway cost; see [Claude Code cost](remote-execution.md#cost) for its rates |
-| `subscription_cost_usd`                                                            | omitempty | The part of `estimated_cost_usd` that is an API-equivalent estimate of Claude Code subscription usage, not billed spend |
+| `estimated_cost_usd`                                                               | omitempty | Running cost: per metered usage frame the gateway's `cost_usd` when reported, else the `report_usage` cache-tier formula. A subscription frame adds its `cost_usd`, Claude Code's own figure, and is never priced; see [Claude Code cost](remote-execution.md#cost) |
+| `subscription_cost_usd`                                                            | omitempty | The part of `estimated_cost_usd` that is API-equivalent cost of Claude Code subscription usage, not billed spend |
 | `has_unpriced`                                                                     | omitempty | `true` once a metered usage frame with tokens had no gateway cost and no price: the session's cost (`estimated_cost_usd`, `spent_usd` for a blueprint) leaves that usage out. Never cleared |
 | `pinned`                                                                           | omitempty | `true` once pinned; set through `PATCH /api/chats/{id}`                                    |
 | `spent_usd`                                                                        | omitempty | Architect sessions only: the architect's `cost.spent_usd` as CM last read it; absent until the first read. CM reads it on each blueprint view read, after each architect run, and once at startup for a blueprint without one or with a stored wait |
@@ -3306,10 +3306,12 @@ the architect backend is configured (`claude_code.default_model` under the
 The New blueprint dialog seeds its model pick from it.
 
 Blacklisted models carry `"blacklisted": true` (absent otherwise, best-effort
-join, informational only - see `GET /api/models`). Models CM cannot price
-carry `"unpriced": true` (absent otherwise). A blueprint with a cost cap on an
-unpriced model opens, but the architect refuses each of its capped stage runs
-without a price.
+join, informational only - see `GET /api/models`). Under the `openrouter`
+and `endpoint` sources, models CM has no gateway price for carry
+`"unpriced": true` (absent otherwise): a blueprint on one opens and runs, but
+its cost cap cannot stop a run while it works; the next run does not start
+once the spend the endpoint reports uses the cap up. Under `claude_code` no model carries
+`unpriced`: Claude Code applies a blueprint's cap per run.
 
 ### GET /api/chats
 
@@ -3622,8 +3624,8 @@ Three event kinds share the wire:
 
   | Field                                                                                                    | Description                                                   |
   | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-  | `context_tokens`, `context_tokens_updated_at`                                                            | Updated context-window count; the timestamp is always present |
-  | `model`                                                                                                  | Set on the first usage event                                  |
+  | `context_tokens`, `context_tokens_updated_at`                                                            | Updated context-window count; both absent when the event does not move it, as on a closing subscription frame or a usage frame with no tokens |
+  | `model`                                                                                                  | Set on a usage event with tokens, never on a closing subscription frame |
   | `rehydration_active`                                                                                     | `false` once `chat_rehydration_complete` is called            |
   | `status`                                                                                                 | Present only when the lifecycle state changed; never `ending` |
   | `prompt_tokens`, `completion_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `estimated_cost_usd`, `subscription_cost_usd` | New cumulative totals; omitted when zero |

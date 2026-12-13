@@ -5,7 +5,7 @@ export interface ChatLiveData {
   contextTokensUpdatedAt?: string;
   model?: string;
   estimatedCostUsd?: number;
-  /** The part of the session's cost that is a subscription estimate, from CM's session record. */
+  /** The part of the session's cost that is API-equivalent subscription cost, from CM's session record. */
   subscriptionCostUsd?: number;
   /** The session's LLM channel (`endpoint` | `claude_code`). */
   llmChannel?: string;

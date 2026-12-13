@@ -498,10 +498,16 @@ order matches seq order.
   modes, so any holder of the key can omit the header.
 - **Cost accumulation.** Each `usage` frame carries per-turn token counts
   (one `message.usage` block per assistant turn, not cumulative totals).
-  `handleUsageEntry` takes the frame's gateway-reported `cost_usd` when it is
-  above 0 and prices through `chat.Pricer` only otherwise; existing figures
-  are not recomputed. A metered frame with tokens that neither prices sets
-  the session's sticky `has_unpriced`. It persists via
+  `handleUsageEntry` takes a metered frame's gateway-reported `cost_usd` when
+  it is above 0 and prices through `chat.Pricer` only otherwise; existing
+  figures are not recomputed. A metered frame with tokens that neither prices
+  sets the session's sticky `has_unpriced`. A subscription frame is never
+  priced: its `cost_usd`, Claude Code's API-equivalent figure on the closing
+  frames of each turn, goes to `subscription_cost_usd`. A per-call frame with
+  tokens sets `context_tokens` and a chat's model. A closing frame (a
+  subscription frame with a `cost_usd`), whose tokens are the ones Claude Code
+  did not stream, and a frame whose four token counts are all zero leave
+  both, and their `session_updated` event carries neither. It persists via
   `Store.IncrementSessionCost`, a single atomic `UPDATE ... RETURNING`. On
   success a `session_updated` event carries the running totals
   (`prompt_tokens`, `completion_tokens`, `cache_read_tokens`,
@@ -534,8 +540,9 @@ order matches seq order.
   per-session append lock serialises each session's appends. The unique index on `(session_id, seq)` backs the in-memory seq
   cache. `DeleteSession` archives cost columns to `chat_cost_archive` before
   the hard delete, and `AggregateCost` unions both tables. Both use one cost
-  per session: a chat's cost (gateway-reported per frame, else the rate-table
-  estimate), a blueprint's recorded `spent_usd` (0 until recorded). The
+  per session: a chat's cost (per metered frame the gateway-reported cost,
+  else the catalog estimate; on the subscription, Claude Code's own
+  figure), a blueprint's recorded `spent_usd` (0 until recorded). The
   archive keeps `has_unpriced`, and the summary reports whether any session
   in the 30-day window has it.
 - **IdleReaper.** Periodically ends `warm-idle` chat sessions older than the idle
@@ -610,9 +617,9 @@ are excluded from the latency histogram. Alert-worthy counters:
 `contextmatrix_report_usage_unknown_model_total` (labeled by model; metered
 `report_usage` tokens with no gateway cost and no known price, stored
 unpriced),
-`contextmatrix_chat_usage_unknown_model_total` (labeled by model; chat usage
-frames with no gateway cost and no price, a metered one flagging its session
-`has_unpriced`), and
+`contextmatrix_chat_usage_unknown_model_total` (labeled by model; metered
+chat usage frames with no gateway cost and no price, one with tokens flagging
+its session `has_unpriced`), and
 `contextmatrix_chat_cost_summary_errors_total`.
 
 ## Git repository scope

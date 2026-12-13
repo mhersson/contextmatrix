@@ -149,7 +149,7 @@ func setupTestProject(t *testing.T, projectName string, ghCfg *board.GitHubImpor
 
 	bus := events.NewBus()
 	lockMgr := lock.NewManager(store, 30*time.Minute)
-	svc, err := service.NewCardServiceRepos(store, bus, nil, &service.BoardsRepo{
+	svc, err := service.NewCardServiceRepos(store, bus, &service.BoardsRepo{
 		Name:          service.DefaultRepoName,
 		Git:           git,
 		Dir:           boardsDir,
@@ -430,7 +430,7 @@ func TestSyncAll_SetClientFor_SkipsProjectOnResolveError(t *testing.T) {
 
 	bus := events.NewBus()
 	lockMgr := lock.NewManager(store, 30*time.Minute)
-	svc, err := service.NewCardServiceRepos(store, bus, nil, &service.BoardsRepo{
+	svc, err := service.NewCardServiceRepos(store, bus, &service.BoardsRepo{
 		Name:          service.DefaultRepoName,
 		Git:           git,
 		Dir:           boardsDir,
@@ -512,7 +512,7 @@ func TestSyncAll_SkipsAProjectHiddenBehindAnotherRepo(t *testing.T) {
 	git, err := gitops.NewManager(dirOne, "", "ssh", nil)
 	require.NoError(t, err)
 
-	svc, err := service.NewCardServiceRepos(composite, events.NewBus(), nil, &service.BoardsRepo{
+	svc, err := service.NewCardServiceRepos(composite, events.NewBus(), &service.BoardsRepo{
 		Name:          service.DefaultRepoName,
 		Git:           git,
 		Dir:           dirOne,

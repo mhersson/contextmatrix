@@ -1,5 +1,6 @@
 import { BLUEPRINT_MESSAGE_MAX_BYTES, formatBytes, utf8Length } from '../../components/ChatPanel/chatEntryUtils';
 import { safeReadBool, safeWriteBool } from '../../utils/safeStorage';
+import type { ChatModelList } from '../../types';
 
 export type BlueprintMode = 'default' | 'auto' | 'auto+emit' | 'yolo';
 
@@ -88,25 +89,26 @@ export function capLabel(cap: number): string {
   return cap > 0 ? `$${cap}` : 'No cap';
 }
 
-export function capSentence(cap: number): string {
-  return cap > 0
-    ? `The architect stops before it spends more than $${cap} on this blueprint.`
-    : "No blueprint cap; each stage run keeps the architect's own limit.";
+/** Said of a blueprint cap on an endpoint model CM has no price for. */
+export const CAP_NOT_APPLIED = 'Cost cap not applied: no price.';
+
+/** Said of a blueprint cap on a Claude Code session, which Claude Code applies to each run. */
+export const CAP_PER_RUN = 'Applied by Claude Code per run.';
+
+/** `unpriced` is true when the list flags the picked model; Claude Code ignores it. */
+export function capSentence(cap: number, source: ChatModelList['source'], unpriced: boolean): string {
+  if (cap <= 0) return "No blueprint cap; each stage run keeps the architect's own limit.";
+  if (source === 'claude_code') {
+    return `Claude Code applies the cap per run: each run gets at most what is left of $${cap}, and the spend moves when a run ends.`;
+  }
+  if (unpriced) return CAP_NOT_APPLIED;
+  return `The architect stops before it spends more than $${cap} on this blueprint.`;
 }
 
-export const UNPRICED_CAP_REASON =
-  "No price is known for this model, so a cost cap can't be enforced: pick No cap or another model";
-
-/**
- * Why Create is disabled, or null when it is enabled. `modelUnpriced` is true
- * when the picked blueprint model is in the list and CM cannot price it.
- */
-export function disabledReason(blueprint: boolean, form: BlueprintForm, modelUnpriced = false): string | null {
+/** Why Create is disabled, or null when it is enabled. */
+export function disabledReason(blueprint: boolean, form: BlueprintForm): string | null {
   if (!blueprint) return null;
   if (form.projects.length === 0) return 'Pick at least one project to create the blueprint.';
-  if (form.capUSD > 0 && modelUnpriced) {
-    return UNPRICED_CAP_REASON;
-  }
   return null;
 }
 

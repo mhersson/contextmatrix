@@ -218,7 +218,7 @@ export function PaneHeader({
  * reads the architect's list (`?kind=architect`), which can be on another LLM
  * channel mode. A blueprint session shows the architect's spend from its view
  * instead of the estimate.
- * A subscription share reads as an API-equivalent estimate (≈). A cost that
+ * A subscription share reads as API-equivalent, not billed (≈). A cost that
  * leaves out usage with no price carries +, or reads "no price" at $0.
  */
 function PaneContextUsage({ chatId, fallbackModel, blueprint }: { chatId: string; fallbackModel?: string; blueprint: boolean }) {
@@ -273,7 +273,7 @@ function PaneContextUsage({ chatId, fallbackModel, blueprint }: { chatId: string
       ]
         .filter(Boolean)
         .join('\n');
-  const costPrefix = spent !== undefined ? 'Spent' : 'Estimated cost';
+  const costPrefix = spent !== undefined ? 'Spent' : subscription > 0 ? 'Cost' : 'Estimated cost';
   const amountName =
     subscription > 0 ? `${costPrefix} ${amountText}, ${SUBSCRIPTION_TOOLTIP}` : `${costPrefix} ${cost?.toFixed(2)} dollars`;
   const costName = noPrice

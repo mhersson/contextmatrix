@@ -86,7 +86,7 @@ func setupTestTB(tb testing.TB) (*CardService, string, func()) {
 	lockMgr := lock.NewManager(store, 30*time.Minute)
 
 	commitQueue := gitops.NewCommitQueue(gitMgr, 0)
-	svc := newTestCardService(tb, store, bus, nil, &BoardsRepo{
+	svc := newTestCardService(tb, store, bus, &BoardsRepo{
 		Git:           gitMgr,
 		Dir:           boardsDir,
 		GitAutoCommit: true,
@@ -715,7 +715,7 @@ func TestTimeoutCheckerIntegration(t *testing.T) {
 	bus := events.NewBus()
 	lockMgr := lock.NewManagerWithClock(store, 50*time.Millisecond, fake)
 
-	svc := newTestCardService(t, store, bus, nil, &BoardsRepo{
+	svc := newTestCardService(t, store, bus, &BoardsRepo{
 		Git:           gitMgr,
 		Dir:           boardsDir,
 		GitAutoCommit: true,
@@ -1020,7 +1020,7 @@ func setupTestWithReview(t *testing.T) (*CardService, string, func()) {
 	lockMgr := lock.NewManager(store, 30*time.Minute)
 
 	commitQueue := gitops.NewCommitQueue(gitMgr, 0)
-	svc := newTestCardService(t, store, bus, nil, &BoardsRepo{
+	svc := newTestCardService(t, store, bus, &BoardsRepo{
 		Git:           gitMgr,
 		Dir:           boardsDir,
 		GitAutoCommit: true,
@@ -1242,6 +1242,20 @@ func TestReportUsageAccumulates(t *testing.T) {
 	assert.Equal(t, int64(300), result.TokenUsage.CompletionTokens)
 }
 
+// testRateLookup is the catalog price lookup setupTestWithCosts installs.
+func testRateLookup(model string) (ModelRate, bool) {
+	rate, ok := map[string]ModelRate{
+		"claude-haiku-4-5":  {Prompt: 0.000001, Completion: 0.000005},
+		"claude-sonnet-4-6": {Prompt: 0.000003, Completion: 0.000015},
+		"claude-opus-4-6":   {Prompt: 0.000005, Completion: 0.000025},
+		"claude-opus-4-7":   {Prompt: 0.000005, Completion: 0.000025},
+	}[model]
+
+	return rate, ok
+}
+
+// setupTestWithCosts builds a service whose catalog prices the models
+// testRateLookup knows.
 func setupTestWithCosts(t *testing.T) (*CardService, string, func()) {
 	t.Helper()
 
@@ -1262,19 +1276,13 @@ func setupTestWithCosts(t *testing.T) (*CardService, string, func()) {
 	bus := events.NewBus()
 	lockMgr := lock.NewManager(store, 30*time.Minute)
 
-	tokenCosts := map[string]ModelRate{
-		"claude-haiku-4-5":  {Prompt: 0.000001, Completion: 0.000005},
-		"claude-sonnet-4-6": {Prompt: 0.000003, Completion: 0.000015},
-		"claude-opus-4-6":   {Prompt: 0.000005, Completion: 0.000025},
-		"claude-opus-4-7":   {Prompt: 0.000005, Completion: 0.000025},
-	}
-
-	svc := newTestCardService(t, store, bus, tokenCosts, &BoardsRepo{
+	svc := newTestCardService(t, store, bus, &BoardsRepo{
 		Git:           gitMgr,
 		Dir:           boardsDir,
 		GitAutoCommit: true,
 		Lock:          lockMgr,
 	})
+	svc.SetCatalogRateLookup(testRateLookup)
 
 	return svc, tmpDir, func() {}
 }
@@ -1432,7 +1440,7 @@ func TestReportUsageWarnsUnknownModel(t *testing.T) {
 	assert.Equal(t, int64(1000), updated.TokenUsage.PromptTokens)
 	assert.Equal(t, int64(500), updated.TokenUsage.CompletionTokens)
 
-	// Cost remains zero because model is not in the cost map
+	// Cost remains zero because the catalog does not price the model
 	assert.InDelta(t, 0.0, updated.TokenUsage.EstimatedCostUSD, 0.0001)
 
 	// A Warn log entry should have been emitted
@@ -1452,7 +1460,7 @@ func TestReportUsageWarnsUnknownModel(t *testing.T) {
 // TestReportUsageCacheTierMultipliers verifies that cache_read and cache_creation
 // token counts are applied with the correct per-tier multipliers.
 //
-// Rate map (setupTestWithCosts): claude-opus-4-7 → Prompt=0.000005, Completion=0.000025
+// Catalog prices (setupTestWithCosts): claude-opus-4-7 → Prompt=0.000005, Completion=0.000025
 //
 // Acceptance formula:
 //
@@ -1853,7 +1861,7 @@ func setupEmptyTest(t *testing.T) (*CardService, string) {
 	bus := events.NewBus()
 	lockMgr := lock.NewManager(store, 30*time.Minute)
 
-	svc := newTestCardService(t, store, bus, nil, &BoardsRepo{
+	svc := newTestCardService(t, store, bus, &BoardsRepo{
 		Git:           gitMgr,
 		Dir:           boardsDir,
 		GitAutoCommit: true,
@@ -2749,7 +2757,7 @@ func TestGitAutoCommitDisabled(t *testing.T) {
 	lockMgr := lock.NewManager(store, 30*time.Minute)
 
 	// Create service with gitAutoCommit disabled
-	svc := newTestCardService(t, store, bus, nil, &BoardsRepo{
+	svc := newTestCardService(t, store, bus, &BoardsRepo{
 		Git:  gitMgr,
 		Dir:  boardsDir,
 		Lock: lockMgr,
@@ -2797,7 +2805,7 @@ func setupDeferredTest(t *testing.T) (*CardService, *gitops.Manager) {
 	bus := events.NewBus()
 	lockMgr := lock.NewManager(store, 30*time.Minute)
 
-	svc := newTestCardService(t, store, bus, nil, &BoardsRepo{
+	svc := newTestCardService(t, store, bus, &BoardsRepo{
 		Git:               gitMgr,
 		Dir:               boardsDir,
 		GitAutoCommit:     true,
@@ -3117,7 +3125,7 @@ func TestDeferredCommitFlushOnStalled(t *testing.T) {
 	fake := clock.Fake(time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC))
 	lockMgr := lock.NewManagerWithClock(store, 1*time.Millisecond, fake)
 
-	svc := newTestCardService(t, store, bus, nil, &BoardsRepo{
+	svc := newTestCardService(t, store, bus, &BoardsRepo{
 		Git:               gitMgr,
 		Dir:               boardsDir,
 		GitAutoCommit:     true,
@@ -3494,7 +3502,7 @@ func TestReportUsageMultipleModels(t *testing.T) {
 
 // TestReportUsageUnknownModelMetric verifies that the Prometheus counter
 // contextmatrix_report_usage_unknown_model_total is incremented when a model
-// is not found in the cost map, and that it carries the model label.
+// has no catalog price, and that it carries the model label.
 func TestReportUsageUnknownModelMetric(t *testing.T) {
 	svc, _, cleanup := setupTestWithCosts(t)
 	defer cleanup()
@@ -3703,7 +3711,7 @@ func setupDeferredTestWithReview(t *testing.T) (*CardService, *gitops.Manager) {
 	bus := events.NewBus()
 	lockMgr := lock.NewManager(store, 30*time.Minute)
 
-	svc := newTestCardService(t, store, bus, nil, &BoardsRepo{
+	svc := newTestCardService(t, store, bus, &BoardsRepo{
 		Git:               gitMgr,
 		Dir:               boardsDir,
 		GitAutoCommit:     true,
@@ -4319,7 +4327,7 @@ func TestNotPlannedDoesNotAppearInStalledDetection(t *testing.T) {
 	fake := clock.Fake(time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC))
 	lockMgr := lock.NewManagerWithClock(store, 1*time.Millisecond, fake)
 
-	svc := newTestCardService(t, store, bus, nil, &BoardsRepo{
+	svc := newTestCardService(t, store, bus, &BoardsRepo{
 		Git:           gitMgr,
 		Dir:           boardsDir,
 		GitAutoCommit: true,
@@ -4376,7 +4384,7 @@ func TestDoneCardWithLiveClaimIsNotStalled(t *testing.T) {
 	fake := clock.Fake(time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC))
 	lockMgr := lock.NewManagerWithClock(store, 1*time.Millisecond, fake)
 
-	svc := newTestCardService(t, store, events.NewBus(), nil, &BoardsRepo{
+	svc := newTestCardService(t, store, events.NewBus(), &BoardsRepo{
 		Git:           gitMgr,
 		Dir:           boardsDir,
 		GitAutoCommit: true,
@@ -5031,7 +5039,7 @@ func TestRecordPush_BranchName_CommitFailureRollback(t *testing.T) {
 	gitMgr, err := gitops.NewManager(boardsDir, "", "test", gitopsTestProvider(t))
 	require.NoError(t, err)
 
-	svc := newTestCardService(t, realStore, bus, nil, &BoardsRepo{
+	svc := newTestCardService(t, realStore, bus, &BoardsRepo{
 		Git:           gitMgr,
 		Dir:           boardsDir,
 		GitAutoCommit: true,
@@ -5532,7 +5540,7 @@ func TestDeferredCommitPathsPreservedOnFailure(t *testing.T) {
 	bus := events.NewBus()
 	lockMgr := lock.NewManager(store, 30*time.Minute)
 
-	svc := newTestCardService(t, store, bus, nil, &BoardsRepo{
+	svc := newTestCardService(t, store, bus, &BoardsRepo{
 		Git:               gitMgr,
 		Dir:               boardsDir,
 		GitAutoCommit:     true,
@@ -6593,7 +6601,7 @@ func TestStartTimeoutCheckerPanicRecovery(t *testing.T) {
 
 	bus := events.NewBus()
 	lockMgr := lock.NewManagerWithClock(store, 30*time.Minute, fake)
-	svc := newTestCardService(t, store, bus, nil, &BoardsRepo{
+	svc := newTestCardService(t, store, bus, &BoardsRepo{
 		Git:           gitMgr,
 		Dir:           boardsDir,
 		GitAutoCommit: true,
@@ -6714,7 +6722,7 @@ func TestCreateCard_RollbackErrorsJoined(t *testing.T) {
 		saveErr:   saveErr,
 	}
 
-	svc := newTestCardService(t, wrappedStore, bus, nil, &BoardsRepo{
+	svc := newTestCardService(t, wrappedStore, bus, &BoardsRepo{
 		Git:           gitMgr,
 		Dir:           boardsDir,
 		GitAutoCommit: true,
@@ -7146,7 +7154,7 @@ func TestProcessStalled_IncrementsStallCardsMarked(t *testing.T) {
 	fake := clock.Fake(time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC))
 	lockMgr := lock.NewManagerWithClock(store, 1*time.Millisecond, fake)
 
-	svc := newTestCardService(t, store, bus, nil, &BoardsRepo{
+	svc := newTestCardService(t, store, bus, &BoardsRepo{
 		Git:           gitMgr,
 		Dir:           boardsDir,
 		GitAutoCommit: true,
@@ -7377,7 +7385,7 @@ func newTwoProjectServiceWithGate(
 	// Use a real queue for setup writes (CreateCard, ClaimCard) so they land
 	// without blocking the test.
 	setupQueue := gitops.NewCommitQueue(gitMgr, 0)
-	svc := newTestCardService(t, store, bus, nil, &BoardsRepo{
+	svc := newTestCardService(t, store, bus, &BoardsRepo{
 		Git:           gitMgr,
 		Dir:           boardsDir,
 		GitAutoCommit: true,

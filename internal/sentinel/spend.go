@@ -2,18 +2,25 @@ package sentinel
 
 import protocol "github.com/mhersson/contextmatrix-protocol"
 
-// Pricer estimates a model's cost from CM's rate table and catalog; false when
-// the model has no price.
+// Pricer estimates a model's cost from the gateway's published price in CM's
+// model catalog; false when the model has no price.
 type Pricer interface {
 	PriceTokens(model string, prompt, cacheRead, cacheCreation, completion int64) (float64, bool)
 }
 
-// priceUsage charges each row its gateway cost, else the catalog estimate. A
-// row priced neither way charges nothing; unpriced reports an endpoint row
-// among them that had tokens. A subscription row is never unpriced: it charges
-// the claude_code ledger, which the daily cap does not read.
+// priceUsage charges each Claude Code row Claude Code's own figure, never a
+// rate: it charges the claude_code ledger, which the daily cap does not read,
+// so it is never unpriced. An endpoint row charges its gateway cost, else the
+// catalog estimate; unpriced reports an endpoint row priced neither way that
+// had tokens.
 func priceUsage(rows []protocol.RunUsage, p Pricer) (usd float64, unpriced bool) {
 	for _, r := range rows {
+		if r.CostBasis == protocol.CostBasisSubscription {
+			usd += max(r.CostUSD, 0)
+
+			continue
+		}
+
 		if r.CostUSD > 0 {
 			usd += r.CostUSD
 
@@ -26,7 +33,7 @@ func priceUsage(rows []protocol.RunUsage, p Pricer) (usd float64, unpriced bool)
 			continue
 		}
 
-		if r.CostBasis != protocol.CostBasisSubscription && hasTokens(r.LogTokenUsage) {
+		if hasTokens(r.LogTokenUsage) {
 			unpriced = true
 		}
 	}

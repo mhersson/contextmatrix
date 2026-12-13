@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { NewChatDialog } from './NewChatDialog';
 import type { BoardEvent } from '../../types';
-import { PLAIN_LANGUAGE, UNATTENDED, needReason } from './blueprintForm';
+import { CAP_NOT_APPLIED, PLAIN_LANGUAGE, UNATTENDED, capSentence, needReason } from './blueprintForm';
 import { HANDOFF_REFUSALS, NEED_NOT_POSTED } from './useCreateSession';
 import { BLUEPRINT_MESSAGE_MAX_BYTES, formatBytes, utf8Length } from '../../components/ChatPanel/chatEntryUtils';
 import type { HandoffPrefill } from '../../components/ChatPanel/handoff';
@@ -322,39 +322,42 @@ describe('NewChatDialog', () => {
     });
   });
 
-  describe('cost cap on an unpriced model', () => {
-    async function pickUnpricedWithCap() {
+  describe('cost cap', () => {
+    async function capAt5(model: string) {
       startBlueprint();
-      fireEvent.change(await screen.findByLabelText('Model'), { target: { value: 'free/unpriced' } });
+      fireEvent.change(await screen.findByLabelText('Model'), { target: { value: model } });
       fireEvent.click(screen.getByRole('checkbox', { name: 'Alpha' }));
       fireEvent.click(screen.getByRole('radio', { name: '$5' }));
     }
-    const reason = /No price is known for this model/;
 
-    it('disables Create and says why, on the button and on the keyboard paths', async () => {
-      await pickUnpricedWithCap();
-      expect(screen.getByRole('button', { name: 'Create blueprint' })).toBeDisabled();
-      expect(screen.getByText(reason)).toBeInTheDocument();
-      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Enter', ctrlKey: true });
-      fireEvent.keyDown(screen.getByLabelText('Title'), { key: 'Enter' });
-      expect(createChat).not.toHaveBeenCalled();
-    });
-
-    it('enables Create again on No cap', async () => {
-      await pickUnpricedWithCap();
-      fireEvent.click(screen.getByRole('radio', { name: 'No cap' }));
-      expect(screen.getByRole('button', { name: 'Create blueprint' })).toBeEnabled();
-      expect(screen.queryByText(reason)).not.toBeInTheDocument();
+    it('creates a capped blueprint on an endpoint model with no price, saying the cap is not applied', async () => {
+      await capAt5('free/unpriced');
+      expect(screen.getByText(CAP_NOT_APPLIED)).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Create blueprint' }));
       await waitFor(() => expect(createChat).toHaveBeenCalled());
-      expect(createChat.mock.calls[0][0].model).toBe('free/unpriced');
-      expect(createChat.mock.calls[0][0].cost_cap_usd).toBeUndefined();
+      expect(createChat.mock.calls[0][0]).toMatchObject({ model: 'free/unpriced', cost_cap_usd: 5 });
     });
 
-    it('enables Create again on a priced model', async () => {
-      await pickUnpricedWithCap();
+    it('creates a capped blueprint on Claude Code whatever the list flags', async () => {
+      const claudeModels = ['claude-opus-5-5', 'claude-sonnet-5-5'].map((id) => ({ id, label: id, max_tokens: 1000, unpriced: true }));
+      architectList = { source: 'claude_code', models: claudeModels, default: 'claude-opus-5-5' };
+      await capAt5('claude-sonnet-5-5');
+      expect(screen.getByText(capSentence(5, 'claude_code', false))).toBeInTheDocument();
+      expect(screen.queryByText(CAP_NOT_APPLIED)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Create blueprint' }));
+      await waitFor(() => expect(createChat).toHaveBeenCalled());
+      expect(createChat.mock.calls[0][0]).toMatchObject({ model: 'claude-sonnet-5-5', cost_cap_usd: 5 });
+    });
+
+    it('follows the picked model and a channel change', async () => {
+      await capAt5('free/unpriced');
+      expect(screen.getByText(CAP_NOT_APPLIED)).toBeInTheDocument();
       fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'other/priced' } });
-      expect(screen.getByRole('button', { name: 'Create blueprint' })).toBeEnabled();
+      expect(screen.getByText(capSentence(5, 'endpoint', false))).toBeInTheDocument();
+      const claudeModels = ['claude-opus-5-5'].map((id) => ({ id, label: id, max_tokens: 1000 }));
+      architectList = { source: 'claude_code', models: claudeModels, default: 'claude-opus-5-5' };
+      emit('llm_channel.changed', { mode: 'claude_code' });
+      expect(await screen.findByText(capSentence(5, 'claude_code', false))).toBeInTheDocument();
     });
 
     it('does not block a chat on an unpriced model', async () => {

@@ -69,7 +69,7 @@ func wireSvcNamed(t *testing.T, boards *boardsBundles, name string) *service.Car
 
 	boards.svcRepos[0].Name = name
 
-	svc, err := service.NewCardServiceRepos(boards.composite, events.NewBus(), nil, boards.svcRepos...)
+	svc, err := service.NewCardServiceRepos(boards.composite, events.NewBus(), boards.svcRepos...)
 	require.NoError(t, err)
 
 	return svc
@@ -175,7 +175,7 @@ func TestWireGitSync_PushesRecoveredCommit(t *testing.T) {
 	local := wireGitOut(t, dir, "rev-parse", "HEAD")
 	require.NotEqual(t, "initial", wireGitOut(t, dir, "log", "-1", "--format=%s"), "precondition: sweep committed")
 
-	svc, err := service.NewCardServiceRepos(boards.composite, events.NewBus(), nil, boards.svcRepos...)
+	svc, err := service.NewCardServiceRepos(boards.composite, events.NewBus(), boards.svcRepos...)
 	require.NoError(t, err)
 
 	group, err := wireGitSync(t.Context(), cfg, boards, svc, nil, events.NewBus())

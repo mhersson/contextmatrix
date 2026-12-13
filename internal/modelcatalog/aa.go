@@ -29,22 +29,17 @@ const aaFetchBudget = 60 * time.Second
 
 // aaModel is the subset of an AA entry the selector needs. PromptPrice and
 // CompletionPrice are AA's list price in USD per token, 0 when AA publishes
-// none; priced is the test. CacheReadPrice and CacheWritePrice are the
-// cache-hit and cache-write list prices, 0 when AA publishes none; they never
-// decide priced and only reach card costs, never the selector.
+// none; priced is the test.
 type aaModel struct {
 	Slug            string
 	Creator         string
 	IntelIndex      *float64
 	PromptPrice     float64
 	CompletionPrice float64
-	CacheReadPrice  float64
-	CacheWritePrice float64
 }
 
 // priced reports whether AA publishes a usable price for the row. A row that
-// prices neither side counts as unpriced, the same rule token_costs uses for
-// a rate row.
+// prices neither side counts as unpriced.
 func (m aaModel) priced() bool {
 	return m.PromptPrice != 0 || m.CompletionPrice != 0
 }
@@ -69,10 +64,8 @@ type aaPage struct {
 			IntelIndex *float64 `json:"artificial_analysis_intelligence_index"`
 		} `json:"evaluations"`
 		Pricing struct {
-			Input      *float64 `json:"price_1m_input_tokens"`
-			Output     *float64 `json:"price_1m_output_tokens"`
-			CacheHit   *float64 `json:"price_1m_cache_hit_tokens"`
-			CacheWrite *float64 `json:"price_1m_cache_write_tokens"`
+			Input  *float64 `json:"price_1m_input_tokens"`
+			Output *float64 `json:"price_1m_output_tokens"`
 		} `json:"pricing"`
 	} `json:"data"`
 	IndexVersion json.RawMessage `json:"intelligence_index_version"`
@@ -139,8 +132,6 @@ func fetchAAModels(ctx context.Context, endpoint, key string) (aaCatalog, error)
 				IntelIndex:      d.Evaluations.IntelIndex,
 				PromptPrice:     perMillionToPerToken(d.Pricing.Input),
 				CompletionPrice: perMillionToPerToken(d.Pricing.Output),
-				CacheReadPrice:  perMillionToPerToken(d.Pricing.CacheHit),
-				CacheWritePrice: perMillionToPerToken(d.Pricing.CacheWrite),
 			})
 		}
 

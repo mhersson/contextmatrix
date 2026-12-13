@@ -182,7 +182,7 @@ instead:
 | Eligibility       | trusted-creator allowlist                     | automatic AA family join screened by the same allowlist, or a `model_priors` entry |
 | Quality source    | AA row joined by mapped slug                  | the closest scored row of the joined AA family, or verbatim `model_priors` |
 | Variant handling  | highest-intelligence row per served slug      | the row for the wanted effort (served suffix, else `llm_endpoint.reasoning_effort` for OpenAI families) when scored; else closest row first: the family base row when scored, else the fewest-stripped scored variant |
-| Pricing / window  | OpenRouter catalog                            | window from the endpoint catalog; candidate price from the gateway, else AA, else `token_costs` |
+| Pricing / window  | OpenRouter catalog                            | window from the endpoint catalog; candidate price from the gateway, else AA |
 
 **The automatic join.** Served ids and AA slugs are reduced to one canonical
 family key: lowercase, vendor prefix dropped, dots rewritten to dashes, and
@@ -254,8 +254,7 @@ degenerates into "highest prior wins" - the most expensive frontier model on
 every pick, on every card. Nothing errors, and cost reporting still looks
 right, because card costs are priced separately.
 
-Three sources feed the price, and the candidate and the card-cost paths read
-them differently.
+Two sources feed the candidate's price; card costs read only the gateway's.
 
 **Both pricing dialects are read** from the gateway's `/models`. Pricing
 blocks come in two shapes in the wild, and the key sets do not overlap, so
@@ -271,80 +270,57 @@ numbers are scaled down. Cache rates resolve independently of the
 prompt/completion pair, so a gateway that omits them still yields usable
 input/output rates. Long-context step pricing (`tiers`) is not read - CM prices
 a model with one rate pair, and the base tier is the honest choice for the
-band; a run crossing a tier boundary is therefore under-costed, and
-`token_costs` is the lever if that matters.
+band; a run crossing a tier boundary is therefore under-costed.
 
 **Artificial Analysis publishes a list price** per row
-(`price_1m_input_tokens`, `price_1m_output_tokens`, `price_1m_cache_hit_tokens`,
-`price_1m_cache_write_tokens`, USD per million), read alongside the quality
-indices. A row that prices neither the input nor the output side counts as
-unpriced; the cache rates never decide that and only reach card costs.
-
-**`token_costs` is the operator's table**, resolved per model in this order,
-first hit wins: the served slug (`anthropic/claude-opus-5`), the slug with
-its vendor prefix stripped (`claude-opus-5`), then each `alias_names` entry
-the gateway lists - which is how a table keyed on dated model names
-(`claude-sonnet-4-5-20250929`) prices a gateway serving the undated slug. A
-rate row that prices neither prompt nor completion tokens counts as absent.
+(`price_1m_input_tokens`, `price_1m_output_tokens`, USD per million), read
+alongside the quality indices. A row that prices neither side counts as
+unpriced.
 
 **The candidate** the selector sees is priced from the gateway when it
 published a non-zero price, else from the joined AA row's list price, else
-from `token_costs`, else 0. AA beats `token_costs` on purpose: the list price is
-live, the table is whatever the operator last typed. The gateway's own price
-always wins, so a gateway that does publish prices is unaffected. The
-`model_priors` path has no AA row and resolves gateway, then `token_costs`,
+0. The gateway's own price always wins, so a gateway that does publish prices
+is unaffected. The `model_priors` path has no AA row and resolves gateway,
 then 0.
 
-**Card costs** follow the same order, except that a model the gateway
-publishes at 0 bills at $0 although the selector ranks it on the list price.
-After the join, every served model the gateway left unpriced adopts the list
-price of the AA row the join chose for it, all four rates, on the catalog entry behind `Rate()`,
-replacing a `token_costs` fill. The floor and the allowlist gate selection,
-not billing: a model they exclude is priced the same way, so a pinned or
-chat-picked model outside the candidate set still costs. Every cost path
-(usage reports, recalculation, chat pricing) then bills the model at the
-number the selector ranked it on, and a gateway without a pricing block
-needs no `token_costs` table for card costs to come out. A usage report
-names the model the way the gateway echoed it in the completion, which on
+**Card costs** take the gateway's published price alone, on the catalog
+entry behind `Rate()`, and so does every other cost path (recalculation,
+chat, blueprint and Sentinel pricing): the AA list price never prices usage.
+A served model the gateway left unpriced has usage without a gateway-reported
+cost stored unpriced, even when the selector ranks it on the list price, and
+a model the gateway publishes at 0 bills at $0. A usage report names the
+model the way the gateway echoed it in the completion, which on
 a gateway serving vendor-prefixed ids is the bare name (`claude-opus-5`)
 or a dated snapshot (`gpt-5.4-2026-03-05`) or a Bedrock model id (`anthropic.claude-haiku-4-5-20251001-v1:0`); `Rate()` resolves such a name
 to the served id through the vendor-stripped id or a gateway alias, else
 through the name with its date token removed (never an effort word: `sonar`
 is not `sonar-reasoning`), and leaves a name two served models could claim
 unpriced rather than guess. This resolution is endpoint-leg only: OpenRouter
-echoes the served slug, so that leg keeps its exact lookup. What stays on
-`token_costs` (or the gateway): a served model that cannot use tools, one
-no AA family matches, one whose family has no scored row, and the
-`model_priors` path, which has no AA row. An exact-slug `token_costs` entry
-still wins over the catalog for card costs (see
-[token cost rates](configuration.md#token-cost-rates)), so negotiated or
-cache-aware rates remain the operator's lever. A row that omits a cache
-rate leaves it unset, and the prompt-derived multipliers cover it.
+echoes the served slug, so that leg keeps its exact lookup. A price that
+omits a cache rate leaves it unset, and the prompt-derived multipliers cover
+it.
 
-The adopted row is the one the priors came from, named by `source` in the
-"endpoint model scored" refresh log line. A family whose scored rows carry
-different prices (dated snapshots of one served id, say) is billed at that
-row's price; an exact-slug `token_costs` entry is the correction. Because
-the list price is now part of the catalog's pricing, an AA outage after a
-successful refresh keeps the last-good priced catalog behind `Rate()`
-rather than swapping in a fresh unpriced one; only a first-ever refresh
-adopts the served set unpriced so pickers and pin validation work.
+An AA outage does not hold prices back: each refresh adopts the gateway's
+list behind `Rate()` as soon as it loads, before the AA fetch, so prices
+follow the gateway while AA is down and the candidates keep their last good
+set.
 
-Every model still unpriced for card costs after both fills is logged at
-WARN, once per refresh, naming the slug: its card usage will be stored
-unpriced, outside the cost total. Every
-candidate still unpriced after all three sources is logged separately: the
-selector will treat it as free and it will win any price comparison it
-enters. Both warnings are the tripwire for a gateway changing its pricing
-schema again.
+Every candidate still unpriced after both sources is logged at WARN, once
+per refresh, naming the slug: the selector will treat it as free and it will
+win any price comparison it enters. Usage of a model the gateway does not
+price, reported without a gateway cost, is stored unpriced as it is reported,
+and counted on `contextmatrix_report_usage_unknown_model_total` and
+`contextmatrix_chat_usage_unknown_model_total`: those counters are the
+tripwire for a gateway changing its pricing schema.
 
 ### Caching and refresh
 
 The catalog is cached in memory for 6 hours and refreshed lazily: the first
 consumer call after the TTL performs the fetch synchronously. A failed refresh
-keeps serving the last good catalog and backs off for 60 seconds before the
-next attempt; an AA response with zero models counts as a failure (schema
-drift lands in the last-good path instead of emptying the candidate set).
+keeps serving the last good candidates, and `Rate()` the last gateway list
+that loaded, and backs off for 60 seconds before the next attempt; an AA
+response with zero models counts as a failure (schema drift lands in the
+last-good path instead of emptying the candidate set).
 There is no background refresh loop, and the TTL and cooldown are not
 configurable. A restart forces a fresh fetch.
 
@@ -374,7 +350,7 @@ What the Builder produces depends on configuration
 | agent backend enabled and `aa_api_key` set                               | `aa+candidates`           | full catalog: candidates, pricing, pickers, validation         |
 | no AA key, `llm_endpoint.type: openai`                                   | `endpoint-pricing-only`   | pricing and pickers only, no candidates                        |
 | no AA key, agent or architect enabled, or chat enabled with an `api_key` | `openrouter-catalog-only` | served set and pricing only, no candidates                     |
-| none of the above                                                        | no Builder                | no pricing beyond `token_costs`, no pickers, no pin validation |
+| none of the above                                                        | no Builder                | no pricing, no pickers, no pin validation                      |
 
 The startup log line `model catalog builder initialized` names the mode.
 
@@ -469,7 +445,7 @@ Each `CandidateModel` carries:
 | Field                                             | Content                                                        |
 | ------------------------------------------------- | -------------------------------------------------------------- |
 | `slug`                                            | the served model identifier the agent passes to the gateway    |
-| `prompt_price_per_tok`, `completion_price_per_tok`| USD per token: the gateway's price, else the AA list price, else `token_costs` (see [endpoint pricing](#endpoint-pricing)) |
+| `prompt_price_per_tok`, `completion_price_per_tok`| USD per token: the gateway's price, else the AA list price (see [endpoint pricing](#endpoint-pricing)) |
 | `context_window`                                  | tokens                                                         |
 | `coder_prior`, `reviewer_prior`                   | normalized quality, `[0, 1]`                                   |
 | `creator`                                         | vendor prefix, drives the agent's vendor-diversity preference; empty on Claude Code candidates |
@@ -918,7 +894,7 @@ endpoints, and the equal prompt+completion price weighting.
 | A pinned model is ignored                      | The pin is not in the candidate list (below floor, an endpoint model no AA family matches, or no catalog) | All resolution paths warn on the card and fall back: orchestrator resolution on each call, coder and reviewer picks once per run per pin type. CM validates pins against the wider served set, so the write was accepted |
 | A favorite is never picked                     | Blacklisted, below the tier bar, not a candidate (outside the allowlist), or its tier entry was replaced wholesale by a project override | Favorites are preferences, not overrides; check `selection.blacklist` and the bar |
 | Endpoint models served but never selected      | No AA family matches the id or its aliases, the family has no scored row, the creator is outside the allowlist, below floor, or the gateway reports the model cannot use tools and a model_priors entry names it | One WARN per excluded model at refresh time, naming the slug, the reason, and the keys tried or the family's rows; for the no-tools exclusion remove or correct the `model_priors` entry, for the other reasons add a `model_priors` entry as the workaround and report the keys |
-| A preview price is marked *list*               | The gateway publishes no price for that model; the candidate carries the AA list price | Expected on an `openai` gateway without a pricing block; card costs use the same list price |
+| A preview price is marked *list*               | The gateway publishes no price for that model; the candidate carries the AA list price | Expected on an `openai` gateway without a pricing block; the model's usage without a gateway-reported cost is stored unpriced |
 | Every OpenAI model on an `openai` gateway rates too high or too low | The gateway pins one reasoning effort and serves bare ids, so the join scores from the family base row | Set `llm_endpoint.reasoning_effort` to the pinned effort; the point tooltip then names the effort row. Other creators' models are unaffected by the setting |
 | A model keeps disappearing from selection      | It was reported incapable and blacklisted                             | Check the admin model-selection page; delist it there, or pin it for one card      |
 | A saved ladder has no effect on picks          | The agent predates protocol v0.19 and ignores `tier_bars`             | Upgrade the agent; until then it runs its built-in ladder                         |

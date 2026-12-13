@@ -6,6 +6,7 @@ import {
   artifactsFor,
   barGroups,
   sliceSuffix,
+  costBasis,
   costLabel,
   currentStep,
   decidedByText,
@@ -168,6 +169,15 @@ describe('costLabel', () => {
     expect(costLabel(c)).toMatchObject({ text, tone });
   });
 
+  it('reads a Claude Code spend as priced whatever the stored flag says, and an endpoint one by the flag', () => {
+    const claudeCode = { llm_channel: 'claude_code' };
+    const endpoint = { llm_channel: 'endpoint' };
+    for (const c of [cost, { ...cost, cap_usd: 0 }]) {
+      expect(costLabel({ ...c, priced: false }, claudeCode).text).toBe(costLabel(c, claudeCode).text);
+      expect(costLabel({ ...c, priced: false }, endpoint).text).not.toBe(costLabel(c, endpoint).text);
+    }
+  });
+
   it('draws a meter only against a cap', () => {
     expect(costLabel({ ...cost, cap_usd: 0 }).percent).toBeNull();
     expect(costLabel(cost).percent).toBeCloseTo(17.5);
@@ -176,10 +186,16 @@ describe('costLabel', () => {
   it.each([
     ['on Claude Code', { llm_channel: 'claude_code' }, cost, '$0.35 of $2.00, API-equivalent'],
     ['on Claude Code, no cap', { llm_channel: 'claude_code', subscription_cost_usd: 0.35 }, { ...cost, cap_usd: 0 }, '$0.35, no cap, API-equivalent'],
-    ['back on the endpoint after subscription runs', { llm_channel: 'endpoint', subscription_cost_usd: 0.1 }, cost, '$0.35 of $2.00, includes an API-equivalent estimate'],
     ['on the endpoint only', { llm_channel: 'endpoint', subscription_cost_usd: 0 }, cost, '$0.35 of $2.00'],
   ])('labels the basis %s from the session record', (_name, session, c, text) => {
     expect(costLabel(c, session).text).toBe(text);
+  });
+
+  it('names a subscription part back on the endpoint apart from a Claude Code spend', () => {
+    const label = costLabel(cost, { llm_channel: 'endpoint', subscription_cost_usd: 0.1 });
+    expect(label.basis).not.toBe('');
+    expect(label.basis).not.toBe(costBasis({ llm_channel: 'claude_code' }));
+    expect(label.text).toBe(`$0.35 of $2.00${label.basis}`);
   });
 });
 

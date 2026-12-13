@@ -17,7 +17,7 @@ const ORDefaultEndpoint = "https://openrouter.ai/api/v1/models"
 // orEntry is the OR catalog data the selector needs, keyed by OR slug.
 // Aliases is populated by the endpoint leg only (OpenRouter publishes no
 // aliases); it is the gateway's own alternate names for the model, used to
-// resolve a token_costs row when the endpoint publishes no pricing.
+// join the model to an AA row and to resolve a usage report's model name.
 type orEntry struct {
 	PromptPrice     float64
 	CompletionPrice float64
@@ -27,14 +27,8 @@ type orEntry struct {
 	Tools           bool
 	Aliases         []string
 	// Priced is true when the gateway published both a prompt and a completion
-	// price, 0 included, or a token_costs or AA fill priced the entry; Rate has
-	// no rate for an entry without it.
+	// price, 0 included; Rate has no rate for an entry without it.
 	Priced bool
-	// PriceSource is where PromptPrice and CompletionPrice came from, set on
-	// the endpoint leg: gateway or token_costs by applyTokenCosts, aa by
-	// applyAAListPrices. Zero when nothing priced the entry (and on the
-	// OpenRouter leg, which never needs it).
-	PriceSource priceSource
 }
 
 func fetchORCatalog(ctx context.Context, endpoint string) (map[string]orEntry, error) {

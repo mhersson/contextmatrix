@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -4840,31 +4841,44 @@ func TestManager_CreateSession_ChatKindIgnoresCostCap(t *testing.T) {
 	assert.InDelta(t, 0.0, got.CostCapUSD, 1e-9)
 }
 
+// An endpoint start carries the model's price; a claude_code start carries
+// none, whatever the price lookup knows, because Claude Code caps the run on
+// its own figure. Both carry the cap.
 func TestManager_OpenSession_ArchitectStartCarriesPrice(t *testing.T) {
 	want := protocol.ModelPrice{PromptUSDPerMTok: 3, CompletionUSDPerMTok: 15, CacheReadUSDPerMTok: 0.3, CacheWriteUSDPerMTok: 3.75}
-	mgr, _, archStub := newManagerWithArchitectStub(t, func(c *chat.Config) {
-		c.ArchitectPrice = func(model string) (protocol.ModelPrice, bool) {
-			if model == "arch/default" {
-				return want, true
-			}
 
-			return protocol.ModelPrice{}, false
-		}
-	})
-	ctx := context.Background()
+	tests := []struct {
+		name      string
+		mode      llmchannel.Mode
+		wantModel string
+		wantPrice *protocol.ModelPrice
+	}{
+		{"endpoint", llmchannel.ModeEndpoint, "arch/default", &want},
+		{"claude_code", llmchannel.ModeClaudeCode, "claude-sonnet-5-5", nil},
+	}
 
-	bp, err := mgr.CreateSession(ctx, chat.CreateInput{Kind: chat.KindArchitect, Projects: []string{"alpha"}, CreatedBy: "human:web"})
-	require.NoError(t, err)
-	_, err = mgr.OpenSession(ctx, bp.ID)
-	require.NoError(t, err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			mgr, _, archStub := newManagerWithArchitectStub(t, func(c *chat.Config) {
+				c.LLMChannel = newChannel(t, tt.mode, config.BackendNameChat, config.BackendNameArchitect)
+				c.ArchitectPrice = func(string) (protocol.ModelPrice, bool) { return want, true }
+			})
 
-	archStub.mu.Lock()
-	got := archStub.lastOpts
-	archStub.mu.Unlock()
+			bp, err := mgr.CreateSession(ctx, chat.CreateInput{
+				Kind: chat.KindArchitect, Projects: []string{"alpha"}, CostCapUSD: 4, CreatedBy: "human:web",
+			})
+			require.NoError(t, err)
+			_, err = mgr.OpenSession(ctx, bp.ID)
+			require.NoError(t, err)
 
-	require.NotNil(t, got.Architect)
-	require.NotNil(t, got.Architect.Price)
-	assert.Equal(t, want, *got.Architect.Price)
+			got := archStub.startOpts()
+			assert.Equal(t, tt.wantModel, got.Model)
+			require.NotNil(t, got.Architect)
+			assert.Equal(t, tt.wantPrice, got.Architect.Price)
+			assert.InDelta(t, 4.0, got.Architect.CostCapUSD, 1e-9)
+		})
+	}
 }
 
 func TestManager_ArchitectStartCarriesResearchOnlyWhenOn(t *testing.T) {
@@ -4889,23 +4903,43 @@ func TestManager_ArchitectStartCarriesResearchOnlyWhenOn(t *testing.T) {
 	assert.Nil(t, plainArch.lastOpts.Architect.Research)
 }
 
+// An unpriced model still starts, without a price; the start warns only when
+// the blueprint has a cap the missing price weakens.
 func TestManager_OpenSession_ArchitectStartOmitsUnknownPrice(t *testing.T) {
-	mgr, _, archStub := newManagerWithArchitectStub(t, func(c *chat.Config) {
-		c.ArchitectPrice = func(string) (protocol.ModelPrice, bool) { return protocol.ModelPrice{}, false }
-	})
-	ctx := context.Background()
+	tests := []struct {
+		name     string
+		capUSD   float64
+		wantWarn bool
+	}{
+		{"no cap", 0, false},
+		{"a cap", 4, true},
+	}
 
-	bp, err := mgr.CreateSession(ctx, chat.CreateInput{Kind: chat.KindArchitect, Projects: []string{"alpha"}, CreatedBy: "human:web"})
-	require.NoError(t, err)
-	_, err = mgr.OpenSession(ctx, bp.ID)
-	require.NoError(t, err, "an unpriced model still starts")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			warns := &warnCounter{}
+			mgr, _, archStub := newManagerWithArchitectStub(t, func(c *chat.Config) {
+				c.ArchitectPrice = func(string) (protocol.ModelPrice, bool) { return protocol.ModelPrice{}, false }
+				c.Logger = slog.New(warns)
+			})
+			ctx := context.Background()
 
-	archStub.mu.Lock()
-	got := archStub.lastOpts
-	archStub.mu.Unlock()
+			bp, err := mgr.CreateSession(ctx, chat.CreateInput{
+				Kind: chat.KindArchitect, Projects: []string{"alpha"}, CostCapUSD: tt.capUSD, CreatedBy: "human:web",
+			})
+			require.NoError(t, err)
+			_, err = mgr.OpenSession(ctx, bp.ID)
+			require.NoError(t, err, "an unpriced model still starts")
 
-	require.NotNil(t, got.Architect)
-	assert.Nil(t, got.Architect.Price)
+			archStub.mu.Lock()
+			got := archStub.lastOpts
+			archStub.mu.Unlock()
+
+			require.NotNil(t, got.Architect)
+			assert.Nil(t, got.Architect.Price)
+			assert.Equal(t, tt.wantWarn, warns.count() > 0)
+		})
+	}
 }
 
 func TestManager_OpenSession_ArchitectIgnoresFullChatSlots(t *testing.T) {
@@ -7794,8 +7828,8 @@ func TestManager_BackfillBlueprintViews(t *testing.T) {
 }
 
 // TestHandleUsageEntry_GatewayCost verifies a frame's gateway-reported cost
-// wins over the rate table, and that the rate table (and its unknown-model
-// signal) is used only for frames without one.
+// wins over the pricer, and that the pricer (and its unknown-model signal) is
+// used only for frames without one.
 func TestHandleUsageEntry_GatewayCost(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -8160,7 +8194,6 @@ func TestReopenCold_AdoptsCurrentMode(t *testing.T) {
 
 func TestColdPrep_ArchitectModelInClaudeCode(t *testing.T) {
 	ctx := context.Background()
-	want := protocol.ModelPrice{PromptUSDPerMTok: 3, CompletionUSDPerMTok: 15, CacheReadUSDPerMTok: 0.3, CacheWriteUSDPerMTok: 3.75}
 	ch := newChannel(t, llmchannel.ModeClaudeCode, config.BackendNameChat, config.BackendNameArchitect)
 
 	var noCatalog *modelcatalog.Builder
@@ -8168,13 +8201,6 @@ func TestColdPrep_ArchitectModelInClaudeCode(t *testing.T) {
 	mgr, _, arch := newManagerWithArchitectStub(t, func(c *chat.Config) {
 		c.LLMChannel = ch
 		c.ArchitectContextWindow = noCatalog.ContextWindow
-		c.ArchitectPrice = func(model string) (protocol.ModelPrice, bool) {
-			if model == "claude-sonnet-5-5" {
-				return want, true
-			}
-
-			return protocol.ModelPrice{}, false
-		}
 	})
 
 	bp, err := mgr.CreateSession(ctx, chat.CreateInput{
@@ -8188,33 +8214,7 @@ func TestColdPrep_ArchitectModelInClaudeCode(t *testing.T) {
 	assert.Equal(t, "claude-sonnet-5-5", opts.Model)
 	assert.Equal(t, claudeCodeEndpoint(), opts.LLMEndpoint)
 	require.NotNil(t, opts.Architect)
-	require.NotNil(t, opts.Architect.Price)
-	assert.Equal(t, want, *opts.Architect.Price)
 	assert.Equal(t, 1_000_000, opts.Architect.ContextWindow)
-
-	// Without a price the start carries the cap alone: an uncapped blueprint
-	// runs with no cap, and the architect refuses the capped one's runs.
-	for _, capUSD := range []float64{0, 4} {
-		t.Run(fmt.Sprintf("unpriced cap %v", capUSD), func(t *testing.T) {
-			unpriced, _, unpricedArch := newManagerWithArchitectStub(t, func(c *chat.Config) {
-				c.LLMChannel = ch
-				c.ArchitectPrice = func(string) (protocol.ModelPrice, bool) { return protocol.ModelPrice{}, false }
-			})
-
-			bp, err := unpriced.CreateSession(ctx, chat.CreateInput{
-				Kind: chat.KindArchitect, Projects: []string{"alpha"}, Model: "anthropic/claude-sonnet-5.5",
-				CostCapUSD: capUSD, CreatedBy: "human:web",
-			})
-			require.NoError(t, err)
-			_, err = unpriced.OpenSession(ctx, bp.ID)
-			require.NoError(t, err)
-
-			opts := unpricedArch.startOpts()
-			require.NotNil(t, opts.Architect)
-			assert.Nil(t, opts.Architect.Price)
-			assert.InDelta(t, capUSD, opts.Architect.CostCapUSD, 1e-9)
-		})
-	}
 }
 
 type recordedUsage struct {
@@ -8236,55 +8236,285 @@ func (r *recordedUsage) calls() [][]protocol.SubscriptionUsage {
 	return append([][]protocol.SubscriptionUsage(nil), r.windows...)
 }
 
-func TestHandleUsage_SubscriptionPricedAtList(t *testing.T) {
+// subscriptionFrame is a Claude Code usage frame: a per-call frame carries
+// tokens and no cost, a turn's closing frame carries the turn's figure.
+func subscriptionFrame(model string, at time.Time, in, out, cacheRead, cacheCreate int64, cost float64) chat.LogEntry {
+	return chat.LogEntry{
+		Type: "usage", Model: model, Timestamp: at,
+		Usage: &chat.TokenUsage{
+			InputTokens: in, OutputTokens: out, CacheReadTokens: cacheRead, CacheCreateTokens: cacheCreate,
+			CostUSD: cost, CostBasis: protocol.CostBasisSubscription,
+		},
+	}
+}
+
+var usageKinds = []chat.SessionKind{chat.KindChat, chat.KindArchitect}
+
+// runUsageFrames opens a session of kind whose worker streams frames and
+// returns the session_updated event of each frame, in order, and the stored
+// session after the last one. Metrics carry the project label "none".
+func runUsageFrames(t *testing.T, kind chat.SessionKind, pricer chat.Pricer, rec chat.UsageRecorder, model string, frames ...chat.LogEntry) ([]chat.SessionUpdate, chat.Session) {
+	t.Helper()
+
+	ctx := context.Background()
 	hub := chat.NewSSEHub(64)
 
 	store, err := sqlite.Open(filepath.Join(t.TempDir(), "chats.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = store.Close() })
 
-	const (
-		model   = "sub-priced"
-		project = "sub-project"
+	var (
+		mgr *chat.Manager
+		in  chat.CreateInput
 	)
 
+	if kind == chat.KindArchitect {
+		var arch *stubBackend
+
+		mgr, _, arch = newManagerWithArchitectStub(t, func(c *chat.Config) {
+			c.Store = store
+			c.Hub = hub
+			c.Pricer = pricer
+			c.UsageRecorder = rec
+		})
+		arch.streamLogsFn = streamEntries(frames...)
+		in = chat.CreateInput{Kind: chat.KindArchitect, Projects: []string{"alpha"}, CreatedBy: "human:web"}
+	} else {
+		mgr = newManager(t, chat.Config{
+			Store: store, Backend: &usageStreamingBackend{entries: frames}, Clock: clock.Real(), IdleTTL: time.Hour,
+			Hub: hub, DefaultModel: model, Pricer: pricer, UsageRecorder: rec,
+		})
+		in = chat.CreateInput{Title: "t", CreatedBy: "human:web"}
+	}
+
+	sess, err := mgr.CreateSession(ctx, in)
+	require.NoError(t, err)
+
+	events, _, err := hub.Subscribe(sess.ID, 0)
+	require.NoError(t, err)
+
+	_, err = mgr.OpenSession(ctx, sess.ID)
+	require.NoError(t, err)
+
+	// Only a usage frame's update carries token totals; every caller's first
+	// frame has prompt tokens.
+	var updates []chat.SessionUpdate
+
+	deadline := time.After(2 * time.Second)
+
+	for len(updates) < len(frames) {
+		select {
+		case e := <-events:
+			if e.Kind == chat.SSEKindSessionUpdate && e.SessionUpdate != nil && e.SessionUpdate.PromptTokens > 0 {
+				updates = append(updates, *e.SessionUpdate)
+			}
+		case <-deadline:
+			t.Fatalf("timed out after %d of %d usage updates", len(updates), len(frames))
+		}
+	}
+
+	got, err := store.GetSession(ctx, sess.ID)
+	require.NoError(t, err)
+
+	return updates, got
+}
+
+// updateWire returns u's JSON keys as a client merging it sees them.
+func updateWire(t *testing.T, u chat.SessionUpdate) map[string]any {
+	t.Helper()
+
+	raw, err := json.Marshal(u)
+	require.NoError(t, err)
+
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(raw, &m))
+
+	return m
+}
+
+// TestHandleUsage_SubscriptionCostIsTheFrameFigure: a subscription frame books
+// its own cost_usd as the subscription share and is never priced, even when
+// the pricer knows the model.
+func TestHandleUsage_SubscriptionCostIsTheFrameFigure(t *testing.T) {
 	windows := []protocol.SubscriptionUsage{
 		{Window: "five_hour", Utilization: 0.4, Status: "allowed", ResetsAt: time.Date(2026, 1, 2, 8, 0, 0, 0, time.UTC)},
 	}
-	rec := &recordedUsage{}
-	backend := &usageStreamingBackend{
-		entries: []chat.LogEntry{{
-			Type: "usage", Model: model,
-			Usage: &chat.TokenUsage{
-				InputTokens: 100, OutputTokens: 50, CostUSD: 9.99,
-				CostBasis: protocol.CostBasisSubscription, Subscription: windows,
-			},
-		}},
+
+	tests := []struct {
+		name string
+		cost float64
+		want float64
+	}{
+		{"a figure adds exactly it", 0.4, 0.4},
+		{"no figure adds nothing", 0, 0},
+		{"a negative figure adds nothing", -1, 0},
 	}
-	mgr := newManager(t, chat.Config{
-		Store: store, Backend: backend, Clock: clock.Real(), IdleTTL: time.Hour, Hub: hub,
-		DefaultModel: model, Pricer: newStubPricer(map[string]float64{model: 0.02}), UsageRecorder: rec,
-	})
 
-	chatBase := testutil.ToFloat64(metrics.ChatCostUSDTotal.WithLabelValues(project, model))
-	subBase := testutil.ToFloat64(metrics.ChatSubscriptionCostUSDTotal.WithLabelValues(project, model))
+	for _, kind := range usageKinds {
+		for i, tt := range tests {
+			t.Run(fmt.Sprintf("%s/%s", kind, tt.name), func(t *testing.T) {
+				model := fmt.Sprintf("sub-figure-%s-%d", kind, i)
+				frame := subscriptionFrame(model, time.Time{}, 100, 50, 0, 0, tt.cost)
+				frame.Usage.Subscription = windows
+				rec := &recordedUsage{}
 
-	sess, err := mgr.CreateSession(context.Background(), chat.CreateInput{Title: "t", Project: project, CreatedBy: "x"})
-	require.NoError(t, err)
+				billedBase := testutil.ToFloat64(metrics.ChatCostUSDTotal.WithLabelValues("none", model))
+				subBase := testutil.ToFloat64(metrics.ChatSubscriptionCostUSDTotal.WithLabelValues("none", model))
+				unknownBase := testutil.ToFloat64(metrics.ChatUsageUnknownModelTotal.WithLabelValues(model))
 
-	ev := openAndWaitForUsageEvent(t, mgr, hub, sess.ID)
+				updates, got := runUsageFrames(t, kind, newStubPricer(map[string]float64{model: 0.02}), rec, model, frame)
 
-	assert.InDelta(t, 0.02, ev.SessionUpdate.EstimatedCostUSD, 1e-9)
-	assert.InDelta(t, 0.02, ev.SessionUpdate.SubscriptionCostUSD, 1e-9)
+				assert.InDelta(t, tt.want, got.SubscriptionCostUSD, 1e-9)
+				assert.InDelta(t, tt.want, got.EstimatedCostUSD, 1e-9, "the billed part stays 0")
+				assert.False(t, got.HasUnpriced)
+				assert.InDelta(t, tt.want, updates[0].SubscriptionCostUSD, 1e-9)
+				assert.InDelta(t, tt.want, updates[0].EstimatedCostUSD, 1e-9)
+				assert.False(t, updates[0].HasUnpriced)
 
-	got, err := store.GetSession(context.Background(), sess.ID)
-	require.NoError(t, err)
-	assert.InDelta(t, 0.02, got.EstimatedCostUSD, 1e-9)
-	assert.InDelta(t, 0.02, got.SubscriptionCostUSD, 1e-9)
+				assert.InDelta(t, billedBase, testutil.ToFloat64(metrics.ChatCostUSDTotal.WithLabelValues("none", model)), 1e-9)
+				assert.InDelta(t, subBase+tt.want, testutil.ToFloat64(metrics.ChatSubscriptionCostUSDTotal.WithLabelValues("none", model)), 1e-9)
+				assert.InDelta(t, unknownBase, testutil.ToFloat64(metrics.ChatUsageUnknownModelTotal.WithLabelValues(model)), 1e-9)
+				assert.Equal(t, [][]protocol.SubscriptionUsage{windows}, rec.calls())
+			})
+		}
+	}
+}
 
-	assert.InDelta(t, chatBase, testutil.ToFloat64(metrics.ChatCostUSDTotal.WithLabelValues(project, model)), 1e-9)
-	assert.InDelta(t, subBase+0.02, testutil.ToFloat64(metrics.ChatSubscriptionCostUSDTotal.WithLabelValues(project, model)), 1e-9)
-	assert.Equal(t, [][]protocol.SubscriptionUsage{windows}, rec.calls())
+// TestHandleUsage_SubscriptionTurnTotalsTheFigure: a turn's per-call frames and
+// its closing frames, one per model, add up to the figure and every token, and
+// no closing frame moves the context gauge or the session's model: not the main
+// model's tokenless one, nor a side model's carrying tokens Claude Code never
+// streamed, whichever sorts last.
+func TestHandleUsage_SubscriptionTurnTotalsTheFigure(t *testing.T) {
+	at := time.Date(2026, 1, 2, 8, 0, 0, 0, time.UTC)
+	windows := []protocol.SubscriptionUsage{
+		{Window: "five_hour", Utilization: 0.4, Status: "allowed", ResetsAt: at.Add(5 * time.Hour)},
+	}
+
+	for _, kind := range usageKinds {
+		t.Run(string(kind), func(t *testing.T) {
+			model := "sub-turn-" + string(kind)
+			early := "sub-turn-early-" + string(kind)
+			late := "sub-turn-late-" + string(kind)
+			frames := []chat.LogEntry{
+				subscriptionFrame(model, at, 100, 50, 1000, 200, 0),
+				subscriptionFrame(model, at.Add(time.Second), 20, 30, 1300, 0, 0),
+				subscriptionFrame(early, at.Add(2*time.Second), 350, 12, 0, 0, 0.125),
+				subscriptionFrame(model, at.Add(2*time.Second), 0, 0, 0, 0, 0.5),
+				subscriptionFrame(late, at.Add(2*time.Second), 0, 0, 0, 0, 0.25),
+			}
+
+			for i := range frames {
+				frames[i].Usage.Subscription = windows
+			}
+
+			bases := map[string]float64{}
+			for _, m := range []string{model, early, late} {
+				bases[m] = testutil.ToFloat64(metrics.ChatSubscriptionCostUSDTotal.WithLabelValues("none", m))
+			}
+
+			rec := &recordedUsage{}
+			updates, got := runUsageFrames(t, kind, newStubPricer(map[string]float64{model: 0.02, early: 0.02}), rec, model, frames...)
+
+			assert.InDelta(t, 0.875, got.SubscriptionCostUSD, 1e-9)
+			assert.InDelta(t, 0.875, got.EstimatedCostUSD, 1e-9)
+
+			for m, want := range map[string]float64{model: 0.5, early: 0.125, late: 0.25} {
+				assert.InDelta(t, bases[m]+want, testutil.ToFloat64(metrics.ChatSubscriptionCostUSDTotal.WithLabelValues("none", m)), 1e-9, m)
+			}
+
+			assert.Len(t, rec.calls(), len(frames), "every frame records its windows")
+
+			// The closing frame's leftover tokens count in the totals.
+			assert.Equal(t, int64(470), got.PromptTokens)
+			assert.Equal(t, int64(92), got.CompletionTokens)
+			assert.Equal(t, int64(2300), got.CacheReadTokens)
+			assert.Equal(t, int64(200), got.CacheCreationTokens)
+
+			if kind == chat.KindChat {
+				assert.Equal(t, model, got.Model, "a closing frame must not move the chat's model")
+			} else {
+				assert.NotContains(t, []string{early, late}, got.Model)
+			}
+
+			// The gauge keeps the last per-call frame: 20 + 1300 + 0.
+			assert.Equal(t, int64(1320), got.ContextTokens)
+			assert.True(t, got.ContextTokensUpdatedAt.Equal(at.Add(time.Second)), "updated at %v", got.ContextTokensUpdatedAt)
+
+			perCall := updateWire(t, updates[1])
+			assert.InDelta(t, 1320, perCall["context_tokens"], 1e-9)
+			assert.Contains(t, perCall, "context_tokens_updated_at")
+			assert.Equal(t, model, perCall["model"])
+
+			// A client merging the closing updates keeps its gauge and the main model.
+			for _, u := range updates[2:] {
+				closing := updateWire(t, u)
+				assert.NotContains(t, closing, "context_tokens")
+				assert.NotContains(t, closing, "context_tokens_updated_at")
+				assert.NotContains(t, closing, "model")
+			}
+
+			assert.InDelta(t, 0.875, updates[4].SubscriptionCostUSD, 1e-9)
+		})
+	}
+}
+
+// TestHandleUsage_ZeroTokenFrameKeepsGauge: a frame whose four token counts are
+// all zero, from another model and with no subscription figure, leaves the
+// context gauge, its timestamp and the row and live model as the last per-call
+// frame set them; its cost still counts.
+func TestHandleUsage_ZeroTokenFrameKeepsGauge(t *testing.T) {
+	at := time.Date(2026, 1, 2, 8, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name        string
+		first, zero chat.TokenUsage
+		wantCost    float64
+	}{
+		{
+			name:     "metered frame with a gateway cost",
+			first:    chat.TokenUsage{InputTokens: 100, OutputTokens: 5, CacheReadTokens: 900, CostUSD: 0.01},
+			zero:     chat.TokenUsage{CostUSD: 0.02},
+			wantCost: 0.03,
+		},
+		{
+			name:  "subscription frame with no figure",
+			first: chat.TokenUsage{InputTokens: 100, OutputTokens: 5, CacheReadTokens: 900, CostBasis: protocol.CostBasisSubscription},
+			zero:  chat.TokenUsage{CostBasis: protocol.CostBasisSubscription},
+		},
+	}
+
+	for _, kind := range usageKinds {
+		for i, tt := range tests {
+			t.Run(fmt.Sprintf("%s/%s", kind, tt.name), func(t *testing.T) {
+				model := fmt.Sprintf("zero-gauge-%s-%d", kind, i)
+				side := fmt.Sprintf("zero-gauge-side-%s-%d", kind, i)
+				first, zero := tt.first, tt.zero
+				frames := []chat.LogEntry{
+					{Type: "usage", Model: model, Timestamp: at, Usage: &first},
+					{Type: "usage", Model: side, Timestamp: at.Add(time.Second), Usage: &zero},
+				}
+
+				updates, got := runUsageFrames(t, kind, newStubPricer(map[string]float64{model: 0.02, side: 0.02}), nil, model, frames...)
+
+				// The gauge keeps the per-call frame: 100 + 900 + 0.
+				assert.Equal(t, int64(1000), got.ContextTokens)
+				assert.True(t, got.ContextTokensUpdatedAt.Equal(at), "updated at %v", got.ContextTokensUpdatedAt)
+				assert.InDelta(t, tt.wantCost, got.EstimatedCostUSD, 1e-9)
+
+				if kind == chat.KindChat {
+					assert.Equal(t, model, got.Model, "a zero-token frame must not move the chat's model")
+				} else {
+					assert.NotEqual(t, side, got.Model)
+				}
+
+				zeroWire := updateWire(t, updates[1])
+				assert.NotContains(t, zeroWire, "context_tokens")
+				assert.NotContains(t, zeroWire, "context_tokens_updated_at")
+				assert.NotContains(t, zeroWire, "model")
+			})
+		}
+	}
 }
 
 func TestHandleUsage_MeteredUnchanged(t *testing.T) {
@@ -8369,12 +8599,11 @@ func TestHandleUsage_UnpricedFlag(t *testing.T) {
 			frames: []chat.LogEntry{usage("unpriced-flag-free", chat.TokenUsage{InputTokens: 100, OutputTokens: 50})},
 		},
 		{
-			name: "subscription frame with no price", model: "unpriced-flag-subscription",
+			name: "subscription frame for a model with no price", model: "unpriced-flag-subscription",
 			prices: map[string]float64{},
 			frames: []chat.LogEntry{usage("unpriced-flag-subscription", chat.TokenUsage{
 				InputTokens: 100, OutputTokens: 50, CostBasis: protocol.CostBasisSubscription,
 			})},
-			wantUnknown: 1,
 		},
 		{
 			name: "frame without tokens", model: "unpriced-flag-no-tokens",
@@ -8584,57 +8813,6 @@ func TestUsageLimitFrame_PublishesState(t *testing.T) {
 			}}, rec.calls())
 		})
 	}
-}
-
-func TestHandleUsage_ArchitectSubscriptionPricedAtList(t *testing.T) {
-	hub := chat.NewSSEHub(64)
-
-	store, err := sqlite.Open(filepath.Join(t.TempDir(), "chats.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = store.Close() })
-
-	const model = "arch-sub-priced"
-
-	windows := []protocol.SubscriptionUsage{
-		{Window: "five_hour", Utilization: 0.4, Status: "allowed", ResetsAt: time.Date(2026, 1, 2, 8, 0, 0, 0, time.UTC)},
-	}
-	rec := &recordedUsage{}
-
-	mgr, _, arch := newManagerWithArchitectStub(t, func(c *chat.Config) {
-		c.Store = store
-		c.Hub = hub
-		c.Pricer = newStubPricer(map[string]float64{model: 0.02})
-		c.UsageRecorder = rec
-	})
-	arch.streamLogsFn = streamEntries(chat.LogEntry{
-		Type: "usage", Model: model,
-		Usage: &chat.TokenUsage{
-			InputTokens: 100, OutputTokens: 50, CostUSD: 9.99,
-			CostBasis: protocol.CostBasisSubscription, Subscription: windows,
-		},
-	})
-
-	chatBase := testutil.ToFloat64(metrics.ChatCostUSDTotal.WithLabelValues("none", model))
-	subBase := testutil.ToFloat64(metrics.ChatSubscriptionCostUSDTotal.WithLabelValues("none", model))
-
-	sess, err := mgr.CreateSession(context.Background(), chat.CreateInput{
-		Kind: chat.KindArchitect, Projects: []string{"alpha"}, CreatedBy: "human:web",
-	})
-	require.NoError(t, err)
-
-	ev := openAndWaitForUsageEvent(t, mgr, hub, sess.ID)
-
-	assert.InDelta(t, 0.02, ev.SessionUpdate.EstimatedCostUSD, 1e-9)
-	assert.InDelta(t, 0.02, ev.SessionUpdate.SubscriptionCostUSD, 1e-9)
-
-	got, err := store.GetSession(context.Background(), sess.ID)
-	require.NoError(t, err)
-	assert.InDelta(t, 0.02, got.EstimatedCostUSD, 1e-9)
-	assert.InDelta(t, 0.02, got.SubscriptionCostUSD, 1e-9)
-
-	assert.InDelta(t, chatBase, testutil.ToFloat64(metrics.ChatCostUSDTotal.WithLabelValues("none", model)), 1e-9)
-	assert.InDelta(t, subBase+0.02, testutil.ToFloat64(metrics.ChatSubscriptionCostUSDTotal.WithLabelValues("none", model)), 1e-9)
-	assert.Equal(t, [][]protocol.SubscriptionUsage{windows}, rec.calls())
 }
 
 func TestUsageLimitFrame_ArchitectPublishesStateAfterRow(t *testing.T) {

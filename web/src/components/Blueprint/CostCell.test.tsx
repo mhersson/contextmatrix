@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { CostCell } from './CostCell';
 import { costBasis } from './stages';
+import { CAP_NOT_APPLIED, CAP_PER_RUN } from '../../pages/Chat/blueprintForm';
 import { api } from '../../api/client';
 import { CHAT_SESSIONS_CHANGED_EVENT } from '../../hooks/useChatSessions';
 import { clearChatLiveData, setChatLiveData } from '../../hooks/useChatLiveData';
@@ -169,16 +170,58 @@ describe('CostCell', () => {
     }
   });
 
-  it('refuses a positive cap on a model with no price but allows No cap', async () => {
+  it('saves a cap on an endpoint model with no price and notes the cap is not applied', async () => {
     vi.mocked(api.listChats).mockResolvedValue([{ id: 'S1', model: 'arch/free' }] as never);
     open(ROOMY_CAP);
-    await waitFor(() => expect(screen.getByText(/No price is known for this model/)).toBeInTheDocument());
-    expect(save()).toBeDisabled();
-    fireEvent.click(screen.getByLabelText('No cap'));
+    await waitFor(() => expect(amount()).toHaveAccessibleDescription(CAP_NOT_APPLIED));
+    fireEvent.change(amount(), { target: { value: '7' } });
+    expect(amount()).toHaveAccessibleDescription(CAP_NOT_APPLIED);
+    fireEvent.click(save());
+    await waitFor(() => expect(api.setChatCostCap).toHaveBeenCalledWith('S1', 7));
+  });
+
+  it('notes nothing until the session list says which model the session runs', async () => {
+    let resolve: (v: unknown) => void = () => {};
+    vi.mocked(api.listChats).mockReturnValue(new Promise((r) => { resolve = r; }) as never);
+    open(ROOMY_CAP);
+    await waitFor(() => expect(api.listChatModels).toHaveBeenCalledWith('architect'));
+    await act(async () => {});
+    expect(amount()).toHaveAccessibleDescription('');
+    expect(save()).toBeEnabled();
+    await act(async () => resolve([{ id: 'S1', model: 'arch/priced' }]));
+    expect(amount()).toHaveAccessibleDescription('');
     expect(save()).toBeEnabled();
   });
 
-  it("prices a blueprint by the architect's own list while chats run on Claude Code", async () => {
+  it('notes nothing on a priced endpoint model', async () => {
+    open(ROOMY_CAP);
+    await waitFor(() => expect(api.listChatModels).toHaveBeenCalledWith('architect'));
+    await act(async () => {});
+    expect(amount()).toHaveAccessibleDescription('');
+  });
+
+  it('saves a cap on a Claude Code session whatever the model list flags, and still refuses a bad amount', async () => {
+    vi.mocked(api.listChats).mockResolvedValue([{ id: 'S1', model: 'arch/free' }] as never);
+    setChatLiveData('S1', { llmChannel: 'claude_code' });
+    const { unmount } = render(<CostCell chatId="S1" cost={ROOMY_CAP} />);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: /^Cost:/ }));
+      await waitFor(() => expect(api.listChatModels).toHaveBeenCalledWith('architect'));
+      await act(async () => {});
+      fireEvent.change(amount(), { target: { value: '2.14' } });
+      expect(amount()).toHaveAttribute('aria-invalid', 'true');
+      expect(save()).toBeDisabled();
+      fireEvent.change(amount(), { target: { value: '7' } });
+      expect(amount()).toHaveAccessibleDescription(CAP_PER_RUN);
+      fireEvent.click(save());
+      await waitFor(() => expect(api.setChatCostCap).toHaveBeenCalledWith('S1', 7));
+    } finally {
+      unmount();
+      clearChatLiveData('S1');
+    }
+  });
+
+  it("reads the price from the architect's own list while chats run on Claude Code", async () => {
     vi.mocked(api.listChatModels).mockImplementation(async (kind?: string) =>
       kind === 'architect'
         ? ({
@@ -199,16 +242,14 @@ describe('CostCell', () => {
     );
     vi.mocked(api.listChats).mockResolvedValue([{ id: 'S1', model: 'arch/free' }] as never);
     open(ROOMY_CAP);
-    await waitFor(() => expect(screen.getByText(/No price is known for this model/)).toBeInTheDocument());
-    expect(save()).toBeDisabled();
+    await waitFor(() => expect(amount()).toHaveAccessibleDescription(CAP_NOT_APPLIED));
     expect(api.listChatModels).toHaveBeenCalledWith('architect');
   });
 
-  it('prices a session with no model of its own by the architect default', async () => {
+  it('reads the price of a session with no model of its own from the architect default', async () => {
     vi.mocked(api.listChats).mockResolvedValue([{ id: 'S1', model: '' }] as never);
     open(ROOMY_CAP);
-    await waitFor(() => expect(screen.getByText(/No price is known for this model/)).toBeInTheDocument());
-    expect(save()).toBeDisabled();
+    await waitFor(() => expect(amount()).toHaveAccessibleDescription(CAP_NOT_APPLIED));
   });
 
   it('does not offer Save for No cap when there is no cap to remove', () => {

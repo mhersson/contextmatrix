@@ -230,21 +230,7 @@ func main() {
 
 	slog.Info("event bus initialized")
 
-	// Convert token costs from config to service types
-	var tokenCosts map[string]service.ModelRate
-	if cfg.TokenCosts != nil {
-		tokenCosts = make(map[string]service.ModelRate, len(cfg.TokenCosts))
-		for model, cost := range cfg.TokenCosts {
-			tokenCosts[model] = service.ModelRate{
-				Prompt:     cost.Prompt,
-				Completion: cost.Completion,
-				CacheRead:  cost.CacheRead,
-				CacheWrite: cost.CacheWrite,
-			}
-		}
-	}
-
-	svc, err := service.NewCardServiceRepos(boards.composite, bus, tokenCosts, boards.svcRepos...)
+	svc, err := service.NewCardServiceRepos(boards.composite, bus, boards.svcRepos...)
 	if err != nil {
 		slog.Error("failed to create card service", "error", err)
 		os.Exit(1)
@@ -532,14 +518,7 @@ func main() {
 
 	slog.Info("llm channel ready", "mode", string(llmChannel.Mode()), "switchable", llmChannel.Switchable())
 
-	// agentAA serves both the pricing warning and the routerCfg.Catalog guard.
 	agentAA := hasAgent && agentCfg.AAAPIKey != ""
-
-	if id := unpricedClaudeCodeDefault(cfg, agentAA); id != "" {
-		slog.Warn("claude code models have no list price source; usage is recorded at $0 unless the endpoint catalog prices them",
-			"default_model", id,
-			"fix", "set backends.agent.aa_api_key or add token_costs rows for the models you use")
-	}
 
 	if catalogBuilder != nil {
 		mode := "openrouter-catalog-only"
@@ -560,10 +539,9 @@ func main() {
 			"quality_floor", catalogBuilder.Floor())
 	}
 
-	// Wire catalog rate lookup into the service so every cost path (ReportUsage,
-	// RecalculateCosts, PriceTokens) can price models that are served but not in
-	// the static token_costs override map (e.g. the agent's primary model when
-	// no explicit rate is configured).
+	// Wire the catalog rate lookup into the service: every cost path
+	// (ReportUsage, RecalculateCosts, PriceTokens) prices through it. Without a
+	// catalog no model has a price.
 	var (
 		servedModelsFn      func(context.Context) []api.ServedModelView
 		validateChatModelFn func(context.Context, string) bool
@@ -1013,15 +991,11 @@ func dirHasGit(dir string) bool {
 	return err == nil
 }
 
-// catalogRateLookup prices a model from the served catalog, then from the
-// Claude Code catalog.
+// catalogRateLookup prices a model from the gateway's published price in the
+// served catalog; nothing else prices usage.
 func catalogRateLookup(ctx context.Context, b *modelcatalog.Builder) func(string) (service.ModelRate, bool) {
 	return func(model string) (service.ModelRate, bool) {
 		p, ok := b.Rate(ctx, model)
-		if !ok {
-			p, ok = b.ClaudeCodeRate(ctx, model)
-		}
-
 		if !ok {
 			return service.ModelRate{}, false
 		}
@@ -1054,8 +1028,7 @@ func newCatalogBuilder(cfg *config.Config, agentCfg *config.AgentBackendConfig, 
 
 			opts = append(opts, modelcatalog.WithEndpoint(
 				cfg.LLMEndpoint.BaseURL, cfg.LLMEndpoint.APIKey, priors),
-				modelcatalog.WithReasoningEffort(cfg.LLMEndpoint.ReasoningEffort),
-				modelcatalog.WithTokenCosts(catalogTokenCosts(cfg.TokenCosts)))
+				modelcatalog.WithReasoningEffort(cfg.LLMEndpoint.ReasoningEffort))
 		}
 
 		opts = append(opts, modelcatalog.WithFavorites(flattenFavorites(agentCfg.Favorites)))
@@ -1073,8 +1046,7 @@ func newCatalogBuilder(cfg *config.Config, agentCfg *config.AgentBackendConfig, 
 		}
 
 		return modelcatalog.NewBuilder("", floor, nil, 0,
-			modelcatalog.WithEndpoint(cfg.LLMEndpoint.BaseURL, cfg.LLMEndpoint.APIKey, nil),
-			modelcatalog.WithTokenCosts(catalogTokenCosts(cfg.TokenCosts)))
+			modelcatalog.WithEndpoint(cfg.LLMEndpoint.BaseURL, cfg.LLMEndpoint.APIKey, nil))
 
 	case hasAgent || chatOpenRouter || hasArchitect:
 		var (
@@ -1098,27 +1070,6 @@ func newCatalogBuilder(cfg *config.Config, agentCfg *config.AgentBackendConfig, 
 	default:
 		return nil
 	}
-}
-
-// catalogTokenCosts projects the configured token_costs rate table for the
-// catalog Builder, which uses it to price endpoint models the gateway serves
-// without a pricing block.
-func catalogTokenCosts(costs map[string]config.ModelRate) map[string]modelcatalog.ModelPrice {
-	if len(costs) == 0 {
-		return nil
-	}
-
-	out := make(map[string]modelcatalog.ModelPrice, len(costs))
-	for model, c := range costs {
-		out[model] = modelcatalog.ModelPrice{
-			Prompt:     c.Prompt,
-			Completion: c.Completion,
-			CacheRead:  c.CacheRead,
-			CacheWrite: c.CacheWrite,
-		}
-	}
-
-	return out
 }
 
 // flattenFavorites de-duplicates every favorite slug across tiers and roles
@@ -1335,20 +1286,4 @@ func modelRowsConfig(cfg *config.Config) api.ModelRowsConfig {
 	}
 
 	return out
-}
-
-// unpricedClaudeCodeDefault returns claude_code.default_model when it would be
-// priced at $0: claude_code is configured, the Artificial Analysis catalog (the
-// list price source) is not built, and token_costs has no row for it. Other
-// Claude Code models need rows too; "" otherwise.
-func unpricedClaudeCodeDefault(cfg *config.Config, agentAA bool) string {
-	if !cfg.ClaudeCode.Configured() || agentAA {
-		return ""
-	}
-
-	if _, ok := cfg.TokenCosts[cfg.ClaudeCode.DefaultModel]; ok {
-		return ""
-	}
-
-	return cfg.ClaudeCode.DefaultModel
 }
