@@ -1058,11 +1058,11 @@ describes how a run's models are picked.
   otherwise. The page opens on the active LLM channel, whose tab carries an
   `active` mark; the arrow keys, `Home` and `End` move between tabs. A note
   under the tabs says card runs use the channel now, or, on the other tab when
-  the channel can be switched, names the channel to switch to.
+  the channel can be switched, that it is not the active channel.
 - **Saving.** Each channel keeps its own draft across tab switches, and a tab
   with unsaved edits carries a yellow dot. The status pill says whether the
-  channel has unsaved changes, saved rows or none, and for none whether a
-  channel default is set. **Discard** drops the selected channel's draft;
+  channel has unsaved changes, saved rows (which card runs do not use yet) or
+  none. **Discard** drops the selected channel's draft;
   its Save button (**Save OpenRouter rows**, for example) sends one
   `PUT /api/admin/model-rows/{channel}` for that channel and leaves the other
   channel's draft alone. A rejected save keeps the draft and shows the

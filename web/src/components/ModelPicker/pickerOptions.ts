@@ -73,6 +73,6 @@ export function whyNot(o: PickerOption, mode: ModelPickerMode): string {
 
 /** The announcement after a row pick. In add mode taken is the row, so the new model lands one past it. */
 export function pickedMessage(mode: Exclude<ModelPickerMode, 'blacklist'>, id: string, title: string, taken: ReadonlySet<string>): string {
-  if (mode === 'replace') return `${title} now runs ${id}.`;
+  if (mode === 'replace') return `${id} is now the ${title} model.`;
   return `Added ${id} to ${title} at position ${taken.size + 1}.`;
 }

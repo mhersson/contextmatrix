@@ -258,12 +258,11 @@ describe('AdminModelSelectionPage - channel note', () => {
     expect(note()?.querySelector('.ms-dot--on')).not.toBeNull();
   });
 
-  it('names the channel to switch to on an inactive tab when the channel can be switched', async () => {
+  it('marks an inactive tab with the hollow dot when the channel can be switched', async () => {
     await renderLoaded();
     fireEvent.click(tab('Claude Code'));
-    expect(note()).not.toBeNull();
+    expect(note()?.querySelector('.ms-dot')).not.toBeNull();
     expect(note()?.querySelector('.ms-dot--on')).toBeNull();
-    expect(note()).toHaveTextContent('Claude Code');
   });
 
   it('says nothing on an inactive tab when the channel cannot be switched', async () => {
