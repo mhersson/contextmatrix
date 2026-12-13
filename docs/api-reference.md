@@ -90,7 +90,7 @@ POST   /api/playbooks/{id}/stop                        # stop the run and kill e
 
 GET    /api/task-skills                                # list available task skill names
 GET    /api/app/config                                 # server-side app config (slim pre-login payload in multi mode)
-GET    /api/models                                     # model catalog for the card model-pin pickers (source: openrouter|endpoint|none); ?channel=endpoint|claude_code for one channel's list
+GET    /api/models                                     # ?channel=endpoint|claude_code: one LLM channel's model list; default: the channel card runs use
 GET    /api/jira/status                                # Jira connection status ({"configured":false} when jira.site_url is unset)
 GET    /api/jira/epics/{key}/preview                   # epic tree with import markers and defaults
 POST   /api/jira/epics/{key}/import                    # start a background import of selected issues (human-only); 202 {import_id}
@@ -125,11 +125,6 @@ POST   /api/admin/model-blacklist                           # blacklist one mode
 DELETE /api/admin/model-blacklist/{slug...}                 # delist one model (both auth modes; admin-gated only in multi)
 GET    /api/admin/model-rows                                # global model rows per channel, the channel defaults, the agent's channels (both auth modes; admin-gated only in multi)
 PUT    /api/admin/model-rows/{channel}                      # replace one channel's global model rows (both auth modes; admin-gated only in multi)
-
-GET    /api/admin/selector/ladders                          # per-role tier ladders, stored or built-in (both auth modes; admin-gated only in multi)
-PUT    /api/admin/selector/ladders                          # replace both ladders (both auth modes; admin-gated only in multi)
-GET    /api/admin/selector/candidates                       # selector inputs: candidates, favorites, blacklist, floor (both auth modes; admin-gated only in multi)
-POST   /api/admin/selector/preview                          # picks and panel seats under a ladder, not stored (both auth modes; admin-gated only in multi)
 
 GET    /api/llm-channel                                     # LLM channel mode, work in flight per mode, newest subscription usage readings (any session in multi mode)
 PUT    /api/admin/llm-channel                               # switch the LLM channel mode (both auth modes; admin-gated only in multi)
@@ -327,7 +322,6 @@ the request's `request_id`.
 | `IMAGE_INVALID_PAYLOAD`       | 400     | Malformed multipart body                                                                                                                                                                   |
 | `MODEL_NOT_BLACKLISTED`       | 404     | `DELETE /api/admin/model-blacklist/{slug}` for a slug not on the list                                                                                                                      |
 | `CHANNEL_NOT_FOUND`           | 404     | `PUT /api/admin/model-rows/{channel}` for a channel other than `endpoint` or `claude_code`                                                                                                 |
-| `CATALOG_UNAVAILABLE`         | 503     | `GET /api/admin/selector/candidates` or `POST /api/admin/selector/preview` before the candidate catalog has refreshed once, or when none is configured                                     |
 | `JIRA_NOT_CONFIGURED`         | 404     | A Jira epic or import route when Jira is not configured or playbooks are disabled                                                                                                          |
 | `JIRA_ISSUE_NOT_FOUND`        | 404     | The Jira issue does not exist or the credentials cannot see it                                                                                                                             |
 | `JIRA_IMPORT_NOT_FOUND`       | 404     | `GET /api/jira/imports/{id}` for an unknown import, one finished over an hour ago, or one another instance ran                                                                             |
@@ -361,10 +355,8 @@ Setup and operations are in [authentication.md](authentication.md).
 **Exception:** the chat-administration routes (`GET /api/admin/chats`,
 `POST /api/admin/chats/{id}/end`, `DELETE /api/admin/chats/{id}`), the
 model-blacklist routes (`GET`/`POST /api/admin/model-blacklist`,
-`DELETE /api/admin/model-blacklist/{slug...}`), the model-rows routes
-(`GET /api/admin/model-rows`, `PUT /api/admin/model-rows/{channel}`) and the
-selector routes (`GET`/`PUT /api/admin/selector/ladders`,
-`GET /api/admin/selector/candidates`, `POST /api/admin/selector/preview`) are
+`DELETE /api/admin/model-blacklist/{slug...}`) and the model-rows routes
+(`GET /api/admin/model-rows`, `PUT /api/admin/model-rows/{channel}`) are
 registered in **both** auth modes -
 chat administration and model-selection tracking and steering do not
 depend on the auth system.
@@ -772,8 +764,11 @@ posture as project management), admin-gated in `multi` (**403
 Returns every model the agent backend has reported incapable via the MCP
 `report_incapable_model` tool or an operator has blacklisted by hand. A
 blacklisted model cannot be added to an `endpoint` model row (see
-`PUT /api/admin/model-rows/{channel}`); one already in a row stays there.
-Only a card pin overrides the blacklist: pins accept blacklisted models.
+`PUT /api/admin/model-rows/{channel}`); one already in a row stays there, and
+the agent skips it in every endpoint row walk and seat. A card pin still runs
+a blacklisted model (pins accept them), and so do the orchestrator seats and
+Sentinel run kinds when it is the channel default
+([model-selection.md](model-selection.md#the-blacklist)).
 Timestamps are unix seconds; `sample_card` is omitted when the report carried
 none:
 
@@ -836,8 +831,9 @@ Same registration and gating as the model-blacklist routes. Returns the
 global model rows: per channel and role, the ordered models the operator
 chose. `rows` always carries both channel keys, `{}` for a channel with no
 rows, and a role key only for a role that has a row. `effort` appears only on
-a `claude_code` row that sets one. Card triggers do not carry these rows;
-[model selection](model-selection.md) describes how a run's models are picked.
+a `claude_code` row that sets one. Every card trigger and model run kind
+carries its channel's rows, a project's row winning over the global one per
+role (see [remote execution](remote-execution.md#post-agent_urltrigger)).
 
 `defaults` holds each channel's default model settings from the config:
 `endpoint.model` is `backends.agent.default_model` (empty without an agent
@@ -890,9 +886,10 @@ missing, or whose `models` list is empty, has no row afterwards. Returns
 A row is stored as checked, entries trimmed. Nothing is stored when any row
 is rejected:
 
-- At least one model, none listed twice. `effort` is allowed on `claude_code`
-  only, as one of `low`, `medium`, `high`, `xhigh`, `max`; empty leaves the
-  row without its own effort.
+- At least one model and at most 20, none listed twice, each entry at most
+  256 bytes as stored. `effort` is allowed on `claude_code` only, as one of
+  `low`, `medium`, `high`, `xhigh`, `max`; empty leaves the row without its
+  own effort.
 - A `claude_code` entry is an alias (`opus`, `sonnet`, `haiku`, `fable`) or a
   Claude Code model ID, stored in the form Claude Code runs:
   `claude-opus-5.5` and `anthropic/claude-opus-5.5` are stored as
@@ -976,182 +973,6 @@ its own row for a role, an entry only the global row holds is new to it.
 rejected row; `details` starts with the channel key, then names the role and,
 when one entry is at fault, the entry as sent), `500 INTERNAL_ERROR` (the rows
 or the blacklist could not be read, or the write failed).
-
-### GET /api/admin/selector/ladders
-
-Same registration and gating as the model-blacklist pair. Returns the per-role
-quality ladders the agent's selector applies, the price headroom, the built-in
-ladder and headroom for reference, and whether the stored values are the
-built-in ones. `ladders` always carries both roles with all four tiers;
-`updated_at` (RFC 3339) is present once the ladders or the headroom have been
-saved, and is the later of the two writes. Does not depend on the catalog.
-
-```json
-{
-  "ladders": {
-    "coder":    { "simple": 0.65, "moderate": 0.80, "complex": 0.90, "critical": 0.95 },
-    "reviewer": { "simple": 0.65, "moderate": 0.76, "complex": 0.82, "critical": 0.93 }
-  },
-  "defaults": { "simple": 0.50, "moderate": 0.76, "complex": 0.82, "critical": 0.90 },
-  "headroom": 2.0,
-  "headroom_default": 1.5,
-  "is_default": false,
-  "updated_at": "2026-09-10T12:00:00Z"
-}
-```
-
-### PUT /api/admin/selector/ladders
-
-Replaces both ladders. Each role's map merges over the built-in ladder, so a
-partial map sets only the named tiers; both roles must be present and
-non-empty. A ladder must be non-decreasing from `simple` to `critical` with
-every bar in `[0, 1]`. The saved ladders reach the next agent run as the
-trigger's `selection.tier_bars`.
-
-`headroom` is optional: the best-value band multiplier, a number of at least
-1. Absent or `0` leaves the stored headroom as it is. Both halves are
-validated before either is written. The saved values reach the next agent
-run as the trigger's `selection.tier_bars` and `selection.price_headroom`.
-
-```json
-{
-  "ladders": {
-    "coder":    { "critical": 0.95 },
-    "reviewer": { "complex": 0.85 }
-  },
-  "headroom": 2.0
-}
-```
-
-Returns **200 OK** with the same body as `GET`.
-
-**Errors:** `422 VALIDATION_ERROR` (missing role, unknown role or tier,
-non-decreasing violation, bar out of range, headroom below 1; `details` names the reason),
-`400 BAD_REQUEST` (malformed JSON).
-
-### GET /api/admin/selector/candidates
-
-The inputs the preview feeds the selector: the cached candidate catalog
-(sorted by slug), the backend-level favorites, the blacklist, the catalog
-quality floor, and when the catalog snapshot was built. Project favorites are
-not included - they are per `.board.yaml` and merged at trigger time.
-
-`catalog` names the catalog a card run would select from now, as the trigger
-does: `claude_code` while the LLM channel is `claude_code` and the agent is in
-`claude_code.backends`, else `endpoint`. For `claude_code` the candidates are
-the Claude Code catalog (catalog IDs, empty `creator`), the favorites and the
-blacklist are mapped to Claude Code aliases or IDs (a slug that maps to
-neither is dropped, and so is a favorite rule left empty), the stats count
-Claude Code IDs as served, and `reasoning_effort` is empty.
-
-`price_source` says where the candidate's price came from (`gateway`, `aa`,
-`none`); `scored_from` is the AA slug an automatic join scored
-the priors from, empty for a `model_priors` entry and for a served candidate on
-the OpenRouter leg;
-`prior_source` is `aa` when the priors are AA scores and `model_priors` when
-an operator entry supplies them; `reasoning_effort` echoes
-`llm_endpoint.reasoning_effort`, empty when unset.
-An AA-scored candidate carries the same `coder_prior` and `reviewer_prior`
-(see [quality priors](model-selection.md#quality-priors)).
-
-Four fields describe the AA snapshot behind the priors:
-`intelligence_index_version` is AA's page-level `intelligence_index_version`,
-empty when AA sends none; `aa_scored_models` counts the AA rows with an
-intelligence index; `served_scored_models` counts the gateway models with tool
-use that joined to a scored AA row, counted before the allowlist and the
-floor, with `model_priors` entries not counted; `best_aa_score` is the best AA
-score, the normalizer behind prior 1.00. The counts and the score are `0` when
-the catalog holds no AA data.
-
-```json
-{
-  "catalog": "endpoint",
-  "candidates": [
-    {
-      "slug": "z-ai/glm-5.3",
-      "creator": "z-ai",
-      "coder_prior": 0.841,
-      "reviewer_prior": 0.841,
-      "prompt_price_per_tok": 2.9e-6,
-      "completion_price_per_tok": 2.9e-6,
-      "context_window": 200000,
-      "price_source": "gateway",
-      "scored_from": "glm-5-3",
-      "prior_source": "aa"
-    }
-  ],
-  "favorites": [{ "tier": "critical", "role": "reviewer", "models": ["anthropic/claude-opus-5"] }],
-  "blacklist": ["moonshotai/kimi-k2.7-code"],
-  "quality_floor": 0.50,
-  "catalog_refreshed_at": "2026-09-10T06:00:00Z",
-  "reasoning_effort": "",
-  "intelligence_index_version": "5",
-  "aa_scored_models": 94,
-  "served_scored_models": 27,
-  "best_aa_score": 59.4
-}
-```
-
-**Errors:** `503 CATALOG_UNAVAILABLE` until the first successful catalog
-refresh, or when no candidate catalog is configured (no `aa_api_key`).
-
-### POST /api/admin/selector/preview
-
-What the shared selector would pick under the given ladders, against the
-current catalog, favorites and blacklist, chosen and mapped as for `GET
-/api/admin/selector/candidates`; `catalog` names which. Validated like `PUT`,
-never stored.
-`headroom` is optional: absent or `0` uses the stored headroom (the built-in
-1.5 when none is stored); a value below 1 is `422 VALIDATION_ERROR`. For
-every tier: the coder pick, the reviewer pick, and the three-seat review
-panel, each with the pool report the selector produced. The single picks are
-vendor-blind with no exclusions; a run's reviewer picks additionally exclude
-the models that coded.
-
-```json
-{ "ladders": { "coder": { "complex": 0.90 }, "reviewer": { "complex": 0.82 } }, "headroom": 1.5 }
-```
-
-```json
-{
-  "catalog": "endpoint",
-  "tiers": {
-    "complex": {
-      "coder": {
-        "pick": {
-          "model": "z-ai/glm-5.3", "context_window": 200000, "role": "coder",
-          "requested_tier": "complex", "met_tier": "complex", "requested_bar": 0.90,
-          "prior": 0.917, "has_prior": true, "source": "auto", "duplicate": false,
-          "ok": true, "price_per_tok": 5.8e-6, "price_source": "gateway"
-        },
-        "report": {
-          "rung": "complex", "bar": 0.90,
-          "pool": [{ "model": "z-ai/glm-5.3", "prior": 0.917, "price_per_tok": 5.8e-6, "outcome": "selected" }],
-          "filtered_out": [{ "reason": "prior-below-bar", "models": ["google/gemini-3.8-flash"] }]
-        }
-      },
-      "reviewer": { "pick": {}, "report": {} },
-      "panel": [
-        { "pick": {}, "report": {}, "walked": false },
-        { "pick": {}, "report": {}, "walked": true },
-        { "pick": {}, "report": {}, "walked": true }
-      ]
-    },
-    "critical": {}, "moderate": {}, "simple": {}
-  }
-}
-```
-
-`met_tier` below `requested_tier` means the walk descended; `ok: false`
-means no rung holds a candidate for that role (the run would fall to the
-agent's default model, which this endpoint does not know). A seat with
-`walked: true` anchored its price band above the first seat's because every
-cheaper model at the rung was already seated or belonged to a seated vendor;
-`duplicate: true` marks a seat repeating an earlier one. `source` is one of
-`auto`, `favorite`, `pinned`, `capable-default`; pool `outcome` is
-`selected`, `in-band` or `out-of-band`.
-
-**Errors:** `422 VALIDATION_ERROR`, `503 CATALOG_UNAVAILABLE`.
 
 ## LLM Channel Endpoints
 
@@ -1929,31 +1750,12 @@ curl -H 'X-Requested-With: contextmatrix' http://localhost:8080/api/about
 
 ### GET /api/models
 
-Model catalog for the card model-pin pickers, independent of the chat mode.
-`source` is `openrouter` (the vendor-screened OpenRouter list), `endpoint`
-(the LLM endpoint's served list), or `none` (no catalog builder configured;
-`models` is empty).
-
-```json
-{ "source": "openrouter", "models": [ { "id": "anthropic/claude-sonnet-4.5", "max_tokens": 200000 } ] }
-```
-
-Models on the blacklist (see `GET /api/admin/model-blacklist`) carry
-`"blacklisted": true`; the key is absent from every other entry. The join is
-best-effort: a failed blacklist read logs a warning and serves the list
-unflagged. The flag is informational - pinning a blacklisted model stays
-allowed by design ([model-selection.md](model-selection.md)).
-
-Card model pins (`model_orchestrator` / `model_coder` / `model_reviewer` on
-card create and PATCH) are validated against this same served set:
-a pin outside it returns 422 `VALIDATION_ERROR` ("model pin not in
-catalog"). Only changed values are checked, and an empty or unfetched catalog
-disables validation entirely (fail-open).
-
-**`?channel=endpoint|claude_code`** returns one LLM channel's model list
-instead, with prices and a signal for a list that could not be loaded. An
-empty value serves the default list above; any other value is 400
-`BAD_REQUEST`.
+One LLM channel's model list, for the card model-pin pickers, independent of
+the chat mode. `?channel=endpoint|claude_code` names the channel. Without it
+(or with an empty value) the list is the one of the channel card runs use:
+`claude_code` while the agent runs on Claude Code (the LLM channel is
+`claude_code` and `agent` is in `claude_code.backends`), else `endpoint`. Any
+other value is 400 `BAD_REQUEST`.
 
 ```json
 {
@@ -1974,25 +1776,45 @@ empty value serves the default list above; any other value is 400
 }
 ```
 
-| Field                                              | Meaning                                                                                                                                      |
-| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `source`                                           | `openrouter` or `endpoint` (as above) on the `endpoint` channel, `none` when no catalog builder is configured; `claude_code` on that channel |
-| `available`                                        | `false` when the endpoint list cannot be loaded: no catalog builder, or no gateway fetch has succeeded yet. Always `true` on `claude_code`   |
-| `error`                                            | Why the list is unavailable; present only when `available` is `false`                                                                        |
-| `models`                                           | Always an array, `[]` when unavailable                                                                                                       |
-| `max_tokens`                                       | Context window in tokens; 0 when the gateway publishes none                                                                                  |
-| `prompt_price_per_tok`, `completion_price_per_tok` | USD per token; 0 on `claude_code`                                                                                                            |
-| `priced`                                           | `false` when nothing prices the model (a price of 0 is priced); always `false` on `claude_code`                                              |
-| `blacklisted`, `blacklist_reason`                  | Endpoint channel only, present only on a blacklisted model; best-effort like the flag above                                                  |
-| `kind`                                             | `claude_code` only: `alias` for `opus`, `sonnet`, `haiku` and `fable`, `exact` for any other ID                                              |
+| Field                                              | Meaning                                                                                                                                                                                         |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source`                                           | On the `endpoint` channel `openrouter` (OpenRouter's list) or `endpoint` (the OpenAI-compatible endpoint's list), `none` when no catalog builder is configured; `claude_code` on that channel |
+| `channel`                                          | The channel listed: the one asked for, or without `channel` the one card runs use                                                                                                              |
+| `available`                                        | `false` when the endpoint list cannot be loaded: no catalog builder, or no gateway fetch has succeeded yet. Always `true` on `claude_code`                                                      |
+| `error`                                            | Why the list is unavailable; present only when `available` is `false`                                                                                                                           |
+| `models`                                           | Always an array, `[]` when unavailable                                                                                                                                                          |
+| `max_tokens`                                       | Context window in tokens; 0 when the gateway publishes none                                                                                                                                     |
+| `prompt_price_per_tok`, `completion_price_per_tok` | USD per token; 0 on `claude_code`                                                                                                                                                               |
+| `priced`                                           | `false` when nothing prices the model (a price of 0 is priced); always `false` on `claude_code`                                                                                                 |
+| `blacklisted`, `blacklist_reason`                  | Endpoint channel only, present only on a blacklisted model (see `GET /api/admin/model-blacklist`)                                                                                               |
+| `kind`                                             | `claude_code` only: `alias` for `opus`, `sonnet`, `haiku` and `fable`, `exact` for any other ID                                                                                                 |
 
 - `endpoint`: every tool-capable model the gateway lists, sorted by ID, with
-  no vendor screen (unlike the list above). After a gateway fetch has
-  succeeded once, a failed refresh serves the last list it loaded.
+  no vendor screen; a model without tool support is left out. After a gateway
+  fetch has succeeded once, a failed refresh serves the last list it loaded.
 - `claude_code`: the four aliases in that order, then
   `claude_code.default_model` when it is set and not an alias. A model the
   endpoint gateway also lists takes its context window; every other entry
   takes 1,000,000.
+
+The blacklist join is best-effort: a failed blacklist read logs a warning and
+serves the list unflagged. The flag is informational - pinning a blacklisted
+model stays allowed by design ([model-selection.md](model-selection.md)).
+
+Card model pins (`model_orchestrator` / `model_coder` / `model_reviewer` on
+card create and PATCH) are checked whatever channel card runs use. A pin
+longer than 256 bytes, the model row entry cap, returns 422
+`VALIDATION_ERROR` ("field exceeds maximum length") on every install. A pin
+within it is valid when it is a Claude Code alias or a Claude Code ID in
+canonical form (`claude-sonnet-5-5`, which the shared Claude Code ID check
+returns unchanged), or when it is on the `endpoint` list. A pin is stored as
+typed and never normalised: `anthropic/claude-sonnet-5.5` is an endpoint
+slug, valid when the endpoint list carries it, and `claude-sonnet-5.5` is not
+a canonical ID. Any other pin returns 422 `VALIDATION_ERROR` ("model pin not
+in catalog"). Only changed values are checked, and while the endpoint list is
+empty or cannot be loaded every pin within the cap passes (fail-open). These
+checks run on an install with an agent backend; without one a pin within the
+cap is stored unchecked.
 
 ## Project Endpoints
 
@@ -2294,7 +2116,7 @@ refresh by re-fetching.
 
 Admin-only in `auth.mode: multi`. Re-prices every card in the project from
 the current catalog prices (see
-[endpoint pricing](model-selection.md#endpoint-pricing)).
+[prices](model-selection.md#prices)).
 
 ```json
 { "default_model": "claude-sonnet-4-6" }
@@ -2788,7 +2610,8 @@ value decides whether the worker opens a pull request. The worker pushes its
 own `cm/<lowercase-card-id>` branch (`cm/<lowercase-card-id>-<KEY>` for a
 Jira-imported card, key uppercase); `report_push` afterward sets the stored
 `branch_name` to the worker-reported value. The trigger payload carries a
-git token (`git_token`, `git_token_expires_at`) and the `llm_endpoint`. For a GitHub
+git token (`git_token`, `git_token_expires_at`), the `llm_endpoint` and the
+model `selection` (see [remote execution](remote-execution.md#post-agent_urltrigger)). For a GitHub
 App credential the token covers the project's repository only; a PAT is passed
 through unchanged.
 
@@ -2804,6 +2627,7 @@ asynchronously.
 | 409    | `WORKER_CONFLICT`     | Card is already `queued` or `running`                                                                      |
 | 409    | `PLAYBOOK_RUN_ACTIVE` | The card's playbook run is `running` or `waiting`, including a Run that wins a race                       |
 | 409    | `VALIDATION_ERROR`    | The project's `github_credential` binding is broken, or a git token cannot be minted for the project repo (the App is not installed on it, or `repo` is not an owner/repo remote); worker status reverts, activity entry `run-rejected` |
+| 422    | `VALIDATION_ERROR`    | The model selection is too large for the agent to hand its container (`details` gives the size and the limit); the card is not queued and nothing is sent |
 | 502    | `BACKEND_UNAVAILABLE` | Webhook failed                                                                                             |
 | 503    | `BACKEND_DISABLED`    | No task backend configured                                                                                 |
 
@@ -3220,14 +3044,12 @@ Code alias or ID then becomes the backend default.
 Model validation follows the mode the session's kind starts in. In
 `claude_code` mode `model` must be a Claude Code alias (`opus`, `sonnet`,
 `haiku`, `fable`, stored as is) or map to a well-formed Claude Code ID (stored
-as that ID), checked by form alone: a model outside the Claude Code catalog is
-accepted. Otherwise it
-follows the active source (see `GET /api/chats/models`): in `endpoint` mode
-`model` must be in the endpoint's served list, in `openrouter` mode in CM's
-vendor-screened catalog. An unknown model is 400 `INVALID_MODEL`, and an
-unfetched or failed list fails open. When both an
-OpenAI-compatible endpoint and an OpenRouter chat backend are configured,
-endpoint mode wins. With neither, the value is accepted unvalidated.
+as that ID), checked by form alone. Otherwise it follows the active source
+(see `GET /api/chats/models`): in `endpoint` and `openrouter` mode `model` must
+be on the gateway's tool-capable list, the one the picker offers. An unknown
+model is 400 `INVALID_MODEL`; a list that is empty or cannot be loaded passes
+every model, so a gateway outage never blocks a new chat. Without a model
+catalog the value is accepted unvalidated.
 
 A blueprint session on the architect backend takes its own fields:
 
@@ -3281,34 +3103,38 @@ other value is a 400.
 }
 ```
 
-- `"openrouter"`: `models` is the vendor-screened OpenRouter catalog (`id` =
-  `label` = slug, `max_tokens` = context window) from the server-side cache;
-  empty only when the catalog has not been fetched.
-- `"endpoint"`: `llm_endpoint.type: openai`. `models` is the endpoint's
-  served list, cached for 5 minutes with last-good fallback; when the
-  upstream fetch fails the response carries `fetch_error` with an empty
-  list. Also returned as
+- `"openrouter"`: the gateway is OpenRouter (`llm_endpoint.type: openrouter`).
+  `models` is every tool-capable model OpenRouter lists, sorted by ID, with no
+  vendor screen (`id` = `label` = slug, `max_tokens` = context window).
+- `"endpoint"`: `llm_endpoint.type: openai`. `models` is every tool-capable
+  model the endpoint lists, sorted by ID. Also returned as
   `{"source":"endpoint","models":[],"default":"","architect_default":""}` when
-  no chat backend is configured and the kind asked for does not start in
-  `claude_code` mode (`architect_default` is still the architect entry's
-  default when that backend is configured).
+  CM has no model catalog (see
+  [the endpoint list](model-selection.md#the-endpoint-list)) and the kind asked for
+  does not start in `claude_code` mode (`architect_default` is still the
+  architect entry's default when that backend is configured).
 - `"claude_code"`: new sessions of the kind asked for start in `claude_code`
   mode (the LLM channel is `claude_code` and the kind's backend is in
-  `claude_code.backends`). `models` is the
-  Claude Code catalog plus `claude_code.default_model` when the catalog lacks
-  it, or `claude_code.default_model` alone while there is no catalog (no
-  `backends.agent.aa_api_key`, or before the first refresh). `default` is
-  `claude_code.default_model`, as is `architect_default` when the architect
-  runs in `claude_code` mode too.
+  `claude_code.backends`). `models` is the four aliases (`opus`, `sonnet`,
+  `haiku`, `fable`), then `claude_code.default_model` when it is not one of
+  them; each takes the endpoint gateway's context window when that lists the
+  model, else 1,000,000. `default` is `claude_code.default_model`, as is
+  `architect_default` when the architect runs in `claude_code` mode too.
+
+Under `openrouter` and `endpoint` the list is the gateway's as CM last loaded
+it; after one successful load a failed refresh serves the last list. While no
+load has succeeded the response carries `fetch_error` with an empty list.
 
 `architect_default` is always present: `backends.architect.default_model` when
 the architect backend is configured (`claude_code.default_model` under the
 `claude_code` source when the architect runs in that mode too), else `""`.
 The New blueprint dialog seeds its model pick from it.
 
-Blacklisted models carry `"blacklisted": true` (absent otherwise, best-effort
-join, informational only - see `GET /api/models`). Under the `openrouter`
-and `endpoint` sources, models CM has no gateway price for carry
+Under the `openrouter` and `endpoint` sources, blacklisted models carry
+`"blacklisted": true` (absent otherwise, best-effort join, informational only -
+see `GET /api/models`); the blacklist does not apply to `claude_code`, so no
+entry there carries it. Under the same two sources, models CM has no gateway
+price for carry
 `"unpriced": true` (absent otherwise): a blueprint on one opens and runs, but
 its cost cap cannot stop a run while it works; the next run does not start
 once the spend the endpoint reports uses the cap up. Under `claude_code` no model carries

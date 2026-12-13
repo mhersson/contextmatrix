@@ -735,8 +735,8 @@ path reads the injected body directly.
 Every skill step and the orchestrator call `report_usage` with the model that
 served them, so cost accumulates on the parent card. CM holds no price table:
 it prices a report without a reported cost from the gateway's published price
-in the model catalog, and from nothing else (see [endpoint
-pricing](model-selection.md#endpoint-pricing)).
+in the model catalog, and from nothing else (see
+[prices](model-selection.md#prices)).
 
 Rules for `report_usage`:
 
@@ -826,25 +826,24 @@ always sets `inline: true`.
 
 ### Agent backend (worker container)
 
-The agent backend runs no workflow skill and has no fixed model split. CM
-sets the orchestrator model per trigger (`backends.agent.default_model`,
-overridden by the card's `model_orchestrator` pin); the harness's selector
-picks the other seats per tier from the candidates in the trigger. Cards can
-also pin `model_coder` and `model_reviewer`.
+The agent backend runs no workflow skill and has no fixed model split. Each
+trigger carries the run channel's model rows per role (orchestrator, coder,
+reviewer) and the channel default as `model` (`backends.agent.default_model`
+on `endpoint`, `claude_code.default_model` on `claude_code`; see
+[remote execution](remote-execution.md#post-agent_urltrigger)). Cards can pin
+`model_orchestrator`, `model_coder` and `model_reviewer`; a pin that applies
+wins over the row, and a role with no usable row entry falls back to that
+default.
 
-| Seat                                                                  | Role             | Tier or source                                              |
-| --------------------------------------------------------------------- | ---------------- | ----------------------------------------------------------- |
-| Orchestrator phases (planning, review synthesis, docs)                | -                | `default_model` or card pin                                 |
-| Subtask coder                                                         | coder            | Subtask tier                                                |
-| Review panel                                                          | reviewer         | Card tier                                                   |
-| Review-fix coder                                                      | coder            | Verdict `fix_tier`, else card tier                          |
-| Authoritative review pass and its fix run                             | reviewer / coder | `complex`, or `critical` for a `complex` or `critical` card |
-| Decision phases (plan decomposition, review synthesis, mob moderator) | reviewer         | `complex` floor                                             |
-| Mob seats                                                             | reviewer         | Forced `complex`                                            |
-| Verify-command proposer                                               | reviewer         | `simple`                                                    |
+| Row            | Seats                                                                                                                                           |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `orchestrator` | Planning (brainstorm, diagnose, planner, plan gate), review gate, review synthesis, mob moderator, documentation, PR body, Copilot triage       |
+| `coder`        | Subtask coder and its pre-commit verify fix, mob checkpoint revise, every card fix round (review, authoritative, CI and Copilot gates, cleanup) |
+| `reviewer`     | Review panels, the authoritative pass's included; mob discussion seats; verify-command proposer                                                 |
 
-The algorithm, tier bars, favorites and pins are in
-[model selection](model-selection.md).
+Tiers pick no model: they size turn budgets and gate mob checkpoints. The row
+walk, pins and coder positions are in
+[model selection](model-selection.md#how-the-agent-walks-rows).
 
 ### Inline/sub-agent decision model
 

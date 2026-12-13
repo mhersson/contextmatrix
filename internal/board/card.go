@@ -46,15 +46,15 @@ type Card struct {
 	// Human-only via the API.
 	Assignee   string `yaml:"assignee,omitempty"       json:"assignee,omitempty"`
 	Autonomous bool   `yaml:"autonomous,omitempty"           json:"autonomous"`
-	// Model pins (agent backend): explicit per-card OpenRouter slugs overriding
-	// the complexity selector. Human-set only - never writable via the MCP
-	// agent surface. Empty = selector/default applies.
+	// Model pins (agent backend): explicit per-card models, each an endpoint
+	// model or a Claude Code alias or ID, overriding the role's row. Human-set
+	// only - never writable via the MCP agent surface. Empty = the role's row
+	// or the channel default applies.
 	ModelOrchestrator string `yaml:"model_orchestrator,omitempty" json:"model_orchestrator,omitempty"`
 	ModelCoder        string `yaml:"model_coder,omitempty"        json:"model_coder,omitempty"`
 	ModelReviewer     string `yaml:"model_reviewer,omitempty"     json:"model_reviewer,omitempty"`
-	// MaxCapability, when true, tells the agent backend to ignore cost and
-	// select the most capable model in the card's tier. Human-set only, like
-	// the model pins.
+	// MaxCapability is stored and shown only: card triggers do not carry it.
+	// Human-set only, like the model pins.
 	MaxCapability bool `yaml:"max_capability,omitempty" json:"max_capability,omitempty"`
 	// Mob session discussion fields (agent backend). MobParticipants >= 2
 	// convenes N internal discussion seats in the phases listed in MobPhases

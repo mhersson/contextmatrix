@@ -114,14 +114,14 @@ func newLLMChannelFixture(t *testing.T, multi bool, cards fakeLLMChannelCards, m
 		store:  store,
 		holder: holder,
 		bus:    bus,
-		server: newSelectorAdminServer(t, cfg, multi),
+		server: newAdminTestServer(t, cfg, multi),
 	}
 }
 
 func getLLMChannel(t *testing.T, srv *httptest.Server, cookie *http.Cookie) (int, []byte, map[string]any) {
 	t.Helper()
 
-	resp, err := http.DefaultClient.Do(selectorRequest(t, http.MethodGet, srv.URL+"/api/llm-channel", nil, cookie))
+	resp, err := http.DefaultClient.Do(adminRequest(t, http.MethodGet, srv.URL+"/api/llm-channel", nil, cookie))
 	require.NoError(t, err)
 
 	defer resp.Body.Close()
@@ -227,7 +227,7 @@ func TestGetLLMChannel_NothingConfigured(t *testing.T) {
 	holder, err := llmchannel.New(context.Background(), llmchannel.Config{}, llmchanneltest.Store{}, events.NewBus())
 	require.NoError(t, err)
 
-	srv := newSelectorAdminServer(t, RouterConfig{
+	srv := newAdminTestServer(t, RouterConfig{
 		LLMChannelState: holder, LLMChannelStore: &fakeLLMChannelStore{},
 	}, false)
 
@@ -247,7 +247,7 @@ func TestGetLLMChannel_ClaudeCodeOnlyExceptionRunsOnNone(t *testing.T) {
 	}, llmchanneltest.Store{}, events.NewBus())
 	require.NoError(t, err)
 
-	srv := newSelectorAdminServer(t, RouterConfig{
+	srv := newAdminTestServer(t, RouterConfig{
 		LLMChannelState:   holder,
 		LLMChannelStore:   &fakeLLMChannelStore{},
 		ConfiguredBackend: []string{config.BackendNameAgent, config.BackendNameChat},
@@ -263,7 +263,7 @@ func TestGetLLMChannel_ClaudeCodeOnlyExceptionRunsOnNone(t *testing.T) {
 func putLLMChannel(t *testing.T, srv *httptest.Server, body any, cookie *http.Cookie) (*http.Response, map[string]any) {
 	t.Helper()
 
-	resp, err := http.DefaultClient.Do(selectorRequest(t, http.MethodPut, srv.URL+"/api/admin/llm-channel", body, cookie))
+	resp, err := http.DefaultClient.Do(adminRequest(t, http.MethodPut, srv.URL+"/api/admin/llm-channel", body, cookie))
 	require.NoError(t, err)
 
 	defer resp.Body.Close()
@@ -299,7 +299,7 @@ func TestPutLLMChannel(t *testing.T) {
 	t.Run("agent id header attributes the change", func(t *testing.T) {
 		f := newLLMChannelFixture(t, false, nil, nil)
 
-		req := selectorRequest(t, http.MethodPut, f.server.URL+"/api/admin/llm-channel", map[string]string{"mode": "claude_code"}, nil)
+		req := adminRequest(t, http.MethodPut, f.server.URL+"/api/admin/llm-channel", map[string]string{"mode": "claude_code"}, nil)
 		req.Header.Set("X-Agent-ID", "human:morten")
 
 		resp, err := http.DefaultClient.Do(req)
@@ -325,7 +325,7 @@ func TestPutLLMChannel(t *testing.T) {
 		}, llmchanneltest.Store{}, events.NewBus())
 		require.NoError(t, err)
 
-		srv := newSelectorAdminServer(t, RouterConfig{LLMChannelState: holder, LLMChannelStore: &fakeLLMChannelStore{}}, false)
+		srv := newAdminTestServer(t, RouterConfig{LLMChannelState: holder, LLMChannelStore: &fakeLLMChannelStore{}}, false)
 		resp, _ := putLLMChannel(t, srv, map[string]string{"mode": "claude_code"}, nil)
 		assert.Equal(t, http.StatusConflict, resp.StatusCode)
 	})
@@ -348,7 +348,7 @@ func TestPutLLMChannel(t *testing.T) {
 	t.Run("missing csrf header is rejected", func(t *testing.T) {
 		f := newLLMChannelFixture(t, false, nil, nil)
 
-		req := selectorRequest(t, http.MethodPut, f.server.URL+"/api/admin/llm-channel", map[string]string{"mode": "claude_code"}, nil)
+		req := adminRequest(t, http.MethodPut, f.server.URL+"/api/admin/llm-channel", map[string]string{"mode": "claude_code"}, nil)
 		req.Header.Del("X-Requested-With")
 
 		resp, err := rawHTTPClient().Do(req)
@@ -404,7 +404,7 @@ func TestInFlight_ClosesRunOfDeletedProject(t *testing.T) {
 		}
 	})
 
-	srv := newSelectorAdminServer(t, RouterConfig{
+	srv := newAdminTestServer(t, RouterConfig{
 		LLMChannelState: f.holder, LLMChannelStore: store,
 		LLMChannelCards: cardsWithGoneProject{fakeLLMChannelCards{"p/A-1": "running"}},
 	}, false)
@@ -450,7 +450,7 @@ func TestInFlight_RerunDuringReconcileStaysOpen(t *testing.T) {
 			store.mu.Unlock()
 		},
 	}
-	srv := newSelectorAdminServer(t, RouterConfig{
+	srv := newAdminTestServer(t, RouterConfig{
 		LLMChannelState: f.holder, LLMChannelStore: store, LLMChannelCards: cards,
 	}, false)
 

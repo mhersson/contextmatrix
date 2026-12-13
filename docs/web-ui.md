@@ -165,7 +165,11 @@ The card panel header shows one primary action: Stop while the worker is
 queued or running, otherwise a curated transition (Mark done, Unblock, Resume,
 Re-open) when the board allows it, otherwise Run Auto or Run HITL. Which run
 button appears follows the Autonomous mode switch in the Automation tab, which
-also holds the model and mob settings. What a run does is documented in
+also holds the model and mob settings. The model pin fields offer the model
+list of the channel card runs use: every tool-capable model the gateway lists,
+or the four Claude Code aliases and `claude_code.default_model` (see
+[`GET /api/models`](api-reference.md#get-apimodels) for the check a pin must
+pass). What a run does is documented in
 [running cards](running-cards.md). A card in a runnable playbook has its five
 playbook-owned settings locked on the Automation tab with a link to the
 playbook; while the run is active it also shows a yellow queued-in-playbook
@@ -457,9 +461,9 @@ once someone has.
 - The New chat dialog shows two tiles, **Chat** and **Blueprint**, when an
   architect backend is configured (`architect_enabled` in app config); without
   one it creates chats only. Both kinds take an optional title. A chat picks one
-  project from a list (or Across projects, with no checkout) and a model (the
-  Claude Code catalog while new chats start on Claude Code, or the default
-  model alone while there is none). A
+  project from a list (or Across projects, with no checkout) and a model (every
+  tool-capable model the gateway lists, or the four Claude Code aliases and
+  `claude_code.default_model` while new chats start on Claude Code). A
   blueprint picks one or more target projects, one of four described modes
   (default, auto, auto + emit, yolo), a Plain language switch, an Unattended switch, a model
   (from the list for the mode new blueprints start in, which can differ from
@@ -1046,8 +1050,9 @@ See [playbooks](playbooks.md#follow-ups).
 
 `/admin/model-selection` shows the global model rows: per LLM channel and
 role, the ordered models the operator chose (`GET /api/admin/model-rows`).
-Card triggers do not carry these rows; [model selection](model-selection.md)
-describes how a run's models are picked.
+Saved rows reach the next run on their channel;
+[model selection](model-selection.md) describes how a run's models are
+picked, and how a project row or a card pin wins over a global row.
 
 - **Channel tabs.** One tab per channel the agent backend can run on, as the
   rows response's `channels` lists them; when it lists none, or the rows
@@ -1056,21 +1061,30 @@ describes how a run's models are picked.
   backend. An install with one channel shows one tab. The endpoint tab carries
   the channel's label: "OpenRouter" on an `openrouter` endpoint, "Endpoint"
   otherwise. The page opens on the active LLM channel, whose tab carries an
-  `active` mark; the arrow keys, `Home` and `End` move between tabs. A note
-  under the tabs says card runs use the channel now, or, on the other tab when
-  the channel can be switched, that it is not the active channel.
+  `active` mark. A lone tab is always the active one: listed by the rows, it is
+  the channel the agent runs on, even while the LLM channel's mode names a
+  channel only chats and blueprints use; taken from the LLM channel view, it is
+  the only channel configured. The arrow keys, `Home` and `End` move between
+  tabs. A note under the tabs says card runs use the channel now, or, on the
+  other tab when the channel can be switched, names the channel to switch to.
+  With two tabs, neither carries the mark or a note until the LLM channel view
+  answers.
 - **Saving.** Each channel keeps its own draft across tab switches, and a tab
   with unsaved edits carries a yellow dot. The status pill says whether the
-  channel has unsaved changes, saved rows (which card runs do not use yet) or
-  none. **Discard** drops the selected channel's draft; its Save button
-  (**Save OpenRouter rows**, for example) sends one
-  `PUT /api/admin/model-rows/{channel}` for that channel and leaves the other
-  channel's draft alone. Edits made while the save runs stay unsaved when it
-  answers, unless they end at the rows it sent. A rejected save keeps the
-  draft and shows the server's details beside the button until the channel is
-  saved, discarded or edited back to its saved rows. After Discard, and after
-  Save unless focus was moved elsewhere while it ran, focus moves to the
-  channel's tab.
+  channel has unsaved changes, saved rows or none, and what the next run uses:
+  the saved rows, also while edits are unsaved, and with none the channel
+  default, or the agent's default model when no channel default is set. On the
+  other tab it says nothing about the next run: saved rows there are used once
+  that channel is active. Until the LLM channel view answers, a two-tab install
+  has no other tab, so both tabs say what the next run uses. **Discard** drops
+  the selected channel's draft; its Save button (**Save OpenRouter rows**, for
+  example) sends one `PUT /api/admin/model-rows/{channel}` for that channel and
+  leaves the other channel's draft alone. Edits made while the save runs stay
+  unsaved when it answers, unless they end at the rows it sent. A rejected save
+  keeps the draft and shows the server's details beside the button until the
+  channel is saved, discarded or edited back to its saved rows. After Discard,
+  and after Save unless focus was moved elsewhere while it ran, focus moves to
+  the channel's tab.
 - **Role panels.** Orchestrator, coder and reviewer, each with a sentence on
   how its order is read, what the role is used for, and its models with their
   positions. On the endpoint tab each model shows its context window and

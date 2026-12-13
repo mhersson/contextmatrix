@@ -77,6 +77,15 @@ type ChannelRows map[Role]Row
 // Scope holds one scope's rows (global or one project) per channel.
 type Scope map[Channel]ChannelRows
 
+// The caps keep every row set a run carries inside the one container
+// environment string the agent hands the selection to.
+const (
+	// MaxRowEntries is the most models one row holds.
+	MaxRowEntries = 20
+	// MaxEntryBytes is the longest model entry, in bytes, as stored.
+	MaxEntryBytes = 256
+)
+
 // RowError is a row Normalize rejects. Entry is the offending model entry as
 // the caller typed it, empty when the fault lies with the row as a whole.
 type RowError struct {
@@ -110,6 +119,11 @@ func Normalize(channel Channel, role Role, row Row) (Row, error) {
 		return Row{}, &RowError{Role: role, Reason: "no models"}
 	}
 
+	if len(row.Models) > MaxRowEntries {
+		return Row{}, &RowError{Role: role, Reason: fmt.Sprintf("holds %d models; a row holds at most %d",
+			len(row.Models), MaxRowEntries)}
+	}
+
 	out := Row{Models: make([]string, 0, len(row.Models)), Effort: strings.TrimSpace(row.Effort)}
 
 	for _, typed := range row.Models {
@@ -125,6 +139,11 @@ func Normalize(channel Channel, role Role, row Row) (Row, error) {
 			}
 
 			model = id
+		}
+
+		if len(model) > MaxEntryBytes {
+			return Row{}, &RowError{Role: role, Entry: typed, Reason: fmt.Sprintf("is %d bytes; an entry is at most %d",
+				len(model), MaxEntryBytes)}
 		}
 
 		if slices.Contains(out.Models, model) {

@@ -32,7 +32,8 @@ type dispatchEnv struct {
 	clk     *clock.FakeClock
 	bus     *events.Bus
 	ctl     *Controller
-	models  []bool // the model flag of each RunKindBase call
+	models  []bool   // the model flag of each RunKindBase call
+	coder   []string // the coder row of every model kind's selection
 
 	relaunched  []string // "<project>/<card>" per relauncher call
 	relaunchErr error
@@ -74,6 +75,7 @@ func newDispatchEnv(t *testing.T) *dispatchEnv {
 		}
 
 		p.Model = "z-ai/glm-5.2"
+		p.Selection = &protocol.SelectionContext{Rows: &protocol.ModelRows{Coder: protocol.ModelRow{Models: e.coder}}}
 
 		return p, llmchannel.ModeClaudeCode, nil
 	})
@@ -273,16 +275,24 @@ func (e *dispatchEnv) file(t *testing.T, id string) string {
 
 func TestDispatchInvestigateSendsTheCardItsSubtasksAndSiblings(t *testing.T) {
 	tests := []struct {
-		cause, stopCause string
+		name, cause, stopCause, pin string
+		coder                       []string
+		stronger                    bool
 	}{
-		{protocol.StopCauseVerifyParked, protocol.StopCauseVerifyParked},
-		{CauseStalled, ""},
-		{CauseUnknown, ""},
+		{"verify park", protocol.StopCauseVerifyParked, protocol.StopCauseVerifyParked, "", []string{"a", "b"}, true},
+		{"review park", protocol.StopCauseReviewParked, protocol.StopCauseReviewParked, "", []string{"a", "b"}, true},
+		{"pinned coder", protocol.StopCauseVerifyParked, protocol.StopCauseVerifyParked, "a", []string{"a", "b"}, false},
+		{"one coder", protocol.StopCauseReviewParked, protocol.StopCauseReviewParked, "", []string{"a"}, false},
+		{"max turns", protocol.StopCauseMaxTurns, protocol.StopCauseMaxTurns, "", []string{"a", "b"}, false},
+		{"stalled", CauseStalled, "", "", []string{"a", "b"}, false},
+		{"unknown", CauseUnknown, "", "", []string{"a", "b"}, false},
 	}
 	for _, tc := range tests {
-		t.Run(tc.cause, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			e := newDispatchEnv(t)
-			e.investigateCards("Make the build pass.\n")
+			e.coder = tc.coder
+			card := e.investigateCards("Make the build pass.\n")
+			card.ModelCoder = tc.pin
 			h := e.heal(state.StageInvestigate)
 			h.Cause = tc.cause
 			e.store.putHeal(*h)
@@ -299,9 +309,10 @@ func TestDispatchInvestigateSendsTheCardItsSubtasksAndSiblings(t *testing.T) {
 			require.NotNil(t, p.Investigate)
 			assert.Equal(t, protocol.InvestigateInput{
 				RunID: "run-1", StopCause: tc.stopCause, Card: e.file(t, "ALPHA-001"),
-				Verify:   &protocol.VerifyConfig{Command: "make test", TimeoutSeconds: 600, Env: []string{"GOFLAGS"}},
-				Subtasks: []string{e.file(t, "ALPHA-010"), e.file(t, "ALPHA-011")},
-				Siblings: []string{e.file(t, "ALPHA-020")},
+				Verify:        &protocol.VerifyConfig{Command: "make test", TimeoutSeconds: 600, Env: []string{"GOFLAGS"}},
+				Subtasks:      []string{e.file(t, "ALPHA-010"), e.file(t, "ALPHA-011")},
+				Siblings:      []string{e.file(t, "ALPHA-020")},
+				StrongerCoder: new(tc.stronger),
 			}, *p.Investigate)
 
 			stored := e.store.heal(1)

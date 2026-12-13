@@ -30,7 +30,7 @@ const reasonNoRunKinds = "the agent has no run kinds"
 // dispatchInvestigate sends the investigate run for h's stopped run, capped at
 // ceiling USD. A card whose file alone is over the body cap parks the heal.
 func (c *Controller) dispatchInvestigate(ctx context.Context, h *state.Heal, ceiling float64) error {
-	in, subtasks, siblings, err := c.investigateInput(ctx, h)
+	ci, siblings, err := c.investigateInput(ctx, h)
 	if err != nil {
 		return err
 	}
@@ -41,8 +41,12 @@ func (c *Controller) dispatchInvestigate(ctx context.Context, h *state.Heal, cei
 	}
 
 	base.MaxCostUSD = ceiling
+	in := protocol.InvestigateInput{
+		RunID: h.RunID, StopCause: runKindStopCause(h.Cause), Card: ci.file, Verify: ci.verify,
+		StrongerCoder: new(strongerCoder(h.Cause, ci.card.ModelCoder, base.Selection)),
+	}
 
-	p, sentSubtasks, sentSiblings, ok := investigatePayload(base, in, subtasks, siblings)
+	p, sentSubtasks, sentSiblings, ok := investigatePayload(base, in, ci.subtasks, siblings)
 	if !ok {
 		return c.park(ctx, h, "the card file is too large to send for investigation (over 1 MiB)")
 	}
@@ -54,27 +58,23 @@ func (c *Controller) dispatchInvestigate(ctx context.Context, h *state.Heal, cei
 
 // investigateInput reads what an investigation is given: the card input and
 // the files of the card's unstarted siblings.
-func (c *Controller) investigateInput(ctx context.Context, h *state.Heal) (protocol.InvestigateInput, []cardFile, []cardFile, error) {
-	var none protocol.InvestigateInput
-
+func (c *Controller) investigateInput(ctx context.Context, h *state.Heal) (cardInput, []cardFile, error) {
 	ci, err := c.readCardInput(ctx, h)
 	if err != nil {
-		return none, nil, nil, err
+		return cardInput{}, nil, err
 	}
 
 	sibs, err := c.unstartedSiblings(ctx, ci.card)
 	if err != nil {
-		return none, nil, nil, err
+		return cardInput{}, nil, err
 	}
 
 	sibFiles, err := cardFiles(sibs)
 	if err != nil {
-		return none, nil, nil, err
+		return cardInput{}, nil, err
 	}
 
-	in := protocol.InvestigateInput{RunID: h.RunID, StopCause: runKindStopCause(h.Cause), Card: ci.file, Verify: ci.verify}
-
-	return in, ci.subtasks, sibFiles, nil
+	return ci, sibFiles, nil
 }
 
 // cardInput is what a model kind is given about its card.

@@ -19,10 +19,10 @@ const schemaVersion = 6
 // migration ledger: columns added to an existing table are grown by
 // addColumnIfMissing, and a newer database is refused. One ops.db holds the
 // chat schema (sessions, messages, cost archive), the model blacklist, the
-// selector tier ladders and price headroom, the model rows, and the Jira
-// writeback outbox. A database an older binary wrote may also hold
-// model_outcomes, which nothing reads; it is never dropped, so a rollback to
-// that binary still finds its rows.
+// model rows, and the Jira writeback outbox. A database an older binary wrote
+// may also hold model_outcomes, selector_ladder and selector_headroom, which
+// nothing reads; they are never dropped, so a rollback to that binary still
+// finds its rows.
 func ensureSchema(ctx context.Context, db *sql.DB) error {
 	var current int
 	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
@@ -104,18 +104,6 @@ func ensureSchema(ctx context.Context, db *sql.DB) error {
 			deleted_at            INTEGER NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_chat_cost_archive_last_active ON chat_cost_archive(last_active)`,
-		`CREATE TABLE IF NOT EXISTS selector_ladder (
-			role       TEXT NOT NULL,
-			tier       TEXT NOT NULL,
-			bar        REAL NOT NULL,
-			updated_at INTEGER NOT NULL,
-			PRIMARY KEY (role, tier)
-		)`,
-		`CREATE TABLE IF NOT EXISTS selector_headroom (
-			id         INTEGER PRIMARY KEY CHECK (id = 1),
-			headroom   REAL NOT NULL,
-			updated_at INTEGER NOT NULL
-		)`,
 		`CREATE TABLE IF NOT EXISTS llm_channel (
 			id         INTEGER PRIMARY KEY CHECK (id = 1),
 			mode       TEXT NOT NULL,

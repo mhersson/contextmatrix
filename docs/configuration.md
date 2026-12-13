@@ -171,7 +171,7 @@ expansion applies to every path field.
 | Auth store              | `auth.db_path` / `CONTEXTMATRIX_AUTH_DB_PATH`                   | `<state>/auth.db`                | Users, sessions, one-time tokens, credential pool (`multi` mode only)      |
 | Master key              | `auth.master_key_file` / `CONTEXTMATRIX_AUTH_MASTER_KEY_FILE`   | `<state>/master.key`             | Hex 32-byte key encrypting pool secrets; auto-generated 0600 with a warning |
 | Image store             | `images.db_path` / `CONTEXTMATRIX_IMAGES_DB_PATH`               | `<state>/images.db`              | Pasted images for private boards repos and project-less uploads            |
-| Operational store       | `op_store.db_path` / `CONTEXTMATRIX_OP_STORE_DB_PATH`           | `<state>/ops.db`                 | Tables: `chat_sessions`, `chat_messages`, `chat_cost_archive`, `model_blacklist`, `selector_ladder`, `selector_headroom`, `jira_writeback` (Jira writeback outbox), `llm_channel` (the LLM channel mode), `card_run_modes` (each card's last run: its mode and [launch facts](sentinel.md#the-run-row)), `subscription_usage` (newest subscription window readings), `card_park_resets` (usage-limit reset times of parked cards), `sentinel_settings` (Sentinel's switches, caps and threshold), `sentinel_heals`, `sentinel_findings`, `sentinel_spend` and `sentinel_standing_prs` (Sentinel's [heal records](sentinel.md#heal-records)), `playbook_pins` (per-user playbook pins) and `model_rows` (the global and per-project model rows, per channel and role). A database an older binary wrote may also hold `model_outcomes`, which nothing reads and nothing drops. Schema v6; an older binary refuses a newer database |
+| Operational store       | `op_store.db_path` / `CONTEXTMATRIX_OP_STORE_DB_PATH`           | `<state>/ops.db`                 | Tables: `chat_sessions`, `chat_messages`, `chat_cost_archive`, `model_blacklist`, `jira_writeback` (Jira writeback outbox), `llm_channel` (the LLM channel mode), `card_run_modes` (each card's last run: its mode and [launch facts](sentinel.md#the-run-row)), `subscription_usage` (newest subscription window readings), `card_park_resets` (usage-limit reset times of parked cards), `sentinel_settings` (Sentinel's switches, caps and threshold), `sentinel_heals`, `sentinel_findings`, `sentinel_spend` and `sentinel_standing_prs` (Sentinel's [heal records](sentinel.md#heal-records)), `playbook_pins` (per-user playbook pins) and `model_rows` (the global and per-project model rows, per channel and role). A database an older binary wrote may also hold `model_outcomes`, `selector_ladder` and `selector_headroom`, which nothing reads and nothing drops. Schema v6; an older binary refuses a newer database |
 | Instance id             | `instance.id` / `CONTEXTMATRIX_INSTANCE_ID`                     | `<state>/instance_id`            | Generated `<hostname>-<6 hex>`; identifies this server on a shared boards repo |
 | Knowledge audit log     | `knowledge.log_path` / `CONTEXTMATRIX_KNOWLEDGE_LOG_PATH`       | `<state>/knowledge.log`          | One JSON line per knowledge-provider call; written only when `knowledge.providers` is set; 0600, rotated at 10 MiB keeping 3 |
 
@@ -179,11 +179,6 @@ expansion applies to every path field.
 `-config /etc/contextmatrix/config.yaml` puts the skill defaults under
 `/etc/contextmatrix/`. Workflow skills and task skills are two different
 systems; see [Agent workflow](agent-workflow.md).
-
-The selector tier ladders have no config key on either side: they are set
-through `PUT /api/admin/selector/ladders`, stored in the operational store,
-and sent to the agent with every run. See
-[model selection](model-selection.md#tiers-are-quality-floors-not-buckets).
 
 The `knowledge` block and the audit log's line format are described in
 [Knowledge providers](knowledge.md).

@@ -32,7 +32,7 @@ Read the relevant one before working in its area:
 | `docs/api-reference.md`        | REST endpoints, agent identification, error format, response codes.                                                                               |
 | `docs/gotchas.md`              | YAML, go-git, SSE, MCP, Vite, stdlib quirks. Skim before your first commit each session.                                                          |
 | `docs/remote-execution.md`     | Agent and chat backends, webhook protocol, worker lifecycle, MCP auth, Claude Code subscription mode.                                           |
-| `docs/model-selection.md`      | Model catalog pipeline, AA rating, tier bars, pins/favorites/blacklist.                                                                           |
+| `docs/model-selection.md`      | Model rows, resolution, model lists, the trigger's selection, the agent's row walk, pins, blacklist.                                              |
 | `docs/configuration.md`        | Config discovery, `CONTEXTMATRIX_*` override rules, CLI subcommands, state-dir stores, troubleshooting.                                           |
 | `docs/authentication.md`       | `auth.mode` on the wire: bootstrap, invites, admin gate, credential pool, escape hatches, security posture.                                       |
 | `docs/boards.md`               | Project creation, every `.board.yaml` field, body templates, the six built-in states, custom workflow skills.                                     |
@@ -62,9 +62,8 @@ before any auth review - the security properties fork on it.
   only as SHA-256. The session-derived `human:<username>` **always wins** over
   any `X-Agent-ID` header, upgrading the card-ownership check into real
   enforcement. `requireAdmin` gates user, credential, project, admin-chat,
-  model-blacklist, model-row, and selector (ladders, candidates, preview)
-  management, the LLM channel switch, plus `GET /api/backends/{backend}/images`;
-  card work needs just a session.
+  model-blacklist and model-row management, the LLM channel switch, plus
+  `GET /api/backends/{backend}/images`; card work needs just a session.
 
 **Both modes:** MCP is Bearer-token auth (`mcp_api_key`); backend webhooks are
 HMAC-signed; `/healthz` + `/readyz` are open; the admin listener (pprof +
@@ -100,7 +99,7 @@ internal/api/              → REST handlers (stdlib http.ServeMux) + SSE endpoi
 internal/mcp/              → MCP server: tools + prompts
 internal/backend/          → task-backend webhook client + reconcile sweep + end-session subscriber + session-log bridge (sessionlog subpkg)
 internal/chat/             → chat session manager (dispatches by session kind: chat, architect), SSE hub, chat-backend log bridge (persists via opstore)
-internal/opstore/          → ops.db (SQLite): chat sessions/messages, blacklist, cost archive, selector ladders and headroom, Jira writeback outbox, LLM channel mode and subscription usage, playbook pins, model rows
+internal/opstore/          → ops.db (SQLite): chat sessions/messages, blacklist, cost archive, Jira writeback outbox, LLM channel mode and subscription usage, playbook pins, model rows
 internal/modelrows/        → model rows: channels, roles, per-role ordered model rows (global or per project), their validation and project-over-global resolution
 internal/llmchannel/       → global LLM channel mode (endpoint or claude_code): per-start endpoint and model, subscription usage readings
 internal/modelcatalog/     → cached model catalog + candidate rating (Artificial Analysis + OpenRouter or OpenAI-compatible endpoint) + the Claude Code catalog

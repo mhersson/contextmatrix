@@ -53,7 +53,11 @@ func (h *backendHandlers) runKindBase(ctx context.Context, project, cardID strin
 		return p, "", nil
 	}
 
-	choice := h.chooseModel(ctx, project, card.ID, projectCfg)
+	choice, err := h.chooseModel(ctx, project, card)
+	if err != nil {
+		return none, "", fmt.Errorf("choose the model: %w", err)
+	}
+
 	p.Model, p.Selection, p.LLMEndpoint = choice.model, choice.selection, choice.endpoint
 
 	return p, choice.mode, nil

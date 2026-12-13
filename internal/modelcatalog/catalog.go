@@ -22,10 +22,10 @@ import (
 // (a 30s catalog request plus the aaFetchBudget-bounded AA fetch) per call.
 const refreshFailureCooldown = 60 * time.Second
 
-// CandidateProvenance is where a candidate's inputs came from, for the admin
-// selector views: PriceSource is gateway, aa or none; ScoredFrom
-// is the AA slug an automatic join scored the priors from, empty for a
-// model_priors entry and for a served candidate on the OpenRouter leg.
+// CandidateProvenance is where a candidate's inputs came from: PriceSource is
+// gateway, aa or none; ScoredFrom is the AA slug an automatic join scored the
+// priors from, empty for a model_priors entry and for a served candidate on
+// the OpenRouter leg.
 type CandidateProvenance struct {
 	PriceSource string
 	ScoredFrom  string
@@ -93,8 +93,7 @@ type Builder struct {
 	names     map[string]string
 	snapshots map[string]string
 	// provenance is where each candidate's price and priors came from, keyed
-	// by slug, for the admin selector views. Guarded by mu; rebuilt with
-	// cached on every successful refresh.
+	// by slug. Guarded by mu; rebuilt with cached on every successful refresh.
 	provenance map[string]CandidateProvenance
 	// stats describes the AA snapshot behind cached. Guarded by mu; set
 	// wherever provenance is.
@@ -207,8 +206,8 @@ func (b *Builder) refreshIfStaleLocked(ctx context.Context) {
 // only if no successful build has ever happened).
 //
 // A nil receiver yields nil (no candidates) without panicking - this handles
-// the typed-nil-interface case where a nil *Builder is boxed into a
-// catalogProvider interface value before the caller's nil check runs.
+// the typed-nil-interface case where a nil *Builder is boxed into an
+// interface value before the caller's nil check runs.
 func (b *Builder) Candidates(ctx context.Context) []protocol.CandidateModel {
 	if b == nil {
 		return nil
@@ -223,10 +222,8 @@ func (b *Builder) Candidates(ctx context.Context) []protocol.CandidateModel {
 }
 
 // LastRefreshed is when the snapshot Candidates serves was built, refreshing
-// first if the cache is stale so it describes the snapshot a caller gets
-// now. Zero until the first successful refresh, which is how the admin
-// selector endpoints tell "no candidates" from "no catalog yet". A nil
-// receiver is zero for the same reason Candidates yields nil.
+// first if stale; zero before the first successful refresh and on a nil
+// receiver. No production caller; kept until the AA catalog is removed.
 func (b *Builder) LastRefreshed(ctx context.Context) time.Time {
 	if b == nil {
 		return time.Time{}
@@ -435,22 +432,16 @@ func indexCatalogNames(cat map[string]orEntry) (names, snapshots map[string]stri
 	return names, snapshots
 }
 
-// ServedModel is one entry of the picker/validation model set.
+// ServedModel is one entry of the Served model set.
 type ServedModel struct {
 	Slug          string
 	ContextWindow int
 }
 
-// Served returns the picker/validation model set, refreshing if stale. On the
-// OpenRouter leg the raw catalog is vendor-screened (allowlist prefixes, plus
-// openrouter/auto and operator favorites); the endpoint leg is served
-// unfiltered because the operator already curates it. Sorted by slug. Nil on
-// a nil receiver or when no catalog has ever been fetched.
-//
-// Like Rate, a stale cache triggers a synchronous network refresh under b.mu.
-// Callers on write paths (card-pin validation via Validate) accept this
-// bounded stall: at most one fetch per TTL, or one per refreshFailureCooldown
-// during a provider outage.
+// Served returns the catalog, refreshing if stale, sorted by slug: on the
+// OpenRouter leg screened to the allowlist prefixes plus openrouter/auto and
+// the favorites, on the endpoint leg unfiltered. Nil on a nil receiver or
+// before any fetch. No production caller; kept until the AA catalog is removed.
 func (b *Builder) Served(ctx context.Context) []ServedModel {
 	if b == nil {
 		return nil
@@ -496,9 +487,9 @@ func (b *Builder) Served(ctx context.Context) []ServedModel {
 	return out
 }
 
-// Validate reports whether slug is in the served model set. Fail-open: returns
-// true on a nil receiver or when the catalog is empty/never fetched, so an
-// OpenRouter/AA outage or cold start never blocks work.
+// Validate reports whether slug is in the Served set, failing open on a nil
+// receiver or an empty catalog. No production caller; kept until the AA
+// catalog is removed.
 func (b *Builder) Validate(ctx context.Context, slug string) bool {
 	served := b.Served(ctx)
 	if len(served) == 0 {

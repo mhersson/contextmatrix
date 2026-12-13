@@ -125,10 +125,11 @@ Each bullet links to the document that covers it in full.
 - **Mob sessions (A2A)** - `mob_participants` turns chosen phases into
   moderated multi-model discussions over the A2A protocol, with optional
   registered guest agents. [Mob sessions](docs/running-cards.md#mob-sessions)
-- **Model selection** - ContextMatrix rates served models with Artificial
-  Analysis and ships candidates, favorites, and the blacklist in every
-  trigger; the agent picks per complexity tier. Pin per card, favor per tier,
-  delist from the admin page. [Model selection](docs/model-selection.md)
+- **Model selection** - per LLM channel and role, the operator orders the
+  models a role runs, globally or per project; every trigger carries those
+  model rows, the context windows and prices of the models they name, and the
+  endpoint blacklist. Pin a model per card, delist from the admin page.
+  [Model selection](docs/model-selection.md)
 - **Task skills** - point the agent at your own repo of `SKILL.md` files and
   select them per card or per project.
   [Task skills](docs/agent-workflow.md#task-skills)
@@ -236,7 +237,7 @@ run cards unattended in containers, add an agent backend; see
 | [Running cards](docs/running-cards.md)                                     | Run Auto / Run HITL, guardrails, mob, PR gates, parking, cost                          |
 | [Agent workflow](docs/agent-workflow.md)                                   | Orchestration model, workflow and task skills, phases, heartbeat, model allocation     |
 | [Remote execution](docs/remote-execution.md)                               | Backend webhook protocol, worker lifecycle, log streaming, kill switch                 |
-| [Model selection](docs/model-selection.md)                                 | Candidate catalog, tiers, pins, favorites, blacklist                                   |
+| [Model selection](docs/model-selection.md)                                 | Model rows, model lists, the agent's row walk, pins, blacklist                         |
 | [Shared boards](docs/shared-boards.md)                                     | Multi-instance sync, merge rules, per-instance claims, several boards repos            |
 | [GitHub issue import](docs/github-issue-import.md)                         | Importer config, owner/repo resolution, vetting, Enterprise hosts                      |
 | [GitHub auth setup](docs/github-auth-setup.md)                             | GitHub App vs PAT, permissions, Enterprise, common mistakes                            |

@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"fmt"
-	"maps"
 	"net/http"
 	"strings"
 
@@ -182,29 +181,4 @@ func resolveVerify(card, project *board.VerifyConfig) *protocol.VerifyConfig {
 		TimeoutSeconds: merged.TimeoutSeconds,
 		Env:            merged.Env,
 	}
-}
-
-// mergeFavorites flattens global+project per-tier favorites into wire rules.
-// A project entry for a tier replaces the global entry for that tier.
-func mergeFavorites(global, project map[string]board.TierFavorites) []protocol.FavoriteRule {
-	merged := make(map[string]board.TierFavorites, len(global)+len(project))
-	maps.Copy(merged, global)
-
-	maps.Copy(merged, project)
-
-	var rules []protocol.FavoriteRule
-
-	for tier, f := range merged {
-		if len(f.All) > 0 {
-			rules = append(rules, protocol.FavoriteRule{Tier: tier, Models: f.All})
-		}
-
-		for role, models := range f.ByRole {
-			if len(models) > 0 {
-				rules = append(rules, protocol.FavoriteRule{Tier: tier, Role: role, Models: models})
-			}
-		}
-	}
-
-	return rules
 }

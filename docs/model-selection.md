@@ -1,921 +1,616 @@
 # Model Selection
 
-How ContextMatrix decides which LLM runs each part of a card: how the
-candidate catalog is built from Artificial Analysis (AA) and the served-model
-list, what the trigger payload carries, how the agent backend turns task
-complexity into tiers, and the order in which pins, favorites, quality bars,
-and price decide a pick. Read it to configure selection, to predict a pick,
-and to answer "why did it pick that model".
+How the models that run a card are chosen: the model rows an operator sets per
+role, how a role's model resolves, the model lists ContextMatrix builds, what a
+run's trigger carries, and how the agent backend walks the rows. Read it to
+configure selection, to predict a pick, and to answer "why did it run that
+model".
 
-Two components share the work. ContextMatrix is the **data plane**: it rates
-models and ships the inputs. The agent backend (the `contextmatrix-agent`
-repository) is the **algorithm**: it makes every pick. Nothing in this
-repository selects a model for a card run.
+ContextMatrix holds the operator's choices and ships them with every run: the
+rows, the context windows and prices of the models they name, and the
+blacklist. The agent backend (the `contextmatrix-agent` repository) makes
+every pick. Nothing in this repository picks a model for a card run.
 
-Chat sessions are out of scope: a chat receives a single model choice
-validated against the served catalog (by form alone, as a Claude Code alias or
-ID, when it starts on Claude Code), never a selection payload.
+Chat and blueprint sessions take one model each and no rows: a new session's
+model is checked against the endpoint list, or by form alone as a Claude Code
+alias or ID when it starts on Claude Code (see
+[`GET /api/chats/models`](api-reference.md#get-apichatsmodels)).
 
-## Steering the selector
+## Steering selection
 
-The operator-facing controls, most direct first:
+| I want to...                                  | Knob                                                                             | Where                                                                                     |
+| --------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Run a role's models in my order on every card | A global [model row](#model-rows)                                                | The Model selection page, `PUT /api/admin/model-rows/{channel}`                           |
+| Use other models in one project               | A project model row                                                              | `PUT /api/projects/{project}/model-rows`                                                  |
+| Force one model for one card                  | A card pin: `model_orchestrator`, `model_coder`, `model_reviewer`                | Card panel, `PATCH` card                                                                  |
+| Set what runs when a role has no row          | The channel default: `backends.agent.default_model`, `claude_code.default_model` | `config.yaml`                                                                             |
+| Set Claude Code's effort for one role         | `effort` on that role's `claude_code` row                                        | The Model selection page (global rows), the model-rows routes                             |
+| Skip a model in every endpoint row walk       | The [blacklist](#the-blacklist)                                                  | The Model selection page's blacklist panel, `POST /api/admin/model-blacklist`             |
+| Let a blacklisted model run again             | Delist it                                                                        | The Model selection page's blacklist panel, `DELETE /api/admin/model-blacklist/{slug...}` |
 
-| I want to...                          | Knob                                        | Where                                        | Notes                                                                                          |
-| ------------------------------------- | ------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Force a model for one card            | model pin on the card                       | card detail UI / `PATCH` card                | Honored when the slug is a candidate; then it beats everything, including the blacklist        |
-| Pick the most capable model for one card's tier | card `max_capability`           | card Automation UI / `PATCH` card            | Most capable in tier: ignores the price band and bypasses favorites. Tier bar, blacklist, in-run exclusion, vendor diversity and window fit still apply; equal quality still tie-breaks to the cheaper model |
-| Prefer models for a complexity tier   | `favorites`                                 | `config.yaml` (global), `.board.yaml` (project) | Favorites skip the cost logic but must still clear the tier bar and not be blacklisted      |
-| Restrict which vendors are eligible   | `backends.agent.model_allowlist`            | `config.yaml`                                | Vendor prefixes (`qwen`, `z-ai`); replaces the built-in list; inert on the `openai` leg        |
-| Rate models AA does not know          | `backends.agent.model_priors`               | `config.yaml`                                | `openai` leg only; verbatim 0..1 priors                                                        |
-| Widen or narrow the price band        | Price headroom                              | Model selection admin page                   | Default 1.5; stored in `ops.db`, sent with every run as `selection.price_headroom`; never a config-file setting |
-| Raise or lower a tier's quality bar   | Tier ladders                                | Model selection admin page                   | One ladder per role (coder, reviewer); the page's Separate reviewer ladder switch, when off, keeps the two equal; stored in `ops.db`, sent with every run as `selection.tier_bars`; never a config-file setting |
-| Set the orchestrator model            | `backends.agent.default_model`              | `config.yaml`                                | Card pins override it; the selector's empty-pool fallback resolves to the trigger's `default_model` when set, else the agent's serve default, else the compiled-in `deepseek/deepseek-v4-flash`
-| Blacklist a model by hand             | `POST /api/admin/model-blacklist`           | REST (admin) / right-click on the model-selection admin page | Same row an agent report writes; excluded from every automatic pick and seat until delisted |
-| Delist a blacklisted model            | `DELETE /api/admin/model-blacklist/{slug...}` | REST (admin) / model-selection admin page  | Makes the model selectable again; the list itself is `GET /api/admin/model-blacklist`          |
-
-Details for each: [The decision order](#the-decision-order),
-[Configuration reference](#configuration-reference),
-[Failure modes](#failure-modes).
+The web UI's Model selection page, which edits the global rows and the
+blacklist, is described in [web UI](web-ui.md#model-selection).
 
 ## Who computes what
 
 ```mermaid
 flowchart TB
-    aa["Artificial Analysis API<br/>quality indices"]
-    served["OpenRouter /models or llm_endpoint /models<br/>served models · pricing · context · tools"]
+    gateway["gateway /models<br/>OpenRouter or llm_endpoint<br/>context window · prices · tools"]
 
-    subgraph cm["ContextMatrix - the data plane"]
-        builder["modelcatalog.Builder<br/>rate · screen · map · join · cache (6h TTL)"]
-        trigger["card-run trigger<br/>selection: candidates, favorites,<br/>blacklist, tier_bars"]
-        opsdb[("ops.db<br/>model_blacklist · selector_ladder")]
+    subgraph cm["ContextMatrix"]
+        builder["modelcatalog.Builder<br/>model list · prices (6h cache)"]
+        opsdb[("ops.db<br/>model_rows · model_blacklist")]
+        trigger["trigger and run kind<br/>model · selection: rows, models, blacklist"]
     end
 
-    subgraph agent["agent backend - the algorithm"]
-        registry["shared selector (protocol/selection)<br/>per-role ladders · pins · favorites · price band<br/>vendor diversity"]
-        picks["per-role picks<br/>orchestrator / coder / reviewer / mob seats"]
+    subgraph agent["agent backend"]
+        registry["registry<br/>rows · usable entries · seats"]
+        picks["one pick per seat<br/>orchestrator · coder · reviewer"]
     end
 
-    aa --> builder
-    served --> builder
-    builder -->|cached candidates| trigger
-    opsdb -->|blacklist| trigger
-    opsdb -->|tier_bars| trigger
+    gateway --> builder
+    builder -->|windows and prices| trigger
+    opsdb -->|rows and blacklist| trigger
     trigger --> registry
     registry --> picks
     picks -->|"MCP: report_incapable_model"| opsdb
 ```
 
-| ContextMatrix computes                                        | The agent backend computes                                  |
-| ------------------------------------------------------------- | ----------------------------------------------------------- |
-| Candidate list: rated, screened, priced, tool-capable models  | Card and subtask complexity tiers (planner LLM output)      |
-| Normalized quality priors per role (coder, reviewer)          | The pick per role and tier: pin, favorite, bar, price band  |
-| Favorites merge (global plus project)                         | Vendor diversity across multi-seat picks                    |
-| Blacklist from `ops.db`                                       | In-run incapable-model recovery and re-selection            |
-| Per-role tier ladders, edited on the admin page and stored in `ops.db` | Descent down the ladder when a rung is dry (the shared selector, also used by CM's preview) |
+| ContextMatrix                                                          | The agent backend                                               |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Stores the rows; per role sends the project's row, else the global one | Applies the card pins                                           |
+| Builds the model list: windows, prices, tool capability                | Walks each role's row, skipping unusable entries                |
+| Sends the channel default as `model`                                   | Keeps each subtask's coder position and the card's fix position |
+| Sends the blacklist and records incapable reports                      | Fills multi-seat picks from the reviewer row                    |
+| Checks pins and row entries when they are saved                        | Falls back to the channel default, then to its own default      |
 
-The agent is a pure consumer: it fetches nothing itself and holds no embedded
-model knowledge. Everything it knows about models arrives in the trigger
-payload. The AA API key therefore lives only in ContextMatrix, and every pick
-is explainable from three inputs: the payload, the agent's serve config
-(default model), and the tier the planner assigned. The
-selector itself is the protocol module's `selection` package, so CM's
-preview and the agent's pick are one rule.
+The agent fetches no model list and knows no model beyond its serve-config
+default and one compiled-in default: everything else arrives in the trigger.
+A pick is explainable from the trigger, the card's pins and `cm:meta`
+positions, and the agent's serve config.
 
-## The candidate catalog (CM side)
+## Model rows
 
-The catalog is built by `modelcatalog.Builder`
-(`internal/modelcatalog/catalog.go`) from two sources: a quality leaderboard
-and the served-model list of the configured gateway.
+A row is the ordered list of models one role runs on one channel, at one
+scope:
 
-### Data sources
+| Part    | Values                                                                                           |
+| ------- | ------------------------------------------------------------------------------------------------ |
+| Scope   | global, or one project                                                                           |
+| Channel | `endpoint` (the gateway `llm_endpoint` names) or `claude_code` (Claude Code on a subscription)   |
+| Role    | `orchestrator`, `coder`, `reviewer`                                                              |
+| Models  | 1 to 20 entries, in the operator's order                                                         |
+| Effort  | `claude_code` only: `low`, `medium`, `high`, `xhigh` or `max`; unset leaves `claude_code.effort` |
 
-**Artificial Analysis** supplies quality. The Builder fetches
-`https://artificialanalysis.ai/api/v2/language/models/free` with the
-`x-api-key` header (`backends.agent.aa_api_key`), paginated at 200 models
-per page, capped at 10 pages and 60 seconds per refresh. Three fields are
-consumed per model: the AA slug, the creator name, and the intelligence
-index; the refresh also reads the page-level `intelligence_index_version`.
-AA also publishes each row's list price (`price_1m_input_tokens`,
-`price_1m_output_tokens`), which the `openai` leg uses to price candidates
-(see [endpoint pricing](#endpoint-pricing)). The free tier's 100 requests per
-day is ample: a refresh spends one request per page (the catalog is about 4
-pages), and the 6-hour cache holds normal operation to about 4 refreshes per
-day. Failed refreshes retry on a 60-second cooldown, so a broken AA response
-spends more.
+What the order means:
 
-**The served catalog** supplies availability, pricing, context windows, and
-tool capability. With `llm_endpoint.type: openrouter` (the default) it comes
-from `https://openrouter.ai/api/v1/models`, unauthenticated, and a model is
-tool-capable when `supported_parameters` lists `tools`. With
-`llm_endpoint.type: openai` it comes from `GET {base_url}/models` with a
-Bearer token, and tool capability is read from `capabilities.features`.
+- **orchestrator**: the first usable entry runs every orchestrator seat. A
+  later entry runs only while an earlier one is unusable, for example after it
+  was found incapable in this run. On `claude_code` the row holds exactly one
+  model: Claude Code reports no incapable models, so a later entry could never
+  run.
+- **coder**: entries are tried in order, and a failure moves the coder down
+  the row (see [The coder row and its positions](#the-coder-row-and-its-positions)).
+- **reviewer**: entries fill seats in order, repeating when there are more
+  seats than entries.
 
-### Quality priors
+### Saving rows
 
-Each candidate carries two priors in `[0, 1]`, `coder_prior` and
-`reviewer_prior`. For an AA-scored candidate both are the same number: the AA
-intelligence index / the highest intelligence index in the response. AA
-publishes no coding index, and the intelligence index is the only AA score
-ContextMatrix reads. A row without an intelligence index is unscored and never
-becomes a candidate. Only a `model_priors` entry (the `openai` leg) carries
-separate coder and reviewer values.
+[`PUT /api/admin/model-rows/{channel}`](api-reference.md#put-apiadminmodel-rowschannel)
+replaces one channel's global rows, and
+[`PUT /api/projects/{project}/model-rows`](api-reference.md#put-apiprojectsprojectmodel-rows)
+replaces all of one project's rows, on both channels. In `multi` mode both
+puts and the global read are admin-only; a project's rows read like the
+project. A save stores everything or nothing:
 
-The priors are **relative to the current best model**, not absolute scores.
-When a new frontier model tops the leaderboard, every other model's priors
-drop on the next refresh. The 0.50 floor therefore means "within 50% of the
-current best", and floor drift after leaderboard shake-ups is expected
-behavior, not a bug.
+- A row holds at most 20 entries, none twice, each at most 256 bytes as
+  stored. The caps keep every row set inside the environment string the agent
+  hands its container (see [What the trigger carries](#what-the-trigger-carries)).
+- A `claude_code` entry is an alias or a Claude Code ID, stored in the form
+  Claude Code runs (see [Claude Code models](#claude-code-models)):
+  `claude-opus-5.5` is stored as `claude-opus-5-5`. An endpoint entry is
+  stored as typed.
+- On `endpoint`, a new entry must be a tool-capable model on the gateway's
+  list and must not be blacklisted; while the list cannot be loaded, no entry
+  can be added. An entry the stored row already holds always passes, so a
+  reorder or a removal saves while the list is down, and a model blacklisted
+  after it was added stays where it is. A project's first row for a role
+  checks against the global row, so an override that starts as a copy of it
+  saves even when it holds a blacklisted or unserved model.
 
-### Creator screen and the allowlist
+### Storage and cleanup
 
-On the OpenRouter leg, only models from trusted creators become candidates.
-The built-in list of vendor prefixes:
+Rows live in `ops.db`, table `model_rows`, one record per scope, channel and
+role. They belong to the instance: a shared boards repository never carries
+them (see [shared boards](shared-boards.md#model-rows)). Deleting a project on
+this instance drops its rows, and a sweep at startup and after each completed
+board sync drops the rows of any project that is gone, so a project re-created
+under an old name starts with none. A directory whose `.board.yaml` does not
+parse keeps its rows, and a sweep that finds no project at all deletes
+nothing.
 
-```
-openai, anthropic, google, deepseek, z-ai, moonshotai, minimax, x-ai
-```
+## Resolution
 
-`backends.agent.model_allowlist` **replaces** this list when set (it does not
-extend it). Entries are OpenRouter vendor prefixes exactly as they appear in
-model slugs: `qwen`, `z-ai`, `moonshotai`.
+For one pick on the run's channel, the first match wins:
 
-AA identifies creators by display name, which ContextMatrix slugifies into the
-vendor-prefix vocabulary, with hand overrides where the two diverge
-(`Alibaba` -> `qwen`, `Kimi` -> `moonshotai`, `SpaceXAI` -> `x-ai`; see
-`internal/modelcatalog/mapping.go`).
+1. The card's pin for the role, when it applies to the channel.
+2. The project's row for the role.
+3. The global row for the role.
+4. The channel default: `backends.agent.default_model` on `endpoint`,
+   `claude_code.default_model` on `claude_code`.
+5. The agent's serve-config `default_model`, then its compiled-in
+   `deepseek/deepseek-v4-flash`.
 
-**On the `openai` leg the allowlist screens the models the automatic AA join
-produces**, exactly as it screens the OpenRouter catalog. `model_priors`
-entries bypass it: they are explicit operator intent.
+Steps 2 and 3 choose a row, not a model: the agent walks it (see
+[How the agent walks rows](#how-the-agent-walks-rows)), and a row with no
+usable entry left falls to step 4. With no rows set, every role runs the
+channel default.
 
-### The quality floor
+The run's channel is `claude_code` while the [LLM channel](web-ui.md#llm-channel)
+is `claude_code` and `agent` is in `claude_code.backends`, else `endpoint`.
+Each channel has its own rows, and only the run's channel's rows travel.
 
-A model is dropped when **both** priors fall below the floor; clearing the
-floor for either role keeps it as a candidate for that role's picks. The floor
-defaults to 0.50 and is configured via `backends.agent.catalog_quality_floor`
-(env `CONTEXTMATRIX_BACKEND_AGENT_CATALOG_QUALITY_FLOOR`). 0 means unset, and
-the Builder's fallback keeps the effective floor at 0.50 ("within 50% of the
-current best"); values outside [0, 1) are rejected at config load.
+CM resolves steps 2 to 4: per role it sends the project's row, else the
+global one, and it sends the channel default as `model`. The agent never sees
+the scope. The agent applies step 1, reading the pins through
+`get_task_context`, and step 5, which decides only when `model` is empty:
+on `endpoint` an unset `backends.agent.default_model` sends an empty `model`,
+while `claude_code.default_model` defaults to `claude-sonnet-5-5`.
 
-### Slug mapping (OpenRouter leg)
+## Model lists
 
-AA slugs and OpenRouter slugs differ, so each surviving AA row is mapped:
-prefix the creator's vendor slug and rewrite version dashes to dots
-(`glm-5-2` -> `z-ai/glm-5.2`). Version-ambiguous slugs the heuristic cannot
-reconstruct sit in a small override table in
-`internal/modelcatalog/mapping.go`. Unmapped models are logged at debug level
-and skipped.
+CM builds one model list per channel. The pickers, the pin check, the row
+check and every run's `selection.models` read them.
 
-The mapped slug is then joined against the served catalog: the model must be
-served **and tool-capable** (the agent drives everything through tool calls).
-The join attaches per-token prompt and completion prices and the context
-window. Finally, effort variants of the same served slug collapse to the
-single row with the highest intelligence index.
+### The endpoint list
 
-### The `openai` endpoint leg
+The endpoint list is every tool-capable model the gateway serves, unscreened:
 
-The `openai` leg builds candidates from the **endpoint's** served list
-instead:
+| `llm_endpoint.type`    | Source                                                                 | Tool-capable when                     |
+| ---------------------- | ---------------------------------------------------------------------- | ------------------------------------- |
+| `openai`               | `GET {base_url}/models`, with `llm_endpoint.api_key` as a Bearer token | `capabilities.features` lists `tools` |
+| `openrouter`, or unset | OpenRouter's public `https://openrouter.ai/api/v1/models`              | `supported_parameters` lists `tools`  |
 
-| Aspect            | `openrouter` leg                              | `openai` leg                                                  |
-| ----------------- | --------------------------------------------- | ------------------------------------------------------------- |
-| Eligibility       | trusted-creator allowlist                     | automatic AA family join screened by the same allowlist, or a `model_priors` entry |
-| Quality source    | AA row joined by mapped slug                  | the closest scored row of the joined AA family, or verbatim `model_priors` |
-| Variant handling  | highest-intelligence row per served slug      | the row for the wanted effort (served suffix, else `llm_endpoint.reasoning_effort` for OpenAI families) when scored; else closest row first: the family base row when scored, else the fewest-stripped scored variant |
-| Pricing / window  | OpenRouter catalog                            | window from the endpoint catalog; candidate price from the gateway, else AA |
+Each entry carries the model's ID, its context window and its per-token
+prices (see [Prices](#prices)). A model without tool support is left out: the
+agent drives every phase through tool calls.
 
-**The automatic join.** Served ids and AA slugs are reduced to one canonical
-family key: lowercase, vendor prefix dropped, dots rewritten to dashes, and
-trailing reasoning-effort suffixes (`low`, `medium`, `high`, `xhigh`,
-`minimal`, `reasoning`, `non-reasoning`, `thinking`, `adaptive`) and date
-tokens (`0420`, `20250929`, `05-26`, `09-2025`, `2024-08-06`, `may-2024`)
-stripped until nothing changes. `anthropic/claude-opus-5`, `gpt-5.2`,
-`claude-sonnet-4-5-20250929` and `deepseek-v4-flash-0420-high` reduce to
-`claude-opus-5`, `gpt-5-2`, `claude-sonnet-4-5` and `deepseek-v4-flash`.
-Model-identity suffixes such as `mini`, `codex`, `flash` and `preview` are
-never stripped. Known AA-side naming quirks are covered by built-in rewrites
-in `internal/modelcatalog/mapping.go` (the 4.x Anthropic ordering flip,
-`claude-4-5-sonnet` for the vendor's `claude-sonnet-4-5`, and a short
-per-slug table); they ship with ContextMatrix and are not configuration.
+CM builds the list (`modelcatalog.Builder`) when `llm_endpoint.type` is
+`openai`, or when an agent backend, a chat backend with an `api_key`, or an
+architect backend is configured. Without one there is no list: the endpoint
+pickers are empty, pins are checked only for length, new chats are not
+checked, no endpoint row entry can be added, and no usage has a price.
 
-Each tool-capable served model is looked up by the key of its id, then the key
-of each `alias_names` entry the gateway lists. The first key with AA rows
-wins. Within that family the scored row closest to the served id supplies the
-priors: the row whose slug equals the key when it is scored, otherwise the
-scored row with the fewest effort suffixes stripped, then the fewest date
-tokens stripped, then the highest intelligence index. A gateway serving `gpt-5.2`
-is scored from AA's `gpt-5-2` row, not from `gpt-5-2-medium`; one serving
-`deepseek-v4-flash` is scored from `deepseek-v4-flash-0420`. Closeness is
-measured against the family key, with one refinement: when the served id names
-a reasoning effort (`gpt-5.2-high`), or the gateway pins one for its OpenAI
-models (`llm_endpoint.reasoning_effort: medium`; the id's own suffix wins when
-both apply), the scored row carrying that effort suffix (`gpt-5-2-high`,
-`gpt-5-2-medium`) beats every other row in the family. The configured effort
-is an OpenAI setting: it reaches only families whose AA creator is OpenAI.
-A served `anthropic/claude-opus-5` on the same gateway is scored from
-`claude-opus-5`, never from `claude-opus-5-medium`, unless its own id names
-the effort. When the family has no scored row for that effort, or no effort
-is named or configured, the closest rule above applies and the base row wins.
-A gateway that pins one effort and serves bare OpenAI ids therefore needs the
-one config line; without it every OpenAI model on that gateway is rated at
-whatever effort AA ran the base row at. `model_priors` remains the override
-when the chosen row still under-scores a model.
-The chosen row's creator must pass the allowlist. A nil index on the chosen
-row yields no prior for that role (the candidate competes only on the
-scored axis). A `model_priors` entry for a tool-capable slug is used
-verbatim: no AA join, no allowlist screen applies. For a tool-incapable slug
-the entry is excluded with the no-tools reason and never becomes a candidate.
-The same floor applies to both paths.
+The list is cached in memory for 6 hours and refreshed lazily: the first read
+after it expires fetches it again, synchronously. A failed refresh keeps
+serving the last list that loaded and waits 60 seconds before the next
+attempt. Until a fetch has succeeded the list cannot be loaded:
+`GET /api/models?channel=endpoint` answers `available: false` with the error,
+and a run carries an empty `selection.models`. The TTL and the cooldown are not
+configurable; a restart forces a fresh fetch.
 
-Exclusions are loud: every tool-capable served model that does not become a
-candidate is logged at WARN with its slug and the specific reason - no AA
-family matches this model (with the keys tried), the family has no usable
-scores (with the family's AA slugs), the creator is not in the allowlist,
-below the quality floor for both roles, or the gateway reports the model
-cannot use tools. For a tool-capable model the fifth reason (no tools) is a
-configuration gap: remove or correct the model_priors entry. A tool-incapable
-slug is logged only when a model_priors entry names it; the many embedding
-and vision models the gateway serves without tool support stay silent.
-For the other reasons the miss is a ContextMatrix rewrite gap or an AA gap,
-not a configuration gap: report the logged keys, and use `model_priors` for
-the model until a rewrite ships. The refresh also logs
-the resolved candidate set: one line per served candidate with its coder
-prior, reviewer prior, how it was joined (`automatic` or `model_priors`),
-the AA slug it was scored from, and where its price came from.
+### Prices
 
-### Endpoint pricing
+Prices come from the gateway's list, never from a table in CM. OpenRouter's
+list uses the per-token dialect below. An `openai` gateway may use either;
+the key sets do not overlap, so whichever the gateway filled is read:
 
-The selector's price band needs a price per candidate, and an
-OpenAI-compatible gateway may publish none: the OpenAI protocol has no
-pricing block. An unpriced catalog is quietly expensive: every candidate
-arrives at price 0, the price band (step 4 below) computes
-`0 * headroom = 0`, admits the whole pool, and the best-value rule
-degenerates into "highest prior wins" - the most expensive frontier model on
-every pick, on every card. Nothing errors, and cost reporting still looks
-right, because card costs are priced separately.
-
-Two sources feed the candidate's price; card costs read only the gateway's.
-
-**Both pricing dialects are read** from the gateway's `/models`. Pricing
-blocks come in two shapes in the wild, and the key sets do not overlap, so
-whichever the gateway populated is used:
-
-| Dialect      | Keys                                                                          | Unit         | Type    |
-| ------------ | ----------------------------------------------------------------------------- | ------------ | ------- |
-| OpenRouter   | `prompt`, `completion`, `input_cache_read`, `input_cache_write`                | per token    | strings |
-| per-million  | `input_per_1m`, `output_per_1m`, `cache_read_per_1m`, `cache_write_per_1m`     | per 1M tokens| numbers |
+| Dialect     | Keys                                                                       | Unit                       |
+| ----------- | -------------------------------------------------------------------------- | -------------------------- |
+| per token   | `prompt`, `completion`, `input_cache_read`, `input_cache_write`            | USD per token, strings     |
+| per million | `input_per_1m`, `output_per_1m`, `cache_read_per_1m`, `cache_write_per_1m` | USD per 1M tokens, numbers |
 
 The per-token dialect wins when it prices anything; otherwise the per-million
-numbers are scaled down. Cache rates resolve independently of the
-prompt/completion pair, so a gateway that omits them still yields usable
-input/output rates. Long-context step pricing (`tiers`) is not read - CM prices
-a model with one rate pair, and the base tier is the honest choice for the
-band; a run crossing a tier boundary is therefore under-costed.
+numbers are scaled down. A model is priced when both its prompt and its
+completion price are published. A published 0 is a price of $0 (a `:free`
+model); a missing, negative or unparseable value is no price (OpenRouter
+publishes -1 for a router it prices dynamically). A missing cache rate is
+derived from the prompt rate (see the cost formula in
+[data model](data-model.md#go-type-definitions)).
+Long-context step pricing (`tiers`) is not read, so a run that crosses a tier
+boundary is under-costed.
 
-**Artificial Analysis publishes a list price** per row
-(`price_1m_input_tokens`, `price_1m_output_tokens`, USD per million), read
-alongside the quality indices. A row that prices neither side counts as
-unpriced.
+A usage report names the model the way the gateway echoed it in the
+completion. On an `openai` gateway a name that is not a served ID resolves
+through the vendor-stripped ID or a gateway alias (`claude-opus-5` for
+`anthropic/claude-opus-5`), else through the name with its date token or
+Bedrock form removed (`gpt-5.4-2026-03-05` for `gpt-5.4`), never through an
+effort word (`sonar` is not `sonar-reasoning`); a name two served models could
+claim stays unpriced. OpenRouter echoes the served slug, so that list is
+looked up by exact ID.
 
-**The candidate** the selector sees is priced from the gateway when it
-published a non-zero price, else from the joined AA row's list price, else
-0. The gateway's own price always wins, so a gateway that does publish prices
-is unaffected. The `model_priors` path has no AA row and resolves gateway,
-then 0.
+### Claude Code models
 
-**Card costs** take the gateway's published price alone, on the catalog
-entry behind `Rate()`, and so does every other cost path (recalculation,
-chat, blueprint and Sentinel pricing): the AA list price never prices usage.
-A served model the gateway left unpriced has usage without a gateway-reported
-cost stored unpriced, even when the selector ranks it on the list price, and
-a model the gateway publishes at 0 bills at $0. A usage report names the
-model the way the gateway echoed it in the completion, which on
-a gateway serving vendor-prefixed ids is the bare name (`claude-opus-5`)
-or a dated snapshot (`gpt-5.4-2026-03-05`) or a Bedrock model id (`anthropic.claude-haiku-4-5-20251001-v1:0`); `Rate()` resolves such a name
-to the served id through the vendor-stripped id or a gateway alias, else
-through the name with its date token removed (never an effort word: `sonar`
-is not `sonar-reasoning`), and leaves a name two served models could claim
-unpriced rather than guess. This resolution is endpoint-leg only: OpenRouter
-echoes the served slug, so that leg keeps its exact lookup. A price that
-omits a cache rate leaves it unset, and the prompt-derived multipliers cover
-it.
+The `claude_code` list is fixed, not fetched: the aliases `opus`, `sonnet`,
+`haiku` and `fable`, then `claude_code.default_model` when it is not one of
+them. Rows take any well-formed Claude Code ID and store its canonical form;
+a pin passes as an alias or a canonical ID. One shared check,
+`selection.ClaudeCodeModelID` in `contextmatrix-protocol`, decides what is a
+Claude Code model, in CM and in the agent:
 
-An AA outage does not hold prices back: each refresh adopts the gateway's
-list behind `Rate()` as soon as it loads, before the AA fetch, so prices
-follow the gateway while AA is down and the candidates keep their last good
-set.
+- The four aliases are themselves.
+- Otherwise a leading `anthropic/` is dropped, the rest must start with
+  `claude-`, a `:variant` suffix is cut and dots become hyphens; the result
+  must match `^claude-[a-z0-9]+(-[a-z0-9]+)*$`. `claude-opus-5.5`,
+  `anthropic/claude-opus-5.5` and `anthropic/claude-opus-5.5:thinking` all
+  become `claude-opus-5-5`.
+- Nothing else passes, including `Opus`, `anthropic/opus`, `claude-` and
+  `claude-opus-4-7[1m]`.
 
-Every candidate still unpriced after both sources is logged at WARN, once
-per refresh, naming the slug: the selector will treat it as free and it will
-win any price comparison it enters. Usage of a model the gateway does not
-price, reported without a gateway cost, is stored unpriced as it is reported,
-and counted on `contextmatrix_report_usage_unknown_model_total` and
-`contextmatrix_chat_usage_unknown_model_total`: those counters are the
-tripwire for a gateway changing its pricing schema.
+CM checks the form only: there is no live Claude Code list and no Anthropic
+API call, so an alias or ID that Claude Code does not serve fails its runs.
+An entry's context window is the gateway list's window for the same model,
+found as a usage report's name is (above), else 1,000,000 tokens. No Claude
+Code entry has a price: a Claude Code run reports Claude Code's own figure
+(see [Costs](#costs)).
 
-### Caching and refresh
+### Where the lists are read
 
-The catalog is cached in memory for 6 hours and refreshed lazily: the first
-consumer call after the TTL performs the fetch synchronously. A failed refresh
-keeps serving the last good candidates, and `Rate()` the last gateway list
-that loaded, and backs off for 60 seconds before the next attempt; an AA
-response with zero models counts as a failure (schema drift lands in the
-last-good path instead of emptying the candidate set).
-There is no background refresh loop, and the TTL and cooldown are not
-configurable. A restart forces a fresh fetch.
+| Reader                                                                                         | `endpoint`                                                                              | `claude_code`                                        |
+| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| [`GET /api/models`](api-reference.md#get-apimodels), the card pin pickers                      | The list with prices and blacklist reasons; `available: false` when it cannot be loaded | The aliases and the default, each `alias` or `exact` |
+| [`GET /api/chats/models`](api-reference.md#get-apichatsmodels), the chat and blueprint pickers | The list with blacklist flags; `fetch_error` when it cannot be loaded                   | The aliases and the default                          |
+| A new chat or blueprint                                                                        | Its model must be on the list; an empty or unloadable list passes any model             | Form only                                            |
+| A card pin, on create and `PATCH`                                                              | On the list passes; an empty or unloadable list passes any pin within the cap           | An alias or a canonical ID passes                    |
+| A model row, on save                                                                           | A new entry must be on the list and not blacklisted                                     | Form only, stored canonical                          |
+| A run's `selection.models`                                                                     | The run's subset, with windows and prices                                               | The run's subset, keyed by Claude Code ID            |
 
-Each successful refresh records the index version, the AA rows with an
-intelligence index, the gateway models with tool use joined to a scored row
-(counted before the allowlist and the floor; `model_priors` entries are not
-counted), and the best AA score (prior 1.00). The admin page's data-source
-strip shows them.
-
-The Builder also serves adjacent read paths from the same cache: token pricing
-for cost tracking (every served model, including below-floor ones), the model
-pickers in the UI, card-pin validation, and the endpoint channel's model list
-(`GET /api/models?channel=endpoint`: every tool-capable model, unscreened). On
-the OpenRouter leg the picker and validation set is vendor-screened by the
-allowlist, with two exceptions that stay pickable: `openrouter/auto` and every
-operator favorite, even one outside the allowlist. A favorite outside the
-allowlist is still not a selection candidate. Pin validation fails open: a
-catalog outage never blocks card writes.
-
-### Builder modes
-
-What the Builder produces depends on configuration
-(`cmd/contextmatrix/main.go`):
-
-| Condition                                                                | Mode                      | Result                                                         |
-| ------------------------------------------------------------------------ | ------------------------- | -------------------------------------------------------------- |
-| agent backend enabled and `aa_api_key` set                               | `aa+candidates`           | full catalog: candidates, pricing, pickers, validation         |
-| no AA key, `llm_endpoint.type: openai`                                   | `endpoint-pricing-only`   | pricing and pickers only, no candidates                        |
-| no AA key, agent or architect enabled, or chat enabled with an `api_key` | `openrouter-catalog-only` | served set and pricing only, no candidates                     |
-| none of the above                                                        | no Builder                | no pricing, no pickers, no pin validation                      |
-
-The startup log line `model catalog builder initialized` names the mode.
-
-**Without an AA key there is no `selection` block in the trigger payload at
-all.** The agent then falls back to defaults for every phase - the trigger's
-`default_model` for orchestrator phases, the same three-tier fallback for
-selector picks (trigger `default_model` first, then the agent's serve default,
-then the compiled-in `deepseek/deepseek-v4-flash`) - and no card pin is
-honored (a pin resolves against the candidate catalog, which is empty).
-Auto-selection requires the key.
-
-### The Claude Code catalog
-
-With `claude_code.oauth_token` set and the Builder in `aa+candidates` mode,
-the Builder also keeps a Claude Code catalog. There is no static list: it is
-derived from the same AA fetch as the served catalog, refreshed with it, and
-keeps its last good set when a refresh fails. In any other Builder mode there
-is no Claude Code catalog.
-
-- The IDs are the distinct family keys of the AA rows (lowercased, vendor
-  prefix dropped, dots turned into hyphens, effort and date suffixes
-  stripped) that are well-formed Claude Code IDs, such as `claude-opus-5-5`.
-  Effort variants and dated rows of one model collapse onto one ID; non-Claude
-  rows are not IDs. A new Anthropic model joins once AA lists it.
-- Each ID joins its AA family the way the `openai` leg joins a served model.
-  Its priors are its intelligence index over the best AA score, and its
-  candidate price is the AA list price. The quality floor applies, which drops
-  old versions; the allowlist and `model_priors` do not.
-- The context window is the served catalog's entry for the ID when it carries
-  one (matched by exact id, bare name or snapshot key), else 1,000,000 tokens.
-- Candidates carry the bare Claude Code ID as `slug` and an empty `creator`,
-  so the selector resolves no vendor for them and the vendor-diversity
-  preference never steers a mob or review-panel seat.
-- Fable is an ordinary candidate. On a Pro subscription, Fable runs only on
-  paid usage credits, from the first call. On Max and Ultra, it is included up
-  to half the weekly limit; past that, in `claude -p`, it spends usage credits
-  without asking. Operators who do not want that keep it out with the model
-  blacklist.
-- Accepted risk: a model AA lists before the pinned Claude Code version or the
-  subscription accepts it fails its runs until the agent reports it incapable
-  and it is blacklisted.
-
-Catalog membership is the candidates that clear the quality floor. It feeds
-the selection and the chat picker, never a model check. Without a catalog (no
-`backends.agent.aa_api_key`, or before the first refresh) the chat picker
-offers `claude_code.default_model` alone; with one, the picker lists
-`claude_code.default_model` when the catalog lacks it. A chat start or run
-model is checked by its form only, catalog or not: an alias (`opus`, `sonnet`,
-`haiku`, `fable`) passes as is, and a slug that maps to a well-formed ID runs as
-mapped. The chat picker and the architect start size an alias at 1,000,000
-tokens. A model that maps to neither is
-refused at chat start and falls back to `claude_code.default_model` on a run.
-Favorites and the blacklist map by form only.
-
-A trigger whose agent runs in `claude_code` mode (see
-[remote execution](remote-execution.md#claude-code-subscription-mode))
-changes four inputs:
-
-| Input                    | In `claude_code` mode                                                                                                                                 |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `selection.candidates`   | The Claude Code catalog instead of the served one.                                                                                                    |
-| `selection.favorites`    | Each rule's slugs mapped to Claude Code IDs (`anthropic/claude-sonnet-5.5` becomes `claude-sonnet-5-5`, an alias stays as is); a slug that maps to neither is dropped, and so is a rule left empty. |
-| `selection.blacklist`    | Each slug mapped the same way; a slug that maps to neither is dropped.                                                                                |
-| `model`                  | `backends.agent.default_model` mapped to a Claude Code alias or ID by form alone, else `claude_code.default_model`.                                   |
-
-The tier ladders and the price headroom ship unchanged. A
-subscription bills nothing per token, but the price band still runs on the AA
-list prices: a model's list price stands in for how much of the usage limit
-it consumes, so the band keeps a frontier model off a `simple` task to save
-usage rather than money. Card pins resolve agent-side (see
-[running cards](running-cards.md#claude-code-subscription)). While card runs
-start on Claude Code (the channel is `claude_code` and the agent is in
-`claude_code.backends`), the ladders page charts and previews the Claude Code
-catalog, with the favorites and blacklist mapped the same way; otherwise it
-shows the served catalog. Its ladders and headroom are one setting for both.
+A card pin passes when it is at most 256 bytes, like a row entry, and either
+column accepts it, whatever channel card runs use. It is stored as typed:
+`anthropic/claude-sonnet-5.5` is an endpoint slug, valid when the endpoint
+list carries it. Pins are checked only when they change, and the columns only
+on an install with an agent backend.
+`GET /api/models` without `?channel` lists the channel card runs use.
 
 ## What the trigger carries
 
-`launch` (`internal/api/backend_launch.go`) assembles a
-`protocol.SelectionContext` into every card-run trigger whenever the catalog
-is configured (see [Builder modes](#builder-modes)):
+`chooseModel` (`internal/api/backend_selection.go`) builds the model part of
+every card trigger and of Sentinel's `investigate` and `analyse` run kinds,
+for the run's channel only:
 
-| Field           | Content                                                                                  |
-| --------------- | ---------------------------------------------------------------------------------------- |
-| `candidates`    | the cached catalog, cloned per trigger (the [Claude Code catalog](#the-claude-code-catalog) in `claude_code` mode) |
-| `favorites`     | operator tier preferences, global merged with project                                    |
-| `blacklist`     | slugs reported incapable (from `ops.db`), mapped to Claude Code aliases or IDs in `claude_code` mode |
-| `tier_bars`     | the per-role quality ladders saved on the admin page; absent when none is saved, which the agent reads as its built-in ladder |
+| Field                 | Content                                                                                                                                                                                        |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `model`               | The channel default as configured: `backends.agent.default_model` on `endpoint` (empty when unset), `claude_code.default_model` on `claude_code`                                               |
+| `selection.rows`      | Per role, the project's row on the channel, else the global row, else the role is left out. Always sent, `{}` when no role has a row. `effort` appears on a `claude_code` row that sets one    |
+| `selection.models`    | One entry (`slug`, `context_window`, `prompt_price_per_tok`, `completion_price_per_tok`) per distinct model among the rows' entries, `model` and the card's three pins, sorted by slug (below) |
+| `selection.blacklist` | `endpoint` only: every slug in `model_blacklist`, as stored                                                                                                                                    |
 
-Each `CandidateModel` carries:
+`selection.models` per channel:
 
-| Field                                             | Content                                                        |
-| ------------------------------------------------- | -------------------------------------------------------------- |
-| `slug`                                            | the served model identifier the agent passes to the gateway    |
-| `prompt_price_per_tok`, `completion_price_per_tok`| USD per token: the gateway's price, else the AA list price (see [endpoint pricing](#endpoint-pricing)) |
-| `context_window`                                  | tokens                                                         |
-| `coder_prior`, `reviewer_prior`                   | normalized quality, `[0, 1]`                                   |
-| `creator`                                         | vendor prefix, drives the agent's vendor-diversity preference; empty on Claude Code candidates |
+- `endpoint`: entries come from the gateway's tool-capable list. A model the
+  list lacks is left out, a served blacklisted model is listed, and a price
+  appears only where the gateway publishes a non-zero one.
+- `claude_code`: each model with a Claude Code form is listed under its Claude
+  Code ID (`anthropic/claude-opus-5.5` as `claude-opus-5-5`), with its window
+  and no price.
 
-Assembly rules:
+The field shapes are in [remote execution](remote-execution.md#post-agent_urltrigger).
+Card pins never travel in the trigger: the agent reads them through
+`get_task_context`.
 
-- **Favorites merge**: a project's `.board.yaml` `favorites` entry for a tier
-  replaces the global `backends.agent.favorites` entry for that tier
-  wholesale - the merge is per tier, not per role.
-- **The blacklist read is best-effort**: a failed `ops.db` read logs
-  a warning and the trigger proceeds without that input rather than blocking
-  the run.
-- The payload `model` field is `backends.agent.default_model` (mapped in
-  `claude_code` mode, see [the Claude Code catalog](#the-claude-code-catalog));
-  card pins are resolved agent-side, not here.
+- **Rows go as stored.** A blacklisted or unserved entry stays in place, so a
+  saved coder position keeps pointing into the row the operator sees; the
+  agent skips such entries.
+- **`models` is a subset.** It names only the models the run can pick, never
+  the gateway's whole list, because the agent hands the selection to its
+  container as one environment string (below). On `endpoint`, `models` is
+  empty when the list could not be loaded, and also when it loaded but serves
+  none of the models the run can pick. The agent cannot tell the two apart:
+  in both cases it treats every row entry as served.
+- **Reads are best-effort.** A failed blacklist read sends no blacklist and
+  logs a warning. A stored row CM cannot read (bad JSON, or no models) leaves
+  its role out of `rows`; an unreadable project row does not fall back to the
+  global row, because the operator overrode it. When the project's rows
+  cannot be read at all, CM sends no rows; when only the global rows cannot be
+  read, the roles without a project row are left out. Each is logged at error
+  level, and a role left out runs its pin, else the channel default.
+- **Size.** The environment string is `CMX_SELECTION=` and the JSON, which
+  Linux caps at 131,072 bytes with its terminating NUL. CM refuses a run whose
+  selection would not fit: the run endpoint answers `422 VALIDATION_ERROR`
+  ("model selection is too large to send", with the size and the limit in
+  `details`) before the card is queued, and a Sentinel run kind is not sent.
+  With rows capped at 20 entries of 256 bytes and pins at 256 bytes, only
+  the blacklist, or a longer pin the card already holds, can reach the limit.
 
-## How the agent picks
+An `investigate` run kind also carries `stronger_coder`: `true` when the
+stop cause is `verify_parked` or `review_parked` (the failures that move the
+coder down its row), the card has no `model_coder` pin, and the coder row
+sent has more than one entry; else `false`. CM sees neither the agent's
+position nor whether a pin applies on the channel, so `true` means a stronger
+coder may be left (see [Sentinel run kinds](sentinel.md#run-kinds)).
 
-Everything in this section is **agent side**. The selection rule lives in
-`contextmatrix-protocol/selection` (the run-level cap is
-`selection.Input.MaxCapability`); the `contextmatrix-agent` repository
-(`internal/registry` and `internal/orchestrator`) applies it. ContextMatrix
-ships the inputs only; check those repositories when a constant here drifts.
+## How the agent walks rows
 
-### Tiers are quality floors, not buckets
+Everything in this section is agent side, in the `contextmatrix-agent`
+repository: `internal/registry` (the walk), `internal/orchestrator` (the card
+run's seats), `internal/runkind` (the run kinds) and `internal/worker` (the
+default chain). Its `docs/model-selection.md` gives the walk seat by seat.
+CM ships the inputs only.
 
-A tier does not assign models to groups. It is a minimum quality bar applied
-to the candidate's per-role prior at pick time. These are the built-in
-defaults:
+### Usable entries
 
-| Tier       | Bar (prior must be >=) |
-| ---------- | ---------------------- |
-| `simple`   | 0.50                   |
-| `moderate` | 0.76                   |
-| `complex`  | 0.82                   |
-| `critical` | 0.90                   |
+A walk takes the first usable entry at or after its start position. An entry
+is unusable when it:
 
-The ladder is set per role on the Model selection admin page
-(`/admin/model-selection`), stored in CM's `ops.db`, and sent with every run
-as `selection.tier_bars`; it is not a config-file setting on either side.
-There is one ladder for coder picks and one for reviewer picks, so the two
-roles can demand different quality from the same prior (and a `model_priors`
-entry can carry separate values per role). The page's **Separate reviewer
-ladder** switch starts on, so each ladder moves alone; turning it off copies
-the coder ladder onto the reviewer ladder, and a drag then moves the same tier
-in both.
+- was found incapable earlier in this run,
+- is blacklisted (`endpoint` only),
+- is missing from a non-empty `selection.models` (`endpoint` only: not
+  served, or not tool-capable),
+- has a known context window smaller than the agent's estimate of the work.
+  A window of 0 is unknown and fits; the orchestrator seats, the run kinds
+  and the verify proposer skip this check.
 
-The ladders reach a run only when the candidate catalog is configured: CM
-attaches the `selection` block, ladders included, only with
-`backends.agent.aa_api_key` set, so an instance without a catalog still
-stores ladders that no run ever receives.
+With no usable entry left, the seat falls to the channel default. The coder
+and reviewer seats run it only when it was not found incapable in this run
+and is not blacklisted. Otherwise a subtask coder parks the card as blocked
+and a fix round or a review panel parks it in review, each with the stop cause
+`no_model`; a mob discussion takes its solo path, and the verify proposer
+skips its step. The orchestrator seats and the run kinds run the channel
+default whatever its state. The channel default is never skipped as unserved
+or for its window.
 
-A ladder must be non-decreasing (`simple <= moderate <= complex <=
-critical`) with every bar in `[0, 1]`; the page clamps a drag between its
-neighbours and above the catalog quality floor, and the server rejects
-anything else with `422`. A saved ladder that still fails the agent's
-validation for one role (a mismatch between CM and agent versions) makes the
-agent fall back to the built-in ladder for that role, log it on the card,
-and carry on; the other role is unaffected.
+### Seats
 
-#### The ladders page
+| Row            | Seats                                                                                                                                                                                                      |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `orchestrator` | Brainstorm, diagnose, the planner and the plan gate, the review gate, review synthesis, the mob moderator, documentation, the PR body, Copilot triage; Sentinel's `investigate` and `analyse`              |
+| `coder`        | Each subtask's coder, its pre-commit verify fix and the mob checkpoint's revise pass; the card's fix rounds: the review fix, the authoritative pass's fix, the CI and Copilot gate fixes, the cleanup pass |
+| `reviewer`     | Every review panel, the authoritative pass's included (three seats, one on a POC card without mob review); the mob discussion seats, one per lens; the verify proposer, one seat                           |
 
-The header names the catalog the page shows, the one a card run would select
-from now: the Claude Code catalog while card runs start on Claude Code, else
-the served one (see [the Claude Code catalog](#the-claude-code-catalog)). A
-channel switch refetches the catalog and re-runs the preview, and a preview
-answered from another catalog stays pending while the page refetches the
-catalog and asks again.
+An orchestrator seat resolved after an incapable report walks on to the next
+usable entry. The run kinds walk the orchestrator row with no pin and no
+exclusion.
 
-A data-source strip under the header shows the catalog snapshot's stats (see
-[caching and refresh](#caching-and-refresh)): the index version, the AA models
-scored, the models scored and served with tool use (the Claude Code IDs scored,
-for the Claude Code catalog), the candidate count and floor, the best AA score as prior 1.00, the reasoning effort the gateway pins
-for its OpenAI models when `llm_endpoint.reasoning_effort` is set, the refresh
-time and the attribution link to Artificial Analysis. While the catalog is
-loading or unavailable it shows no numbers.
+A multi-seat pick takes the reviewer row's usable entries in row order and
+repeats them in order when there are fewer entries than seats. A review
+panel's card-log line marks each repeated seat `(repeat)`, and a mob
+discussion whose seats share a model logs one line saying so. A review panel,
+a mob review and a mob checkpoint prefer models that wrote no code in this run
+(every subtask coder and fix coder that ran): such a model is seated only
+when no other entry is usable, and the card log says so. So the row
+`[A (wrote the code), B, C]` fills three seats as `B, C, B`. The
+authoritative pass gets no stronger models than any other round.
 
-The chart plots every candidate by blended price (prompt + completion per
-million tokens, log scale; unpriced candidates sit in a "no price" gutter)
-against quality: the prior on the right axis, and AA Intelligence Index points
-on the left axis only when the best AA score is known. The quality floor is a
-read-only line with the area below it shaded. Each tier bar is a horizontal
-line with a handle that drags and steps from the keyboard. With the
-**Separate reviewer ladder** switch on, coder lines are solid with handles on
-the left edge and reviewer lines dashed with handles on the right edge; with
-it off, one set of lines moves both ladders. The switch always starts on;
-turning it off copies the coder ladder onto the reviewer ladder (unsaved), and
-**Discard changes** and **Reset to defaults** turn it back on. A
-`model_priors` entry whose coder and reviewer priors differ is two points at
-one price joined by a segment; each role's bars, counts and picks use that
-role's prior.
+### The coder row and its positions
 
-Clicking a tier in the pick preview (`complex` at first) selects it on the
-chart: its coder pick is filled in the coder colour, its reviewer pick in the
-reviewer colour, its panel seats get a dashed ring, and only those points carry
-a label. Each role's price band for that tier is shaded above the bar of the
-rung the pick landed on, from the cheapest price in the preview's pool for that
-tier and role to that price × the applied headroom. Bands that coincide draw as
-one yellow stripe. The legend always names both roles and, with the
-separate-ladder switch off, the shared tier lines. A point's tooltip shows the
-prior and, when the best AA score is known, the AA score (prior × best AA
-score), or "operator prior" with both values for a `model_priors` entry; then
-the prices, the tiers it clears (per role when they differ), and the AA row it
-was scored from when an automatic join scored it.
+The coder walks from a saved position, which the agent keeps in the
+`cm:meta` marker on the first line of a card body:
 
-The preview table lists, per tier from `critical` to `simple`, the bar or
-bars, how many candidates clear it, the coder and reviewer picks and the
-three-seat panel with prices, `↓ <rung>` when a pick walked down and `walked`
-on a seat that re-anchored its band. The counts and the tiers a point clears
-are computed in the browser from the candidates, both ladders and the
-blacklist; picks, seats and bands come from `POST /api/admin/selector/preview`,
-debounced while a bar moves, and the last good preview stays visible with an
-error line if a request fails; the strip's stats come from the catalog
-snapshot (`GET /api/admin/selector/candidates`). A price marked *list* is the
-Artificial Analysis list price: the gateway published none for that model
-(see [endpoint pricing](#endpoint-pricing)).
+- each subtask's position is its `coder` key, as in
+  `<!-- cm:meta bar=moderate budget=0 coder=1 seed=moderate -->`;
+- the card's fix rounds share one position, the `fix` key on the parent
+  card's marker.
 
-Provider chips (per-provider counts plus `all` / `none` buttons) hide the
-unpressed providers' points, and the panel meta then shows
-`N of M candidates shown`. The selection is remembered per browser and is
-display-only: it never changes the scales, picks, seats, counts, saved
-ladders or any request. The Claude Code catalog names no provider, so it shows
-no chips and every point.
+A missing key is the first entry, and a position past the end of a shortened
+row reads as the last entry. Each subtask starts on the first entry and moves
+on its own; a re-plan starts every new subtask, and the fix position, on the
+first entry again.
 
-Right-clicking a point, a pick name in the preview, or a panel seat opens a
-one-item menu for that model: **Add to blacklist**, or **Remove from
-blacklist** when it is already struck (the same confirm as the table's
-delist button). Either change refetches the catalog and the blacklist
-panel and re-runs the preview, so the points, picks and seats reflect the
-new blacklist at once. The ladders and headroom on screen are untouched;
-the blacklist is not part of the unsaved draft. On the Claude Code catalog a
-point struck only by an entry stored under its gateway slug (for example
-`anthropic/claude-opus-5.5`) opens no menu; delist that row in the table.
+A position moves once per failure, to one past the entry that ran, and never
+back:
 
-Nothing is sent until **Save**; the status pill says whether the next run
-uses what is on screen. **Discard changes** returns to the saved ladders and
-headroom, **Reset to defaults** loads the built-in ladder into both roles and
-the built-in headroom (still unsaved), and **Save** keeps the switch as it
-is. The price headroom field on the Tier ladder panel is saved with the
-ladders and applied by the preview. The preview applies the backend-level
-favorites and the blacklist; project favorites and in-run exclusions are not
-visible to it, so a run can pick differently at a tier where those apply.
+- a subtask's position, when its pre-commit verify still fails after a fix
+  pass, or when its coder spent the whole turn cap and the verify then failed;
+- the card's fix position, when a fix round leaves the verify red, regresses
+  it, produces no change, or spends its turn cap with a failing verify.
 
-The same model serves every tier whose bar it clears. Cost never decides a
-tier - it only orders models within the eligible set. The bar is compared
-against the role's prior: `coder_prior` for coder picks, `reviewer_prior` for
-reviewer picks. When the two ladders differ, or a `model_priors` entry carries
-different values, a model can qualify for `complex` review work while only
-clearing `moderate` for coding.
+Nothing moves for an incapable model (it is excluded instead), a turn cap
+without a failing verify (the turn budget rises instead), a HITL fix round, a
+gate fix that pushed while CI stayed red, an empty subtask, a run on the
+channel default, a row of fewer than two entries, or a `model_coder` pin that
+applies. On the last entry or a one-entry row a retry runs the same model
+again, bounded by the review loop's attempts cap, `review_attempts` and each
+gate's round cap. A card whose `model_coder` pin applies parks after one
+failed fix round in the run instead, with the stop cause `no_model`; the
+cleanup pass is exempt.
 
-### How tiers are assigned
+CM never parses the marker, and boardmerge treats it as body text. The web
+hides a marker while every value matches `[a-z0-9_]+`, which a position
+always does. Every coder and fix-coder pick writes a card-log line naming
+the model and where it came from: `coder row entry 2 of 3`, `pinned` or
+`channel default`. A subtask's move is also named in the card log and in the
+`sizing_escalation` transcript event; a move of the fix position shows in the
+next fix round's line.
 
-The planner LLM assigns tiers; **the LLM never names a model**. Its plan
-output carries a `card_tier` for the whole card and a `tier` per subtask,
-using these definitions from the planning prompt:
+### Pins
 
-- `simple` - mechanical, low-risk
-- `moderate` - standard feature work
-- `complex` - architectural or high-risk
-- `critical` - security-sensitive changes, or intricate concurrency or
-  architecture work
+Whether a pin applies depends on the run's channel:
 
-Invalid tier strings fail plan validation and trigger a repair turn. Each
-subtask's tier is persisted in the subtask card body as a
-`<!-- cm:meta bar=... budget=... seed=... -->` marker on the first line (legacy
-cards carry `<!-- cm:tier=... -->`, still read) so a resumed run re-reads it;
-an unknown or missing tier resolves to `moderate`. The web UI hides only
-markers that strictly match the machine format, so a hand-edited marker shows
-as text.
+- `claude_code`: the pin passes the shared Claude Code check and runs under
+  the resulting ID. Any other pin is cleared at run start with one card note.
+- `endpoint`: the pin is in `selection.models`. While `models` is empty, a
+  pin applies unless it is a Claude Code form without a `/` (an alias or a
+  bare `claude-*` ID), which a gateway is never sent.
 
-### The decision order
+A pin that applies beats the in-run incapable exclusion and the blacklist. A
+pin that does not apply is skipped with one card note per pin per run, and
+its seat walks its row. `model_orchestrator` covers the orchestrator seats,
+`model_coder` the coder seats and `model_reviewer` the review panels; the mob
+discussion seats, the verify proposer and the run kinds read no pin.
 
-For one pick - a role (`coder` or `reviewer`), a requested tier, and an
-estimated prompt size - the selector runs this sequence. This is the "why did
-it pick X" reference. Steps 2-5 run once per rung of the tier ladder: starting
-at the requested tier, an empty rung steps down to the next configured tier
-with a strictly lower bar and repeats the same steps there, until a rung
-produces a model or the ladder bottoms out at step 6. Each rung's result is
-exactly what a direct request at that rung would have picked, so walking down
-can never hand back a worse model than asking for the lower tier directly
-would have.
+### Effort
 
-1. **Card pin.** If the pinned slug is present in the payload candidate list,
-   it wins unconditionally - over the blacklist, over the tier bar, over the
-   in-run exclude set, over cost. A pin that is *not* in the candidate list
-   (below the floor, an endpoint model no AA family matches, or shipped with no
-   catalog) is not honored: every resolution path logs a warning to the card
-   and falls back. The orchestrator-model resolution warns on each call; the
-   coder and reviewer picks warn once per run per pin type, so a multi-subtask
-   card cannot fill the activity log with repeats. Note the
-   asymmetry: ContextMatrix validates pins against the wider *served* catalog,
-   which keeps below-floor models, so a pin can pass validation in the UI and
-   still fall through at run time.
-2. **Favorites.** The `(tier, role)` favorite list is scanned in configured
-   order, then the `(tier, any-role)` list, both evaluated against the rung
-   being tried. The first favorite that is a *live candidate* wins outright,
-   skipping the price logic and the vendor-diversity preference. Live
-   candidate means: tool-capable, clears the rung's bar, not blacklisted, not
-   excluded this run, fits the context window - favorites are preferences,
-   not overrides.
-3. **Filter.** Remaining candidates must be tool-capable, not in the per-run
-   exclude set, not blacklisted, allowed by the vendor-diversity constraint
-   (multi-seat picks only), at or above the rung's bar for the role, and have
-   a context window that fits the estimated prompt.
-4. **Price band.** Price is the sum of prompt and completion per-token rates.
-   The band spans from the cheapest surviving candidate up to
-   `cheapest x headroom` (the operator's saved headroom, built-in 1.5). An unpriced catalog makes
-   this step a no-op (`0 x headroom = 0` admits everything) and step 5 then
-   picks on quality alone; see [endpoint pricing](#endpoint-pricing).
-5. **Best value.** Within the band, the highest-prior candidate wins; ties go
-   to the cheaper model. Models outside the band never win on quality - the
-   band is what keeps a frontier model from being picked for a `simple` task.
-   If the rung is dry, the walk steps down to the next configured rung and
-   retries from step 2.
-6. **Ladder bottom: the capable default.** Once every rung is dry, the pick
-   falls to the operator's capable default: the trigger's
-   `backends.agent.default_model` when set, else the agent's serve-config
-   default, else the compiled-in `deepseek/deepseek-v4-flash`. The default is
-   not an unconditional floor - it is filtered by the same exclude set,
-   blacklist, vendor bars, and window-fit check as any candidate, though never
-   by the quality bar (an operator-configured default is typically absent
-   from the catalog, so there is usually no measured prior to bar it on). A
-   default that fails one of those filters means the whole pick refuses - the
-   no-model path - and each phase answers refusal differently: the coder
-   phase parks the card as blocked; a fix round parks the card back to
-   review, since the code under review is already written and pushed; a mob
-   discussion falls back to the solo specialist panel; the verify-command
-   proposer just skips the step, since an unproposed gate is safe.
+On `claude_code` every run of a role uses that role's row `effort`, else
+`claude_code.effort`, whichever model runs: a row entry, the role's pin or the
+channel default. The `endpoint` channel has no per-row effort.
 
-Every pick - laddered, favorite, pinned, or the capable default - emits a
-`model_selected` transcript event naming the phase, model, source, and both
-the requested and met tier, so nothing a phase ran on is silent even when it
-was at bar. A pick that lands below the tier it was asked for also gets a
-one-time card-log advisory per `(phase, role, requested -> met)` combination
-plus a `state_change` warning event - a downgrade is never inferred from
-behavior alone.
+### Incapable models
 
-To keep the upper rungs served instead of walking down, pin or favorite a
-model at `complex`/`critical`, or lower the relevant bar on the Model
-selection admin page's tier ladders for whichever rung keeps emptying.
+On `endpoint` the harness marks a model incapable after three consecutive
+turns whose tool calls all fail to parse. The agent then excludes the model
+for the rest of the run, reports it through `report_incapable_model`, which
+blacklists it, and reruns the same unit on the next usable entry. A run allows
+three re-selections; the fourth incapable model parks the card. A pin is never
+swapped, so an incapable pinned model uses up the re-selections and parks.
+Claude Code reports no incapable models.
 
-`max_capability` (a per-card, human-set flag) narrows this sequence when the
-card is configured for automatic selection. ContextMatrix stores the flag and
-ships it in the trigger payload; the agent backend consumes it as
-`selection.Input.MaxCapability` (contextmatrix-protocol), a run-level field set
-once when the registry is built. Every automatic pick in the run inherits it:
-the coder, the planner's model floor, the review-panel seats, the
-verify/propose step, and mob seats. Only a resolvable card pin escapes it.
+### Picks on the transcript
 
-- A card pin (step 1) still wins. Note that a card can carry both: the
-  "Maximum capability" checkbox is *hidden* when automatic selection is off,
-  but hiding is not clearing, so a card that had the flag set before pins were
-  added still stores and sends it.
-- Favorites (step 2) are bypassed entirely - the flag runs no favorite scan.
-- The filter (step 3) is untouched.
-- The price band (step 4) is neutralised - it is set to `+Inf`, so no candidate
-  is excluded on price.
-- Best value (step 5) then selects the **highest-prior** candidate in the
-  tier outright, still tie-breaking to the cheaper model. The tier bar still
-  bounds the pool, so the pick is the most capable model that clears the
-  card's tier, not the most capable model available.
-- Steps 5-6 are unchanged: a dry rung still steps down the ladder the same
-  way, and the ladder bottom is still the hard-filtered capable default - the
-  flag changes how a populated rung is picked from, not which models the
-  default is checked against or whether it can refuse.
-- The flag does not rescue a tier whose bar empties every rung down to the
-  ladder bottom. A walk-down under `max_capability` still selects the
-  *highest-prior* candidate at whichever rung it lands on, which may be a
-  weaker model than the one the requested tier's bar just filtered out. The
-  pick is traced like any other: a transcript event, plus a card-log advisory
-  the first time that shortfall occurs on the run.
+Every pick in a card run emits a `model_selected` event on the run transcript
+with `phase`,
+`subtask` (empty for card-level phases), `model` and `source`: `row` for a row
+entry, `pinned` for a pin that applies, `capable-default` for the channel
+default. The coder, fix, review panel, mob and verify proposer seats also log
+one `selector: pick` line. No ContextMatrix code reads either.
 
-### Worked example
+## Tiers
 
-A `moderate` coder pick (bar 0.76) with headroom 1.5, illustrative prices as
-prompt+completion USD per million tokens:
-
-| Candidate                  | `coder_prior` | Price  | In band? |
-| -------------------------- | ------------- | ------ | -------- |
-| deepseek/deepseek-v4-flash | 0.78          | $0.42  | yes      |
-| z-ai/glm-5.2               | 0.81          | $0.55  | yes      |
-| anthropic/claude-sonnet-5  | 0.93          | $9.00  | no       |
-| openai/gpt-5.5             | 0.97          | $11.00 | no       |
-
-Cheapest survivor is $0.42, so the band tops out at $0.63. Only the first two
-qualify; `z-ai/glm-5.2` has the higher prior and wins. The frontier models
-never enter the comparison - at `critical` tier (bar 0.90) they would be the
-only survivors, and the band would re-anchor on them.
-
-### Multi-seat picks
-
-Review panels and mob discussion seats need several distinct models. The
-selector repeats the single pick with a growing exclude set, plus:
-
-- **Soft vendor diversity**: each seat prefers vendors not yet seated, but
-  only when that constraint still leaves at least one qualifying candidate;
-  otherwise the pick runs vendor-blind. The price band re-anchors on the
-  vendor-filtered subset, so a diverse seat can cost more than the
-  vendor-blind choice would - accepted on purpose.
-- **Clamp down before repeating**: each seat runs the full ladder walk against
-  the growing exclude set, so a seat that cannot stay at the requested tier
-  first takes a distinct model at a lower rung rather than duplicating the
-  seat above it - independent judgment from a lower-bar reviewer beats a
-  second copy of the higher-bar one, and costs less. Only when nothing is
-  selectable at any rung - or the seat's only answer is the capable default
-  repeating past the first seat - does the selector fall back to reusing the
-  previous seat's pick, flagged `Duplicate: true` so a repeat is never
-  presented as an independent judgment. Model scarcity never shrinks the seat
-  count - a 3-model tier with a 4-seat mob runs one model twice, marked
-  as the duplicate it is. If even the first seat has nothing selectable, the
-  whole panel comes back empty.
-- The review panel is 3 seats (correctness, design, security lenses). It
-  excludes every model that wrote the code under review while any other model
-  is selectable, and always excludes models marked incapable during the run
-  or blacklisted. When only a coder's model is selectable, that model reviews
-  and the card log says so.
-
-### Fixed tiers per role
-
-Some seats do not use the card or subtask tier:
-
-| Seat                                                    | Role       | Tier                |
-| ------------------------------------------------------- | ---------- | ------------------- |
-| Subtask coder                                           | coder      | subtask tier        |
-| Review panel                                            | reviewer   | card tier           |
-| Review-fix coder                                        | coder      | verdict `fix_tier`, else card tier |
-| Authoritative review pass and its fix run               | reviewer / coder | `complex`, or `critical` for a `complex` or `critical` card |
-| Decision phases (plan decomposition, review synthesis, mob moderator) | reviewer | `complex` floor |
-| Mob discussion seats                                    | reviewer   | forced `complex`    |
-| Verify-command proposer                                 | reviewer   | `simple`            |
-
-Turn budgets for coder runs (subtask execution and review fixes) scale with
-tier: `complex` gets 1.5x and `critical` 2x the base allowance. Reviewer and
-orchestrator runs keep the base allowance regardless of tier.
-
-### When a model fails mid-run
-
-When the harness classifies a model as incapable (three consecutive turns
-whose emitted tool calls all fail to parse, each turn getting an in-turn
-repair prompt first; turns without tool calls are neutral), the agent:
-
-1. adds the model to the run's exclude set,
-2. reports it to ContextMatrix via the `report_incapable_model` MCP tool
-   (best-effort), which lands it on the instance-wide blacklist,
-3. re-selects the next-best model and re-runs the same unit of work.
-
-A single run allows **3 re-selections total** (shared across the execute and
-review paths); the fourth incapable model parks the card for a human. There is
-no automatic tier escalation on failure - a stronger tier is policy (the
-authoritative review pass), never a retry mechanism.
+Tiers pick no model. The planner rates the card and each subtask
+`simple`, `moderate`, `complex` or `critical`, and the agent keeps the rating
+in the `cm:meta` marker as two axes. `bar` gates mob checkpoints (a
+subtask's checkpoint runs when its bar reaches `checkpoint_min_tier`, see
+[mob sessions](remote-execution.md#mob-sessions)) and sizes the turn budget of
+fix runs. `budget` scales a coder run's turn cap to 1, 1.5 or 2 times the
+configured base. A quality failure raises the bar one rung and a spent turn
+cap raises the budget; `seed` keeps the planner's word.
 
 ## The blacklist
 
-The blacklist is one of three selection data sets in `ops.db`, beside the
-operator-edited tier ladders (`selector_ladder`) and price headroom
-(`selector_headroom`). Agent reports and operators feed it. `ops.db` also
-holds the operator's model rows (`model_rows`, see the
-[API reference](api-reference.md#get-apiadminmodel-rows)), which selection
-does not read.
+The blacklist is the instance's list of endpoint models to skip, in `ops.db`
+(`model_blacklist`). Agent reports and operators feed it. It applies to the
+`endpoint` channel only and is never mapped onto Claude Code IDs.
 
 `report_incapable_model` records a slug with a reason, an optional sample
-card, and the reporting agent id, and increments
-`contextmatrix_model_blacklists_total{model}`. Blacklisted slugs ship in
-every subsequent trigger's `selection.blacklist`, and the agent's selector
-filters them out of every non-pinned pick.
+card and the reporting agent ID, and increments
+`contextmatrix_model_blacklists_total{model}`. Re-reporting a listed slug
+updates its reason, sample card, reporter and `last_seen` and keeps
+`first_seen`; a delisted slug that fails again is listed again. Every later
+`endpoint` run carries the list in `selection.blacklist`: the agent skips
+those models in every row walk and refuses a blacklisted channel default for
+the coder and reviewer seats. A pin beats the blacklist.
 
-An operator can blacklist a model by hand through
-`POST /api/admin/model-blacklist` (`{"slug", "reason"?}`) or by
-right-clicking it on the admin model-selection page. A manual add writes
-the same row an agent report does but never overwrites one, so an agent's
-reason and sample card survive a manual add for a slug that is already
-listed (the response says `created: false`). The reason defaults to
-"blacklisted by operator", the reporter is the admin's username in multi
-mode and "operator" in none mode, and the slug is not checked against the
-catalog, so a model that is not a candidate today is still excluded the
-day it becomes one. Manual adds do not increment the blacklists counter,
-which counts agent reports only.
+An operator blacklists a model by hand with **+ Blacklist a model** on the
+[Model selection page](web-ui.md#model-selection), which picks from the
+gateway's model list and writes at once, or with
+`POST /api/admin/model-blacklist` (`{"slug", "reason"?}`). A manual add
+writes the same record an agent report does but never overwrites one, so a
+listed slug keeps its reason and sample card (the response says
+`created: false`). The reason defaults to "blacklisted by operator", the
+reason every page add gets; the reporter is the admin's username in `multi`
+mode and "operator" in `none` mode. The route does not check the slug against
+the list, so a model the gateway does not serve yet is skipped the day it
+appears. Manual adds do not increment the counter, which counts agent reports
+only. No MCP tool delists: an operator delists with **Delist** in the
+Model selection page's blacklist panel, which asks for confirmation, or with
+`DELETE /api/admin/model-blacklist/{slug...}`. The blacklist routes are
+admin-gated in `multi` mode and open in `none` mode.
 
-No MCP tool removes an entry - agents cannot delist. Operators delist via
-`DELETE /api/admin/model-blacklist/{slug}` or the delist button on the admin
-model-selection page; a card pin also beats the blacklist for one card,
-provided the slug is still a candidate. Re-reporting an already-blacklisted
-slug is an upsert: reason, sample card, reporter, and `last_seen` update,
-`first_seen` is preserved, and nothing is duplicated - including a slug that
-was delisted and fails again.
+A blacklisted model stays in any row that holds it and is skipped at run
+time, while a new endpoint row entry cannot be one. The pickers flag
+blacklisted models (`GET /api/models` with `blacklisted` and
+`blacklist_reason`, `GET /api/chats/models` with `blacklisted`), and a card
+pin may still name one.
 
-The model pickers in the UI carry the flag too: `GET /api/models` and
-`GET /api/chats/models` mark blacklisted entries, and every picker surfaces
-the marker at pick time - a "blacklisted" chip next to the combobox input and
-on the flagged entry in its dropdown, on favorites chips, and in the option
-text of plain dropdowns (where the text also states the meaning, since a
-native `<option>` cannot host a tooltip). Selection stays enabled either way -
-the marker is what makes a pin an informed override rather than an accident.
+## Costs
+
+CM keeps no price table. Metered usage with a gateway-reported cost keeps
+that cost; without one, CM prices the tokens from the gateway's published
+price (see [Prices](#prices)); with neither, the usage is stored unpriced,
+reads "no price" and stays out of the card's cost total. A Claude Code run
+reports Claude Code's own figure, shown as API-equivalent and not billed; CM
+never prices it. The agent caps a Sentinel run kind with the prices in
+`selection.models` when the gateway reports no cost. The full rules are in
+[cost tracking](running-cards.md#cost-tracking) and
+[Claude Code cost](remote-execution.md#cost).
 
 ## Observability
 
-- `GET /api/admin/model-blacklist` - every blacklisted model with reason,
-  sample card, reporter, and timestamps;
-  `POST /api/admin/model-blacklist` blacklists one model by hand
-  (`{"slug", "reason"?}`; a listed slug is left untouched;
-  `422 VALIDATION_ERROR` on a blank or malformed slug);
-  `DELETE /api/admin/model-blacklist/{slug}` delists one model (`404
-  MODEL_NOT_BLACKLISTED` when it is not listed). All three are admin-gated
-  in multi mode and open in none mode.
-- The admin UI's model-selection page (`/admin/model-selection`) is the
-  ladders page: the catalog's data-source strip, the price × quality chart
-  with both ladders, and the pick preview, with the blacklist panel below
-  (per-row delist). Right-clicking a model on the chart or in the preview
-  blacklists or delists it, except a Claude Code point struck only by an
-  entry stored under its gateway slug, which only the table delists.
-- Metrics: `contextmatrix_model_blacklists_total{model}`. There are no
-  catalog metrics (no refresh counter or candidate gauge); catalog health
-  surfaces in logs.
+- **REST.** `GET /api/admin/model-rows` and
+  `GET /api/projects/{project}/model-rows` return the rows with the channel
+  defaults; `GET /api/models?channel=...` returns a channel's list and whether
+  it loaded; `GET /api/admin/model-blacklist` returns every blacklisted model
+  with its reason, sample card, reporter and timestamps (see the
+  [API reference](api-reference.md#get-apiadminmodel-rows)).
+- **CM logs.** At startup `model catalog builder initialized` names the list
+  source in `mode`: `openrouter-catalog-only`, `endpoint-pricing-only`, or,
+  with an Artificial Analysis key, `aa+candidates (openrouter)` or
+  `aa+candidates (openai)`. Each failed refresh logs
+  `model catalog refresh failed; using last-good and backing off`. A run logs
+  `failed to load the model list; the run carries no models`,
+  `unreadable model row; the role runs the channel default` and
+  `failed to read model blacklist; proceeding without it` when they apply.
+  The sweep logs each project whose rows it drops.
+- **Metrics.** `contextmatrix_model_blacklists_total{model}` counts agent
+  reports. `contextmatrix_report_usage_unknown_model_total{model}` and
+  `contextmatrix_chat_usage_unknown_model_total{model}` count usage with no
+  gateway cost and no price, the tripwire for a gateway that changes its
+  pricing. There are no list metrics; list health shows in the logs.
+- **Agent side.** `model_selected` and `sizing_escalation` on the run
+  transcript, the `selector: pick` log line, and card-log lines for every
+  coder and fix-coder pick (naming its coder row entry), pin note, subtask
+  position move, repeated seat, broken reviewer preference, re-selection and
+  `no_model` park.
 
 ## Configuration reference
 
-`config.yaml.example` is the canonical reference for shapes, comments, and env
-overrides; this table maps the knobs to their effect on selection.
+`config.yaml.example` documents every key with its env override.
 
-| Key                                  | Default              | Effect                                                                  |
-| ------------------------------------ | -------------------- | ----------------------------------------------------------------------- |
-| `backends.agent.aa_api_key`          | unset                | Enables the candidate catalog; without it, no auto-selection at all     |
-| `backends.agent.default_model`       | unset                | Orchestrator model for the run; card pins override. The selector's empty-pool fallback: trigger `default_model` when set, else agent serve default, else compiled-in `deepseek/deepseek-v4-flash` |
-| `backends.agent.model_allowlist`     | built-in vendor list | Replaces the trusted-creator list; screens the OpenRouter catalog and the `openai` leg's automatic matches |
-| `backends.agent.model_priors`        | none                 | Verbatim 0..1 priors for slugs AA does not rate; bypasses the join and the allowlist (`openai` leg only) |
-| `backends.agent.favorites`           | none                 | Per-tier preferred models, optionally per role                          |
-| `backends.agent.catalog_quality_floor` | 0.50               | Minimum quality prior on at least one role to keep a model as a selection candidate; applies to both catalog legs. Env `CONTEXTMATRIX_BACKEND_AGENT_CATALOG_QUALITY_FLOOR` |
-| `favorites` in a project `.board.yaml` | none               | Per-project override; replaces the global entry per tier; hand-edited only (see the [data model](data-model.md#project-board-config-format)) |
-| `llm_endpoint.type`                  | `openrouter`         | Selects the catalog leg and the wire dialect                            |
-| `llm_endpoint.reasoning_effort`      | unset                | The reasoning effort the gateway pins for its OpenAI models (`openai` leg only); the join prefers the AA row carrying it for OpenAI families and ignores it for other creators. Env `CONTEXTMATRIX_LLM_ENDPOINT_REASONING_EFFORT` |
-| `claude_code.oauth_token`            | unset                | With `backends.agent.aa_api_key` set, adds the [Claude Code catalog](#the-claude-code-catalog), which `claude_code` triggers carry instead of the served one |
-| `claude_code.default_model`          | `claude-sonnet-5-5`  | An alias or a canonical Claude Code ID; the `model` of a `claude_code` trigger when `backends.agent.default_model` maps to no Claude Code alias or ID |
-| Price headroom (admin page, stored in `ops.db`) | 1.5        | Width of the price band; edited on the Model selection admin page with the ladders; travels as `selection.price_headroom` |
-| Tier ladders (admin page, stored in `ops.db`) | built-in ladder (0.50 / 0.76 / 0.82 / 0.90) for both roles | Per-role quality bars; edited on the Model selection admin page, never in a config file; travel as `selection.tier_bars` |
+| Key                                                               | Default               | Effect                                                                                                                                                                                                  |
+| ----------------------------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `llm_endpoint.type`                                               | unset                 | `openai` lists the models of `llm_endpoint.base_url` with `llm_endpoint.api_key`; `openrouter` or unset lists OpenRouter's (see [The endpoint list](#the-endpoint-list)); any other value stops startup |
+| `backends.agent.default_model`                                    | unset                 | The `endpoint` channel default, sent as `model`; unset sends an empty `model` and the agent uses its own default                                                                                        |
+| `claude_code.backends`                                            | `[]`                  | With `agent` listed, card runs use the `claude_code` channel while the LLM channel is `claude_code` (see [Resolution](#resolution)); `claude_code.oauth_token` is then required                         |
+| `claude_code.default_model`                                       | `claude-sonnet-5-5`   | The `claude_code` channel default, sent as `model`: an alias or a canonical Claude Code ID, checked by form at startup; listed in the Claude Code pickers                                               |
+| `claude_code.effort`                                              | unset                 | Claude Code's `--effort` for every start; a `claude_code` row's `effort` overrides it for that role                                                                                                     |
+| `backends.chat.default_model`, `backends.architect.default_model` | required when enabled | The model a new chat or blueprint on `endpoint` starts on when it names none; rows do not apply to sessions                                                                                             |
 
-**Not configurable** (compile-time constants): the 6-hour catalog TTL and
-60-second failure cooldown, the AA pagination cap and fetch budget, the API
-endpoints, and the equal prompt+completion price weighting.
+These keys are still accepted but steer no run: no trigger carries them, and
+the model lists and the pin and row checks ignore them. What still reads
+each:
+
+| Key                                    | What still reads it                                                                                                                                                     |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `backends.agent.aa_api_key`            | With an agent backend, every list refresh also fetches the Artificial Analysis catalog (below)                                                                          |
+| `backends.agent.model_allowlist`       | Only the unused candidate set and an unused vendor screen                                                                                                               |
+| `backends.agent.model_priors`          | On the `openai` leg with an Artificial Analysis key, only the unused candidate set                                                                                      |
+| `backends.agent.catalog_quality_floor` | Validated at startup (in `[0, 1)`), logged on the startup line, applied to the unused candidate set                                                                     |
+| `backends.agent.favorites`             | Each tier's bare list reaches `GET /api/app/config` as `favorites`, which the card pin and chat pickers offer as chips; runs never carry them                           |
+| `favorites` in a project `.board.yaml` | Parsed, and merged on a shared board; nothing else reads it                                                                                                             |
+| `llm_endpoint.reasoning_effort`        | Validated at startup, an error unless `llm_endpoint.type` is `openai`; there, with an Artificial Analysis key, it picks the rows the unused candidate set is rated from |
+
+With `backends.agent.aa_api_key` set and an agent backend:
+
+- Each refresh builds a rated candidate set that nothing reads.
+- An Artificial Analysis failure fails the refresh: the gateway list still
+  loads, and the refresh repeats every 60 seconds while it keeps failing.
+- With `claude_code.oauth_token` also set, a Claude Code ID that Artificial
+  Analysis lists can take its window from the OpenRouter list.
+- On the `openai` leg each refresh logs one line per tool-capable served
+  model it rated or could not rate.
 
 ## Failure modes
 
-| Symptom                                        | Cause                                                                 | Behavior                                                                          |
-| ---------------------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Every phase runs on a default model            | No `aa_api_key` (no `selection` block at all) or an empty candidate set (block present, zero candidates) | The agent cannot auto-select; orchestrator phases use the trigger `default_model`, selector picks resolve with three-tier precedence (trigger `default_model`, agent serve default, compiled-in default) |
-| Candidates gone after a restart during an AA outage | The cache is in-memory only - a restart loses the last-good catalog | While CM stays up, a failed refresh keeps serving the last-good catalog (60s retry cooldown); after a restart, candidates return on the first successful refresh |
-| A pinned model is ignored                      | The pin is not in the candidate list (below floor, an endpoint model no AA family matches, or no catalog) | All resolution paths warn on the card and fall back: orchestrator resolution on each call, coder and reviewer picks once per run per pin type. CM validates pins against the wider served set, so the write was accepted |
-| A favorite is never picked                     | Blacklisted, below the tier bar, not a candidate (outside the allowlist), or its tier entry was replaced wholesale by a project override | Favorites are preferences, not overrides; check `selection.blacklist` and the bar |
-| Endpoint models served but never selected      | No AA family matches the id or its aliases, the family has no scored row, the creator is outside the allowlist, below floor, or the gateway reports the model cannot use tools and a model_priors entry names it | One WARN per excluded model at refresh time, naming the slug, the reason, and the keys tried or the family's rows; for the no-tools exclusion remove or correct the `model_priors` entry, for the other reasons add a `model_priors` entry as the workaround and report the keys |
-| A preview price is marked *list*               | The gateway publishes no price for that model; the candidate carries the AA list price | Expected on an `openai` gateway without a pricing block; the model's usage without a gateway-reported cost is stored unpriced |
-| Every OpenAI model on an `openai` gateway rates too high or too low | The gateway pins one reasoning effort and serves bare ids, so the join scores from the family base row | Set `llm_endpoint.reasoning_effort` to the pinned effort; the point tooltip then names the effort row. Other creators' models are unaffected by the setting |
-| A model keeps disappearing from selection      | It was reported incapable and blacklisted                             | Check the admin model-selection page; delist it there, or pin it for one card      |
-| A saved ladder has no effect on picks          | The agent predates protocol v0.19 and ignores `tier_bars`             | Upgrade the agent; until then it runs its built-in ladder                         |
-| `503 catalog not available yet` on the ladders page | No `aa_api_key`, or the first catalog refresh has not completed  | The ladders still load and save; candidates and preview appear after the first refresh |
-| Priors dropped across the board overnight      | A new frontier model topped the AA leaderboard                        | Priors are normalized to the current best; expected drift                          |
-| A newly served model is missing                | Catalog is cached                                                     | Up to 6h staleness; restart CM to force a refresh                                  |
+| Symptom                                                        | Cause                                                                                                                                                                                                                                                                                             | What happens                                                                                                                                                                                                                                                                                                                                        |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every role runs the channel default                            | No row is set for the run's channel, or a stored row cannot be read (logged at error level)                                                                                                                                                                                                       | A role without a row runs its pin, else the channel default. An unreadable row also makes every model-rows route that reads its scope answer `500` until the record in `ops.db` is repaired                                                                                                                                                         |
+| A run is refused: `422` "model selection is too large to send" | The selection would not fit the agent's 131,072-byte environment string                                                                                                                                                                                                                           | Shorten the blacklist or the card's pins; `details` gives the size and the limit. A Sentinel run kind is not sent                                                                                                                                                                                                                                   |
+| The endpoint list is unavailable                               | No list source is configured, or no gateway fetch has succeeded since startup                                                                                                                                                                                                                     | `GET /api/models` answers `available: false`; no endpoint row entry can be added, while reorders and removals save; runs carry an empty `models`, so the agent treats every row entry as served; pins are checked only for length and new chats are not checked; usage without a gateway cost has no price. With a list source configured, the refresh retries every 60 seconds |
+| An unserved row entry runs                                     | The gateway's list loaded but serves none of the models the run can pick (its rows' entries, `model`, its pins), so `models` is empty, as when the list cannot be loaded                                                                                                                          | The agent treats every row entry as served. Put a served model in the row, or set `backends.agent.default_model` to one, so `models` is not empty                                                                                                                                                                                                   |
+| A row entry never runs                                         | It is blacklisted, the gateway does not serve it with tool support, it was found incapable in the run, or its window is too small for the work                                                                                                                                                    | The agent skips it and walks on; the row keeps it in place                                                                                                                                                                                                                                                                                          |
+| A card parks with `no_model`                                   | No entry of the role's row is usable and the channel default is barred (found incapable in the run, or blacklisted); or the card's `model_coder` pin applies and a fix round failed                                                                                                               | The card log says which seat refused. Add a usable model to the row or delist one; for the pin, change or clear it                                                                                                                                                                                                                                  |
+| A retry runs the same coder                                    | A one-entry row, the position already on the last entry, the channel default, or a `model_coder` pin                                                                                                                                                                                              | Add entries to the coder row. A pinned coder parks after one failed fix round                                                                                                                                                                                                                                                                       |
+| A pinned model is ignored                                      | The pin does not apply on the run's channel: on `endpoint` a non-empty `models` lacks it, or `models` is empty and it is a Claude Code form without a `/`; on `claude_code` it has no Claude Code form. Or the seat reads no pin: the mob discussion seats, the verify proposer and the run kinds | A pin that does not apply gets one card note per pin per run; a seat that reads no pin gets none. The seat walks its row. CM accepted the pin because it accepts an endpoint slug or a Claude Code form whatever the channel                                                                                                                        |
+| Usage reads "no price"                                         | The gateway reported no cost and publishes no price for the model                                                                                                                                                                                                                                 | The usage stays out of the cost total; `recalculate_costs` prices it once the gateway publishes a price                                                                                                                                                                                                                                             |
+| A Claude Code run fails on its model                           | Claude Code does not serve that alias or ID; CM checks the form only                                                                                                                                                                                                                              | Fix the row, the pin or `claude_code.default_model`                                                                                                                                                                                                                                                                                                 |
+| A newly served model is missing                                | The list is cached for 6 hours                                                                                                                                                                                                                                                                    | Wait for the next refresh, or restart CM                                                                                                                                                                                                                                                                                                            |
 
 ## See Also
 
-- [Remote execution](remote-execution.md#post-agent_urltrigger) - the trigger
-  payload around the `selection` block and the mob run mode.
-- [Running cards](running-cards.md) - the user-facing view of pins,
-  favorites and mob on a card.
+- [API reference](api-reference.md#get-apiadminmodel-rows) - the model-rows,
+  model-list and blacklist endpoints.
+- [Web UI](web-ui.md#model-selection) - the Model selection page, which edits
+  the global rows and the blacklist.
+- [Remote execution](remote-execution.md#post-agent_urltrigger) - the
+  trigger around the `selection` block, and
+  [Claude Code subscription mode](remote-execution.md#claude-code-subscription-mode).
+- [Running cards](running-cards.md) - pins, mob and cost on a card.
 - [Agent workflow](agent-workflow.md#model-allocation) - which phase runs
   which role.
-- [API reference](api-reference.md#get-apiadminselectorladders) - the admin
-  selector and model-blacklist endpoints.
-- [Data model](data-model.md#project-board-config-format) - project-level
-  `favorites` in `.board.yaml`.
+- [Sentinel](sentinel.md#run-kinds) - the run kinds and `stronger_coder`.
+- [Shared boards](shared-boards.md#model-rows) - rows stay on their instance.
 - [Configuration](configuration.md) and `config.yaml.example` - every key
-  above with full comments and env names.
-- The `contextmatrix-protocol` repository (`selection`) - the selection
-  algorithm's source; the `contextmatrix-agent` repository applies it
-  (`internal/registry`) and ships `serve.yaml.example`.
+  above with its env name.
+- The `contextmatrix-agent` repository: `docs/model-selection.md` (the walk
+  seat by seat) and `docs/orchestrator.md` (the position rules); the
+  `contextmatrix-protocol` repository's `selection` package holds the shared
+  Claude Code check.

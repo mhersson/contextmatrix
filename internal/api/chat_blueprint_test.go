@@ -444,9 +444,7 @@ func TestRouter_ChatModelsWiresArchitectDefaultAndPricing(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewServer(newTestRouter(RouterConfig{
 				ChatManager: mgr, ChatHub: chat.NewSSEHub(8), ArchitectBackendCfg: tt.archCfg,
-				ChatEndpointModels: func(context.Context) ([]EndpointModelView, error) {
-					return []EndpointModelView{{ID: "priced"}, {ID: "free"}}, nil
-				},
+				ModelLister: endpointList("priced", "free"), ModelListSource: "endpoint",
 				ChatModelPriced: func(m string) bool { return m == "priced" },
 			}))
 			t.Cleanup(server.Close)

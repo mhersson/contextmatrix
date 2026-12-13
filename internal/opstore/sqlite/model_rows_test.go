@@ -251,6 +251,66 @@ func TestModelRows_CorruptModelsIsAnError(t *testing.T) {
 	}
 }
 
+// The lenient read keeps the rows that decode and names each that does not,
+// in both scopes, for bad JSON and for an empty list.
+func TestReadableModelRows_SetsAsideUnreadableRows(t *testing.T) {
+	for _, project := range []string{"", "alpha"} {
+		for _, models := range []string{"not json", "[]"} {
+			t.Run(project+" "+models, func(t *testing.T) {
+				s := openTestStore(t)
+				ctx := t.Context()
+
+				good := modelrows.ChannelRows{
+					modelrows.RoleOrchestrator: modelRow("o/one"),
+					modelrows.RoleReviewer:     modelRow("r/one", "r/two"),
+				}
+				require.NoError(t, s.PutChannelModelRows(ctx, project, rowsEndpoint, good, "human:alice"))
+				require.NoError(t, s.PutChannelModelRows(ctx, "other", rowsEndpoint,
+					modelrows.ChannelRows{modelrows.RoleCoder: modelRow("x/other")}, "human:alice"))
+
+				_, err := s.db.ExecContext(ctx,
+					`INSERT INTO model_rows (project, channel, role, models, updated_at) VALUES (?, 'endpoint', 'coder', ?, 1)`,
+					project, models)
+				require.NoError(t, err)
+
+				scope, unreadable, err := s.ReadableModelRows(ctx, project)
+				require.NoError(t, err)
+				assert.Equal(t, modelrows.Scope{rowsEndpoint: good}, scope)
+				require.Len(t, unreadable, 1)
+				assert.Equal(t, rowsEndpoint, unreadable[0].Channel)
+				assert.Equal(t, modelrows.RoleCoder, unreadable[0].Role)
+				require.Error(t, unreadable[0].Err)
+
+				_, _, err = s.ModelRows(ctx, project)
+				require.Error(t, err, "the strict read still fails the scope")
+
+				other, unreadable, err := s.ReadableModelRows(ctx, "other")
+				require.NoError(t, err)
+				assert.Empty(t, unreadable, "another scope's bad row is not this scope's")
+				assert.Equal(t, modelrows.Scope{rowsEndpoint: {modelrows.RoleCoder: modelRow("x/other")}}, other)
+			})
+		}
+	}
+}
+
+func TestReadableModelRows_EmptyScope(t *testing.T) {
+	s := openTestStore(t)
+
+	scope, unreadable, err := s.ReadableModelRows(t.Context(), "alpha")
+	require.NoError(t, err)
+	require.NotNil(t, scope)
+	assert.Empty(t, scope)
+	assert.Empty(t, unreadable)
+}
+
+func TestReadableModelRows_QueryFailureFails(t *testing.T) {
+	s := openTestStore(t)
+	require.NoError(t, s.Close())
+
+	_, _, err := s.ReadableModelRows(t.Context(), "alpha")
+	require.Error(t, err)
+}
+
 // A put whose insert fails leaves every old row in place: the delete and the
 // inserts run in one transaction.
 func TestModelRows_PutsAreAtomic(t *testing.T) {

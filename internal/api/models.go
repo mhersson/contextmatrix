@@ -7,17 +7,20 @@ import (
 
 	"github.com/mhersson/contextmatrix-protocol/selection"
 
+	"github.com/mhersson/contextmatrix/internal/config"
 	"github.com/mhersson/contextmatrix/internal/ctxlog"
 	"github.com/mhersson/contextmatrix/internal/llmchannel"
 	"github.com/mhersson/contextmatrix/internal/modelcatalog"
 	"github.com/mhersson/contextmatrix/internal/opstore/sqlite"
 )
 
-// modelLister is the per-channel model list behind GET /api/models?channel.
-// Implemented by *modelcatalog.Builder, whose methods are nil-receiver safe.
+// modelLister is the per-channel model list behind GET /api/models, the chat
+// and blueprint pickers and a run's selection.models. Implemented by
+// *modelcatalog.Builder, whose methods are nil-receiver safe.
 type modelLister interface {
 	Models(ctx context.Context) ([]modelcatalog.Model, error)
 	ClaudeCodeModels(ctx context.Context, defaultModel string) []modelcatalog.Model
+	ContextWindow(ctx context.Context, name string) int
 }
 
 // blacklistEntriesReader reads the blacklist with reasons. Implemented by
@@ -26,31 +29,32 @@ type blacklistEntriesReader interface {
 	BlacklistEntries(ctx context.Context) ([]sqlite.BlacklistEntry, error)
 }
 
+// orNoCatalog returns l, or for a nil l a nil *modelcatalog.Builder, whose
+// methods answer as a deployment without a catalog.
+func orNoCatalog(l modelLister) modelLister {
+	if l == nil {
+		return (*modelcatalog.Builder)(nil)
+	}
+
+	return l
+}
+
 // modelCatalogHandlers serves GET /api/models - the pin-picker model source.
 // Pins are an agent-backend concern, so this list must be reachable in every
 // chat-mode combination (including config-mode or disabled chat), which is why
 // it is separate from GET /api/chats/models.
 type modelCatalogHandlers struct {
-	served func(context.Context) []ServedModelView
-	source string // "openrouter" or "endpoint"; "" when no catalog is wired
-	// blacklist, when non-nil, marks entries reported incapable by the
-	// agent backend (best-effort: a read failure serves the list without
-	// flags). nil omits the field entirely.
-	blacklist blacklistReader
-
-	// lister, entries and claudeCodeDefault serve the ?channel lists. A nil
+	// source labels the endpoint channel's list: "openrouter" or "endpoint";
+	// "" when no catalog is wired.
+	source string
+	// lister, entries and claudeCodeDefault serve the channel lists. A nil
 	// lister is a nil *modelcatalog.Builder.
 	lister            modelLister
 	entries           blacklistEntriesReader
 	claudeCodeDefault string
-}
-
-type modelCatalogEntry struct {
-	ID        string `json:"id"`
-	MaxTokens int64  `json:"max_tokens"`
-	// Blacklisted is true only for models in the opstore blacklist; omitempty
-	// keeps the key off the wire for every other model.
-	Blacklisted bool `json:"blacklisted,omitempty"`
+	// llmChannel picks the list served without ?channel: the agent's
+	// effective channel. nil serves the endpoint channel.
+	llmChannel LLMChannelResolver
 }
 
 // blacklistedSet does a best-effort blacklist read for the picker payloads.
@@ -124,42 +128,22 @@ func blacklistReasons(ctx context.Context, reader blacklistEntriesReader) map[st
 	return reasons
 }
 
+// listModels serves ?channel's list, or without it the list of the channel
+// the agent runs on.
 func (h *modelCatalogHandlers) listModels(w http.ResponseWriter, r *http.Request) {
-	if channel := r.URL.Query().Get("channel"); channel != "" {
-		h.listChannelModels(w, r, channel)
-
-		return
+	channel := r.URL.Query().Get("channel")
+	if channel == "" {
+		channel = string(llmchannel.ModeEndpoint)
+		if h.llmChannel != nil && h.llmChannel.Effective(config.BackendNameAgent) == llmchannel.ModeClaudeCode {
+			channel = string(llmchannel.ModeClaudeCode)
+		}
 	}
 
-	type response struct {
-		Source string              `json:"source"`
-		Models []modelCatalogEntry `json:"models"`
-	}
-
-	if h.served == nil {
-		writeJSON(w, http.StatusOK, response{Source: "none", Models: []modelCatalogEntry{}})
-
-		return
-	}
-
-	flagged := blacklistedSet(r.Context(), h.blacklist)
-
-	views := h.served(r.Context())
-	models := make([]modelCatalogEntry, len(views))
-
-	for i, v := range views {
-		models[i] = modelCatalogEntry{ID: v.ID, MaxTokens: int64(v.ContextWindow), Blacklisted: flagged[v.ID]}
-	}
-
-	writeJSON(w, http.StatusOK, response{Source: h.source, Models: models})
+	h.listChannelModels(w, r, channel)
 }
 
 func (h *modelCatalogHandlers) listChannelModels(w http.ResponseWriter, r *http.Request, channel string) {
-	lister := h.lister
-	if lister == nil {
-		lister = (*modelcatalog.Builder)(nil)
-	}
-
+	lister := orNoCatalog(h.lister)
 	ctx := r.Context()
 
 	switch llmchannel.Mode(channel) {

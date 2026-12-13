@@ -17,7 +17,7 @@ import (
 )
 
 func TestSentinelSettingsDefaultsWithoutRow(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 
 	set, at, by, err := st.SentinelSettings(context.Background())
 	require.NoError(t, err)
@@ -27,7 +27,7 @@ func TestSentinelSettingsDefaultsWithoutRow(t *testing.T) {
 }
 
 func TestPutSentinelSettingsRoundTrip(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 	want := state.Settings{Enabled: true, Healing: false, Friction: true, DailyCapUSD: 7.5, InvestigateCeilingUSD: 1.25, Headroom: 0.6, AnalyseCeilingUSD: 2}
 
@@ -76,7 +76,7 @@ func TestSwitchingSentinelOnDecidesEveryWaitingRun(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			st := openLadderStore(t)
+			st := openTestStore(t)
 			ctx := context.Background()
 
 			if tc.before != nil {
@@ -108,7 +108,7 @@ func TestSwitchingSentinelOnDecidesEveryWaitingRun(t *testing.T) {
 }
 
 func TestPutSentinelSettingsRejectsInvalid(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 	bad := state.DefaultSettings()
 	bad.Headroom = 0
@@ -122,7 +122,7 @@ func TestPutSentinelSettingsRejectsInvalid(t *testing.T) {
 }
 
 func TestSentinelSettingsTableHasEcosystemColumn(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	var dflt string
@@ -165,7 +165,7 @@ func TestSentinelSettingsTableHasEcosystemColumn(t *testing.T) {
 }
 
 func TestSubscriptionWindowsDropsSeenAt(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 	reset := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 
@@ -178,7 +178,7 @@ func TestSubscriptionWindowsDropsSeenAt(t *testing.T) {
 }
 
 func TestSentinelSettingsTableKeepsSchemaVersion(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 
 	var v int
 
@@ -192,7 +192,7 @@ func TestSentinelSettingsTableKeepsSchemaVersion(t *testing.T) {
 }
 
 func TestPutSentinelSettingsRoundTripsTheAnalyseFields(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 	want := state.DefaultSettings()
 	want.AnalyseEveryRun, want.AnalyseCeilingUSD = true, 3.5
@@ -228,7 +228,7 @@ func TestSwitchingAnalysesOnQueuesEveryWaitingRun(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			st := openLadderStore(t)
+			st := openTestStore(t)
 			ctx := context.Background()
 
 			if tc.before != nil {
@@ -251,7 +251,7 @@ func TestSwitchingAnalysesOnQueuesEveryWaitingRun(t *testing.T) {
 }
 
 func TestOpenCardRunResetsAnalysisQueued(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 	on := state.DefaultSettings()
 	on.Enabled, on.AnalyseEveryRun = true, true
@@ -319,7 +319,7 @@ func TestSentinelSettingsGrowAnalyseColumnsWithoutABump(t *testing.T) {
 }
 
 func TestSentinelSettingsKeepTheEcosystemSwitch(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 
 	for _, want := range []bool{true, false} {
@@ -335,7 +335,7 @@ func TestSentinelSettingsKeepTheEcosystemSwitch(t *testing.T) {
 }
 
 func TestTurningEcosystemOnStartsNothingFresh(t *testing.T) {
-	st := openLadderStore(t)
+	st := openTestStore(t)
 	ctx := context.Background()
 	set := state.DefaultSettings()
 	set.Enabled, set.Healing, set.Friction, set.AnalyseEveryRun = true, true, true, true

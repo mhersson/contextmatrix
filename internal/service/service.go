@@ -65,10 +65,10 @@ const (
 // indexes s.repos[0] unguarded, so a zero-value struct literal panics on the
 // first read or write that resolves a repo.
 type CardService struct {
-	store          storage.Store
-	bus            *events.Bus
-	catalogRate    func(model string) (ModelRate, bool)        // optional catalog price lookup; nil prices nothing
-	modelValidator func(ctx context.Context, slug string) bool // optional catalog-backed pin validation
+	store       storage.Store
+	bus         *events.Bus
+	catalogRate func(model string) (ModelRate, bool) // optional catalog price lookup; nil prices nothing
+	pinModels   ModelLister                          // the list endpoint pins are checked against; nil checks only the length cap
 
 	// repos are the boards repositories in config order; repoIndex maps a
 	// name to its bundle. Every git, queue, directory, flag, runner, lease

@@ -493,9 +493,8 @@ func main() {
 
 	service.StartModelRowSweeper(ctx, bus, boards.composite, opStore)
 
-	// Model catalog builder: constructed whenever there is a rate source. The
-	// AA+agent path also yields selection candidates (routerCfg.Catalog below);
-	// the endpoint-only path (chat-only deployments) yields pricing only.
+	// Model catalog builder: constructed whenever there is a rate source.
+	// Every path prices usage and lists the models a run's selection carries.
 	agentCfg, hasAgent := cfg.AgentBackend()
 
 	chatBackendCfg, chatBackendEnabled := cfg.ChatBackend()
@@ -542,35 +541,21 @@ func main() {
 	// Wire the catalog rate lookup into the service: every cost path
 	// (ReportUsage, RecalculateCosts, PriceTokens) prices through it. Without a
 	// catalog no model has a price.
-	var (
-		servedModelsFn      func(context.Context) []api.ServedModelView
-		validateChatModelFn func(context.Context, string) bool
-		servedModelsSource  string
-	)
+	var modelListSource string
 
 	if catalogBuilder != nil {
 		svc.SetCatalogRateLookup(catalogRateLookup(ctx, catalogBuilder))
 
-		svc.SetModelValidator(catalogBuilder.Validate)
-
-		routerServedModels := func(ctx context.Context) []api.ServedModelView {
-			served := catalogBuilder.Served(ctx)
-			views := make([]api.ServedModelView, len(served))
-
-			for i, m := range served {
-				views[i] = api.ServedModelView{ID: m.Slug, ContextWindow: m.ContextWindow}
-			}
-
-			return views
-		}
-
-		servedModelsFn = routerServedModels
-		validateChatModelFn = catalogBuilder.Validate
-		servedModelsSource = "openrouter"
-
+		modelListSource = "openrouter"
 		if cfg.LLMEndpoint.Type == config.LLMEndpointTypeOpenAI {
-			servedModelsSource = "endpoint"
+			modelListSource = "endpoint"
 		}
+	}
+
+	// Card pins are checked on every install that runs cards. A nil Builder
+	// is no list, which passes every endpoint pin.
+	if hasAgent {
+		svc.SetModelLister(catalogBuilder)
 	}
 
 	// Chat: manager + SSE hub + idle reaper + warm-idle grace timer. The chat
@@ -752,12 +737,6 @@ func main() {
 	// Create router with all API routes. MCP is registered on the inner mux
 	// so it shares the same middleware chain as every other route - no
 	// separate wrapping needed here.
-	// Build RouterConfig with fields that are always present. Catalog is set
-	// conditionally below to avoid boxing a nil *modelcatalog.Builder into the
-	// catalogProvider interface - a typed nil defeats the h.catalog != nil guard
-	// in runCard and causes a panic on the mutex lock (nil receiver dereference).
-	// Blacklist, BlacklistAdmin and SelectorAdmin (all opStore) are always
-	// non-nil so they are set unconditionally.
 	// chatBackendCfg is the dedicated "chat" backend entry (nil when absent
 	// or disabled), already fetched above for the catalog builder switch. Its
 	// key authenticates the chat service's task-skills pointer fetch.
@@ -792,13 +771,10 @@ func main() {
 		Blacklist:              opStore,
 		BlacklistAdmin:         opStore,
 		ModelRows:              opStore,
+		RunModelRows:           opStore,
 		ModelRowsConfig:        modelRowsConfig(cfg),
-		SelectorAdmin:          opStore,
-		ServedModels:           servedModelsFn,      // nil when catalogBuilder == nil
-		ServedModelsSource:     servedModelsSource,  // "" when catalogBuilder == nil
-		ValidateChatModel:      validateChatModelFn, // nil when catalogBuilder == nil
-		ClaudeCodeCatalog:      catalogBuilder,      // a nil builder is "no catalog"
-		ModelLister:            catalogBuilder,      // a nil builder is "no catalog"
+		ModelLister:            catalogBuilder,  // a nil builder is "no catalog"
+		ModelListSource:        modelListSource, // "" when catalogBuilder == nil
 		ModelBlacklistEntries:  opStore,
 		ClaudeCodeDefaultModel: cfg.ClaudeCode.DefaultModel,
 		ChatModelPriced:        modelPricedFor(architectPriceFor(svc)),
@@ -838,29 +814,8 @@ func main() {
 		routerCfg.JiraImport = jiraImporter
 	}
 
-	if catalogBuilder != nil && agentAA {
-		routerCfg.Catalog = catalogBuilder
-		routerCfg.SelectorCatalog = catalogBuilder
-		routerCfg.SelectorReasoningEffort = cfg.LLMEndpoint.ReasoningEffort
-	}
-
 	if authSvc != nil {
 		routerCfg.CredentialExists = authSvc.CredentialExists
-	}
-
-	if cfg.LLMEndpoint.Type == config.LLMEndpointTypeOpenAI {
-		// Serve the picker from the Builder's cached catalog - the same
-		// /models fetch already shared by Rate and Candidates.
-		routerCfg.ChatEndpointModels = func(ctx context.Context) ([]api.EndpointModelView, error) {
-			eps := catalogBuilder.EndpointModels(ctx)
-			out := make([]api.EndpointModelView, len(eps))
-
-			for i, e := range eps {
-				out[i] = api.EndpointModelView{ID: e.ID, Label: e.Label, MaxTokens: e.MaxTokens}
-			}
-
-			return out, nil
-		}
 	}
 
 	mux := api.NewRouter(routerCfg)

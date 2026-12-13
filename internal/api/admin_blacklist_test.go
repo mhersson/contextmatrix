@@ -6,17 +6,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/mhersson/contextmatrix/internal/auth"
-	"github.com/mhersson/contextmatrix/internal/authstore"
 	"github.com/mhersson/contextmatrix/internal/opstore/sqlite"
 )
 
@@ -99,36 +95,7 @@ func deleteWithCSRF(t *testing.T, url string, cookie *http.Cookie) *http.Request
 func newBlacklistAdminServer(t *testing.T, store blacklistAdminStore, multiMode bool) *httptest.Server {
 	t.Helper()
 
-	cfg := RouterConfig{BlacklistAdmin: store}
-
-	if multiMode {
-		st, err := authstore.Open(filepath.Join(t.TempDir(), "auth.db"))
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = st.Close() })
-
-		svc := auth.NewService(st, time.Hour)
-
-		seed := func(username, password string, isAdmin bool) {
-			u, err := st.CreateUser(t.Context(), username, username, isAdmin, time.Now())
-			require.NoError(t, err)
-
-			hash, err := auth.HashPassword(password)
-			require.NoError(t, err)
-			require.NoError(t, st.SetPasswordHash(t.Context(), u.ID, hash, time.Now()))
-		}
-
-		seed("root", "root password1", true)
-		seed("bob", "bob password1", false)
-
-		cfg.AuthService = svc
-		cfg.AuthMode = "multi"
-	}
-
-	router := newTestRouter(cfg)
-	server := httptest.NewServer(router)
-	t.Cleanup(server.Close)
-
-	return server
+	return newAdminTestServer(t, RouterConfig{BlacklistAdmin: store}, multiMode)
 }
 
 func TestAdminModelBlacklist_NoneMode(t *testing.T) {

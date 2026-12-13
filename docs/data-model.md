@@ -609,10 +609,8 @@ names, empty URLs and more than one `Primary`.
 selector, keyed by complexity tier. Each `TierFavorites` is a bare list of
 model slugs (every role) or a `{coder: [...], reviewer: [...]}` map; the
 `favorites:` example under `backends.agent` in `config.yaml.example` shows
-the same shape. `mergeFavorites` (`internal/api/backend_run.go`) combines the
-global `backends.agent.favorites` with the project's at trigger time, project
-entries winning per tier. `json:"-"`: no REST path writes it; hand-edit
-`.board.yaml`. See [model selection](model-selection.md#the-decision-order).
+the same shape. Card triggers do not carry favorites. `json:"-"`: no REST path
+writes it; hand-edit `.board.yaml`. See [model selection](model-selection.md#configuration-reference).
 
 **Immutable fields**: `id`, `project`, `created`, `source`.
 
@@ -720,14 +718,11 @@ not a project default.
 
 ### `max_capability` (optional, bool)
 
-Tells the agent backend to ignore cost when auto-selecting models: the most
-capable candidate in the card's tier wins and favorites are bypassed. Copied
-into the trigger payload (`TriggerPayload.MaxCapability`) in
-`internal/api/backend_launch.go`; the selection behaviour lives in the agent
-repository. In the UI the "Maximum capability" checkbox appears only while
+Stored and shown on the card; card triggers do not carry it, so it does not
+steer a run. In the UI the "Maximum capability" checkbox appears only while
 automatic model selection is on, and re-enabling automatic selection clears
-pins but not this flag. See
-[model selection](model-selection.md#the-decision-order).
+pins but not this flag. What steers a run is in
+[model selection](model-selection.md#resolution).
 
 ### `autonomous` (optional, bool)
 
@@ -1195,7 +1190,8 @@ instance).
 ## Server-side field-length limits
 
 Enforced in the service layer; violations are 422 `VALIDATION_ERROR` with
-`field` set. Constants live in `internal/service/service.go`.
+`field` set. Constants live in `internal/service/service.go` unless the row
+names a package.
 
 | Field                     | Limit      | Constant                                                   |
 | ------------------------- | ---------- | ---------------------------------------------------------- |
@@ -1208,6 +1204,7 @@ Enforced in the service layer; violations are 422 `VALIDATION_ERROR` with
 | `assignee`                | 64 chars   | `maxAssigneeLen`                                           |
 | `activity_log[].message`  | 2000 chars | `maxLogMessage`                                            |
 | `activity_log[].action`   | 200 chars  | `maxLogAction`                                             |
+| model pins (`model_orchestrator`, `model_coder`, `model_reviewer`) | 256 bytes | `modelrows.MaxEntryBytes`; checked only when a pin changes |
 
 Activity entries past the per-card cap of 50 (`MaxActivityLogEntries`) are
 dropped oldest-first on append, not rejected.

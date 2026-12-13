@@ -146,7 +146,6 @@ Sent when a human clicks Run Auto or Run HITL on a `todo` card, calls the
   "worker_image": "ghcr.io/example-org/cm-worker:2026-07-01",
   "interactive": false,
   "model": "deepseek/deepseek-v4-flash",
-  "max_capability": true,
   "mob": {
     "participants": 3,
     "phases": ["plan", "review"],
@@ -158,7 +157,15 @@ Sent when a human clicks Run Auto or Run HITL on a `todo` card, calls the
     "guests": [{ "name": "laptop", "url": "http://192.168.1.50:8484", "token": "bearer-secret" }]
   },
   "task_skills": ["go-development", "documentation"],
-  "selection": { "candidates": [], "favorites": [], "blacklist": [] },
+  "selection": {
+    "rows": { "coder": { "models": ["z-ai/glm-5.2", "moonshotai/kimi-k3"] } },
+    "models": [
+      { "slug": "deepseek/deepseek-v4-flash", "context_window": 1000000, "prompt_price_per_tok": 1.4e-7, "completion_price_per_tok": 2.8e-7 },
+      { "slug": "moonshotai/kimi-k3", "context_window": 262144 },
+      { "slug": "z-ai/glm-5.2", "context_window": 202752, "prompt_price_per_tok": 6e-7, "completion_price_per_tok": 2.2e-6 }
+    ],
+    "blacklist": ["vendor/incapable-model"]
+  },
   "verify": { "command": "make test", "timeout_seconds": 600, "env": ["JAVA_HOME"] },
   "poc": true,
   "git_token": "ghs_...",
@@ -175,11 +182,10 @@ Sent when a human clicks Run Auto or Run HITL on a `todo` card, calls the
 | `base_branch_from`     | Source of that branch: the playbook's `base_branch`, empty for the repo default.                                                                                                                                                                                                                                           |
 | `worker_image`         | The project's `remote_execution.worker_image`; omitted when unset, and the backend uses its own `base_image`. This is the language-toolchain seam for card runs. See [Worker image split](#worker-image-split).                                                                                                             |
 | `interactive`          | `true` for Run HITL. Forced `false` for autonomous cards server-side, whatever the client sent.                                                                                                                                                                                                                             |
-| `model`                | `backends.agent.default_model`; empty when unset, and the agent resolves its own default. In `claude_code` mode it is mapped to a Claude Code alias or ID by form alone, else `claude_code.default_model`, so it is always set. Per-card pins are applied agent-side.                                                                                                                                                                                                                |
-| `max_capability`       | Mirrors the card flag; present only when `true`. The agent honors it for every automatic pick (see [model selection](model-selection.md#the-decision-order)).                                                                                                                                                              |
+| `model`                | The channel default. On `endpoint`, `backends.agent.default_model` as configured, empty when unset (the agent then resolves its own default). On `claude_code`, `claude_code.default_model` as configured, an alias or a Claude Code model ID. A role with no row and no card pin runs it; card pins are applied agent-side. |
 | `mob`                  | Present only when `mob_participants >= 2`. See [Mob sessions](#mob-sessions) for the assembly rules.                                                                                                                                                                                                                       |
 | `task_skills`          | `card.skills > project.default_skills > nil`. See [Task skills](#task-skills).                                                                                                                                                                                                                                             |
-| `selection`            | `protocol.SelectionContext`: cached catalog `candidates`, global `favorites` with project entries replacing them per tier, the `blacklist` from `ops.db`, and the per-role `tier_bars` stored through `PUT /api/admin/selector/ladders` (absent when none is saved). Present only when the agent entry has `aa_api_key`. In `claude_code` mode the candidates are the Claude Code catalog and the favorites and blacklist are mapped onto it. See [model selection](model-selection.md#what-the-trigger-carries). |
+| `selection`            | `protocol.SelectionContext`, always present, for the run's channel only: `claude_code` when `llm_endpoint.type` is `claude_code`, else `endpoint`. `rows`: per role (`orchestrator`, `coder`, `reviewer`) the project's [model row](api-reference.md#get-apiprojectsprojectmodel-rows) on that channel, else the global row, else the role is left out; `{}` when no role has a row. Rows go as stored, with blacklisted or unserved entries in place; `effort` appears on a `claude_code` row that sets one. A stored row CM cannot read leaves its role out, as if it had no row, and so does a scope CM cannot read; each is logged at error level and the run proceeds. `models`: one entry per distinct model among the rows' entries, `model` and the card's three pins, sorted by slug, never the gateway's whole list. On `endpoint` they come from the gateway's tool-capable list with its context window and, where the gateway publishes one, its per-token price; a model the list does not hold is left out, a served blacklisted one is listed, and `models` is empty when the list cannot be loaded. On `claude_code` each alias, and each model with a Claude Code form, is listed under its alias or Claude Code ID (a pin `anthropic/claude-opus-5.5` as `claude-opus-5-5`), with the catalog's context window, else 1,000,000 tokens, and no price; any other model is left out. `blacklist`: on `endpoint` only, every `model_blacklist` slug as stored; a failed read sends none and is logged. The agent hands the block to its container as one environment string, `CMX_SELECTION=` and the JSON, which Linux caps at 131,072 bytes with its terminating NUL; CM refuses a run whose block would not fit: the run endpoint answers `422 VALIDATION_ERROR` (the size and the limit in `details`) before the card is queued, and a Sentinel run kind is not sent. |
 | `verify`               | The card's `verify` merged over the project's field by field; omitted when nothing resolves, and the agent falls back to its own detection. The agent runs `command` via `bash -c` with `pipefail`, bounded by `timeout_seconds`, passing the named `env` variables through by name.                                       |
 | `poc`                  | The project's `poc` flag, read at every launch; present only when `true`. See [POC projects](running-cards.md#poc-projects).                                                                                                                                                                                               |
 | `git_token`            | Minted from the project's `github_credential` binding, or the instance `github.*` credential when unbound. A broken binding, or a token that cannot be minted for the project repo (the App is not installed on it, or `repo` is not an owner/repo remote), rejects the run with `409` before any webhook is sent, reverts `worker_status` to `failed`, and appends a `run-rejected` activity entry. The agent fails closed without a token.               |
@@ -774,7 +780,7 @@ counts as human.
 | `HUMAN_ONLY_FIELD`    | 403       | `X-Agent-ID` was a non-human agent.                                           |
 | `AGENT_MISMATCH`      | 403       | The card's worker belongs to another instance (shared boards).                |
 | `CONTENT_TOO_LARGE`   | 413       | Message body exceeds 8192 bytes.                                              |
-| `VALIDATION_ERROR`    | 422 / 409 | Empty message `content` (422), or an unresolvable project credential (409).   |
+| `VALIDATION_ERROR`    | 422 / 409 | Empty message `content` or a model selection too large to send (422), or an unresolvable project credential (409). |
 | `BAD_REQUEST`         | 400       | Malformed JSON body.                                                          |
 
 ### Backend response format
@@ -1032,13 +1038,15 @@ in the log; the saved value is kept.
 ### What a start carries
 
 A `claude_code` start of a backend in `claude_code.backends` carries the
-token in `llm_endpoint`, with no `base_url` or `api_key`, maps its model to a
-Claude Code alias or ID by form alone, and on `/trigger` takes its
-`selection` from the Claude Code catalog. The
+token in `llm_endpoint`, with no `base_url` or `api_key`. A `/trigger` or
+model run kind sends `claude_code.default_model` as `model` and the
+`claude_code` rows in `selection`, with `selection.models` keyed by Claude
+Code alias or ID and no blacklist; any other start maps its model to a Claude
+Code alias or ID by form alone. The
 [`/trigger`](#post-agent_urltrigger) and
 [`/chat/start`](#post-chat_urlchatstart) field tables give each field;
-[model selection](model-selection.md#the-claude-code-catalog) describes the
-catalog.
+[model selection](model-selection.md#claude-code-models) describes the
+Claude Code model list.
 
 ### Sticky runs
 
@@ -1324,10 +1332,10 @@ name, a leftover `runner` entry, or an unknown per-entry key fails startup.
 | `backends.<name>.enabled`              | agent, chat, architect | `true`      | `false` keeps the block as an inert placeholder and skips its validation.                                                                |
 | `backends.<name>.default_model`        | agent, chat, architect | unset       | Optional on `agent` (empty `model` in the trigger); required on an enabled `chat` or `architect` entry.                                  |
 | `backends.agent.reconcile_interval`    | agent                  | `60s`       | Backstop sweep tick; `"0s"` disables. Rejected on the `chat` and `architect` entries.                                                    |
-| `backends.agent.aa_api_key`            | agent                  | unset       | Enables the selection catalog. See [model selection](model-selection.md).                                                                |
-| `backends.agent.model_allowlist`       | agent                  | built-in    | Trusted vendor prefixes; screens the OpenRouter catalog and the openai leg's automatic AA matches.                                       |
+| `backends.agent.aa_api_key`            | agent                  | unset       | Enables the AA-rated candidate catalog. Card triggers do not depend on it. See [model selection](model-selection.md).                    |
+| `backends.agent.model_allowlist`       | agent                  | built-in    | Trusted vendor prefixes; screens only the unused candidate set and an unused vendor screen. See [model selection](model-selection.md#configuration-reference). |
 | `backends.agent.catalog_quality_floor` | agent                  | `0` (0.50)  | Must be in `[0, 1)`; `0` means the Builder's 0.50 default.                                                                               |
-| `backends.agent.favorites`             | agent                  | none        | Per-tier preferred models, optionally per role.                                                                                          |
+| `backends.agent.favorites`             | agent                  | none        | Per-tier preferred models, optionally per role. Card triggers do not carry them.                                                         |
 | `backends.agent.model_priors`          | agent                  | none        | Verbatim priors for endpoint slugs AA does not rate (`openai` leg).                                                                      |
 | `mcp_api_key`                          | global                 | unset       | Forwarded to workers so they can reach CM's MCP endpoint.                                                                                |
 | `llm_endpoint.{type,base_url,api_key}` | global                 | unset       | Forwarded on every trigger and chat start on the endpoint side of the LLM channel whenever `type` is set.                                |
@@ -1411,8 +1419,8 @@ work. The drain window and force-cleanup behavior are backend-internal.
 
 - [Running cards](running-cards.md) - the user-facing view: Run Auto and Run
   HITL, guardrails, mob, PR gates, verify, status badges.
-- [Model selection](model-selection.md) - the candidate catalog, tier bars,
-  and the favorites / blacklist inputs behind the `selection` payload.
+- [Model selection](model-selection.md) - the model rows, the model list and
+  the blacklist behind the `selection` payload.
 - [API reference](api-reference.md#worker--backend-endpoints) - the REST
   surface the web UI calls, plus the chat endpoints.
 - [Architecture](architecture.md) - component responsibilities and the full

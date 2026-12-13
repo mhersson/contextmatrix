@@ -36,27 +36,13 @@ const (
 	ErrCodeBackendNotFound = "BACKEND_NOT_FOUND"
 )
 
-// catalogProvider supplies the current auto-selectable model candidates.
-// Implemented by modelcatalog.Builder; the interface lives here so the api
-// package does not import modelcatalog.
-type catalogProvider interface {
-	Candidates(ctx context.Context) []protocol.CandidateModel
-	ClaudeCodeCandidates(ctx context.Context) []protocol.CandidateModel
-}
-
 // LLMChannelResolver is the slice of the LLM channel holder that card
-// triggers use. Implemented by *llmchannel.Holder.
+// triggers, the chat handlers and GET /api/models use. Implemented by
+// *llmchannel.Holder.
 type LLMChannelResolver interface {
 	Effective(kind llmchannel.Kind) llmchannel.Mode
 	EndpointFor(kind llmchannel.Kind, recorded llmchannel.Mode) (*protocol.LLMEndpoint, llmchannel.Mode)
 	ResolveModel(mode llmchannel.Mode, model, endpointDefault string) string
-}
-
-// ClaudeCodeCatalog is the Claude Code catalog the chat handlers read.
-// Implemented by *modelcatalog.Builder; a nil receiver is "no catalog".
-type ClaudeCodeCatalog interface {
-	ClaudeCodeCandidates(ctx context.Context) []protocol.CandidateModel
-	ContextWindow(ctx context.Context, name string) int
 }
 
 // CardRunRecorder stores each card run's start facts, reported status and human stop.
@@ -67,9 +53,9 @@ type CardRunRecorder interface {
 	MarkHumanStop(ctx context.Context, project, cardID string) error
 }
 
-// blacklistReader returns the set of OpenRouter slugs that must never be
-// auto-selected. Implemented by opstore/sqlite.Store; lives here for the same
-// reason as catalogProvider.
+// blacklistReader reads the endpoint model blacklist: the agent skips these
+// slugs in its row walks, though a pin still runs one. Implemented by
+// opstore/sqlite.Store.
 type blacklistReader interface {
 	BlacklistedSlugs(ctx context.Context) ([]string, error)
 }
@@ -95,17 +81,16 @@ type backendHandlers struct {
 	taskSkillsDir          string
 	taskSkillsGitRemoteURL string
 
-	// catalog and blacklist supply model-selection inputs for agent-backend
-	// triggers. Both are nil when no model catalog is configured; runCard
-	// guards on catalog != nil before attaching Selection.
-	catalog   catalogProvider
+	// models, modelRows and blacklist supply a run's selection: the model
+	// list, the stored rows and the endpoint blacklist. A nil models is no
+	// list, a nil modelRows no rows, a nil blacklist an empty one.
+	models    modelLister
+	modelRows modelRowsReader
 	blacklist blacklistReader
 
-	// selector supplies the stored per-role tier ladders and the price
-	// headroom for the payload's SelectionContext. nil when no op store is
-	// wired; an empty store sends neither field, so the agent uses its
-	// built-in ladder and headroom.
-	selector selectorSettingsReader
+	// claudeCodeDefaultModel is claude_code.default_model, the model of a run
+	// on the claude_code channel.
+	claudeCodeDefaultModel string
 
 	// mob supplies the trigger-time mob session re-clamp bounds and the guest
 	// registry. The stored card values were validated against the config in
@@ -124,9 +109,10 @@ type backendHandlers struct {
 	// provider. Never nil: NewRouter defaults it.
 	providerForProject func(ctx context.Context, project string) (githubauth.TokenGenerator, string, error)
 
-	// llmChannel picks the trigger's endpoint, catalog and model by the global
-	// LLM channel mode. Required: it is the only source of the endpoint, and
-	// the backend fails closed when the resolved mode has none.
+	// llmChannel picks the trigger's endpoint, and so its channel, rows and
+	// model, by the global LLM channel mode. Required: it is the only source
+	// of the endpoint, and the backend fails closed when the resolved mode
+	// has none.
 	llmChannel LLMChannelResolver
 
 	// cardRuns records each run's mode; nil skips the record.

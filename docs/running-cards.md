@@ -96,7 +96,7 @@ Copilot PR gates (`await_ci`, `await_copilot_review`) for new cards;
 | Field                                                 | Effect                                                                                                                                       |
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `autonomous`                                          | Routes `start_workflow` to `run-autonomous`; forces HITL off.                                                                                |
-| `max_capability`                                      | Ignore price inside the tier and bypass favorites ("Maximum capability" checkbox).                                                           |
+| `max_capability`                                      | Stored on the card ("Maximum capability" checkbox); card triggers do not carry it, so it does not steer a run.                               |
 | `mob_participants`                                    | 2 or more convenes that many discussion seats; clamped to `mob.max_participants`.                                                            |
 | `mob_phases`                                          | Subset of `plan`, `review`, `execute`.                                                                                                       |
 | `mob_guests`                                          | Names from the `mob.guests` registry joining the discussion.                                                                                 |
@@ -105,7 +105,7 @@ Copilot PR gates (`await_ci`, `await_copilot_review`) for new cards;
 | `await_ci`                                            | Stay in `review` until PR checks pass, up to 3 fix rounds, else park.                                                                        |
 | `await_copilot_review`                                | Request a Copilot review, triage, fix, up to 3 rounds; skipped when unavailable.                                                             |
 | `merge_pr`                                            | With `await_ci`: merge the PR (merge commit) into its base branch once the CI gate passes, else park. Agent backend only; skill-driven runs leave the PR open. |
-| `model_orchestrator`, `model_coder`, `model_reviewer` | Pin a model per role; a pin beats every selector rule.                                                                                       |
+| `model_orchestrator`, `model_coder`, `model_reviewer` | Pin a model per role: an endpoint model or a Claude Code alias or ID. A pin overrides the role's model row.                                  |
 | `skills`                                              | Task skills mounted in the container; absent inherits, `[]` mounts none.                                                                     |
 | `branch_name`, `base_branch`                          | Predicted feature branch, reconciled by the first `report_push`; optional PR target.                                                          |
 
@@ -158,19 +158,25 @@ subscription instead of calling the endpoint (see
 - **Sticky runs.** Switching the channel never moves a running card; a rerun
   takes the channel active at its own trigger (see
   [sticky runs](remote-execution.md#sticky-runs)).
-- **Pins.** `model_orchestrator`, `model_coder` and `model_reviewer` hold
-  endpoint slugs, and CM stores them unchanged. On Claude Code the agent maps
-  a pin whose Claude Code model is a candidate of the run
-  (`anthropic/claude-opus-5.5` runs as `claude-opus-5-5`; without
-  `aa_api_key` the run has none) and clears any other pin for that run, with
-  one activity-log note per cleared pin; the
-  tier ladder then picks. The note comes from the agent; CM writes none.
+- **Pins.** `model_orchestrator`, `model_coder` and `model_reviewer` each
+  hold, in at most 256 bytes, an endpoint model or a Claude Code alias or ID,
+  whatever channel is active; the picker offers the list of the channel card
+  runs use, and CM stores a pin as typed (see
+  [`GET /api/models`](api-reference.md#get-apimodels) for the check). On
+  Claude Code the agent runs a pin with a Claude Code form under that form
+  (`opus` as is, `anthropic/claude-opus-5.5` as `claude-opus-5-5`; CM lists
+  such pins in the run's `selection.models`) and clears any other pin for that
+  run, with one activity-log note per cleared pin. On the endpoint channel a
+  pin missing from the run's `selection.models` is skipped instead, with one
+  activity-log note per pin per run; while that list is empty, only a Claude
+  Code form without a `/` (an alias or a bare `claude-*` ID) is skipped. The
+  note comes from the agent; CM writes none.
 - **Usage limit.** A run that hits the subscription's usage limit parks (see
   [Parked cards](#parked-cards)); Sentinel can rerun it after the reset (see
   [Sentinel reruns](#sentinel-reruns)).
-- **Models.** Automatic picks, mob seats included, draw on the
-  Claude Code catalog (see
-  [model selection](model-selection.md#the-claude-code-catalog)).
+- **Models.** The run carries the `claude_code` model rows and
+  `claude_code.default_model` (see
+  [model selection](model-selection.md#what-the-trigger-carries)).
 - **Cost.** See [Cost tracking](#cost-tracking).
 
 ## PR gates
@@ -353,7 +359,7 @@ Code run has no per-card cost ceiling.
 
 - [Remote execution](remote-execution.md) - webhooks, lifecycle, security
 - [Agent workflow](agent-workflow.md) - phases, gates, skills
-- [Model selection](model-selection.md) - tiers, pins, favorites
+- [Model selection](model-selection.md) - model rows, pins, the blacklist
 - [Data model](data-model.md) - every card field
 - [MCP integration](mcp.md) - the tools the worker calls
 - [Shared boards](shared-boards.md) - runs on other instances
