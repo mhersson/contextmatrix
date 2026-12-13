@@ -117,7 +117,8 @@ type modelRowsHandlers struct {
 
 	// putMu makes a put's read of the stored rows and its write one unit, so
 	// "already stored" is judged against the rows the write replaces. Global
-	// and project puts share it: a project put reads the global rows too.
+	// and project puts share it: a project put judges against the global rows
+	// too.
 	putMu sync.Mutex
 }
 
@@ -339,10 +340,9 @@ func (h *modelRowsHandlers) putProject(w http.ResponseWriter, r *http.Request) {
 	clean := modelrows.Scope{}
 
 	for _, channel := range modelrows.Channels() {
-		// An override starts as a copy of the global row, which may hold a
-		// blacklisted or unserved model, so a role the project has no row for
-		// is checked against the global row.
-		rows, err := h.validator.check(ctx, channel, sent[channel], modelrows.Resolve(stored, global, channel))
+		// An override can start as a copy of the global row, which may hold a
+		// blacklisted or unserved model, even while the project's row is stored.
+		rows, err := h.validator.check(ctx, channel, sent[channel], stored[channel], global[channel])
 		if err != nil {
 			writeModelRowsError(w, r, channel, err)
 
@@ -436,13 +436,14 @@ type modelRowValidator struct {
 }
 
 // check returns rows as they will be stored, or the first *modelrows.RowError,
-// or the blacklist read error. stored is the row each role resolves to now
-// (the project's, else the global one). On the endpoint channel an entry not
-// in stored's row for its role must be on the gateway's list and not
-// blacklisted. Stored entries always pass, so a reorder or a removal saves
-// while the list is down or after a blacklisting, and no entry is filtered.
+// or the blacklist read error. stored holds the channel's rows already stored
+// (a project put passes the project's and the global ones). On the endpoint
+// channel an entry no stored row for its role holds must be on the gateway's
+// list and not blacklisted. Stored entries always pass, so a reorder or a
+// removal saves while the list is down or after a blacklisting, and no entry
+// is filtered.
 func (v modelRowValidator) check(ctx context.Context, channel modelrows.Channel,
-	rows, stored modelrows.ChannelRows,
+	rows modelrows.ChannelRows, stored ...modelrows.ChannelRows,
 ) (modelrows.ChannelRows, error) {
 	out := modelrows.ChannelRows{}
 
@@ -462,7 +463,9 @@ func (v modelRowValidator) check(ctx context.Context, channel modelrows.Channel,
 		if channel == modelrows.ChannelEndpoint {
 			// Normalize keeps one output entry per input entry, in order.
 			for i, model := range clean.Models {
-				if slices.Contains(stored[role].Models, model) {
+				if slices.ContainsFunc(stored, func(s modelrows.ChannelRows) bool {
+					return slices.Contains(s[role].Models, model)
+				}) {
 					continue
 				}
 

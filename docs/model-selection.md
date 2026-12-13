@@ -116,9 +116,10 @@ project. A save stores everything or nothing:
   list and must not be blacklisted; while the list cannot be loaded, no entry
   can be added. An entry the stored row already holds always passes, so a
   reorder or a removal saves while the list is down, and a model blacklisted
-  after it was added stays where it is. A project's first row for a role
-  checks against the global row, so an override that starts as a copy of it
-  saves even when it holds a blacklisted or unserved model.
+  after it was added stays where it is. On a project's row, an entry the
+  global row for the same role holds also passes, so an override that starts
+  as a copy of the global row saves even when that row holds a blacklisted or
+  unserved model.
 
 ### Storage and cleanup
 
