@@ -1094,6 +1094,34 @@ describes how a run's models are picked.
   highlight still reaches them, and Enter says why. The endpoint tab's Add
   buttons wait for the gateway's model list and the blacklist to load. The
   Claude Code orchestrator slot has no Add button.
+- **Reordering.** Each entry of a row has a grip; the Claude Code
+  orchestrator slot, which holds one model, has none. Drag the grip with the
+  pointer (a 5 px move starts the drag; on a touch screen, press and hold),
+  or focus it and press Space or Enter to lift the entry, the arrow keys to
+  move it, Space or Enter to drop it and Escape to put it back. Each step is
+  read in a live region. A drop is an unsaved edit and the positions
+  renumber. Moving focus away does not drop a lifted entry: it stays lifted,
+  and the arrow keys still move it, until the next Space, Enter, Tab or
+  Escape wherever focus is (in the picker's search field Escape only closes
+  the picker). That key ends the move instead of doing its usual job (Tab
+  drops the entry where it now is, without moving focus), and focus goes
+  back to the grip. Switching channel tabs abandons a lifted move: the row
+  keeps its order, but until the next Space, Enter, Tab or Escape, which is
+  used up, the arrow keys stay captured and neither move a text cursor nor
+  scroll the page.
+- **Removing.** The X at the end of an entry, the Claude Code orchestrator
+  slot's included, removes it as an unsaved edit and the positions
+  renumber. Focus moves to the remove button now at that position (the last
+  one when the last entry went), or, once the row is empty, to the role's Add
+  button, or to the role's title when no Add button can take focus.
+- **Flags.** On the endpoint tab two kinds of entry are flagged, both
+  "Skipped at run time.": an entry on the blacklist, tinted red with the
+  `blacklisted` chip and the blacklist reason, and an entry missing from the
+  gateway's model list, tinted yellow with a `not served` chip and `-` for
+  context and price. An entry carries one flag, the blacklist one when both
+  apply. While the model list cannot be loaded nothing is flagged as not
+  served; the blacklist flag still shows, since it comes from the blacklist
+  panel's data. The Claude Code tab flags nothing.
 - **Model list notice.** While the gateway's model list cannot be loaded, the
   endpoint tab says so, every context and price reads `-`, and its Add
   buttons are disabled.

@@ -1,8 +1,9 @@
+import { useRef } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { isClaudeCodeAlias } from '../../lib/claudeCodeModel';
-import { formatContextWindow, formatModelPrice } from '../../lib/modelPrice';
+import { flushSync } from 'react-dom';
 import { channelDefaultModel, isSingleModelRow, ROLE_TITLES } from '../../lib/modelRows';
 import type { ChannelModel, LLMChannel, ModelRole, ModelRowsDefaults } from '../../types';
+import { ModelRowList } from './ModelRowList';
 
 interface RoleCopy {
   tone: string;
@@ -49,12 +50,29 @@ interface ModelRolePanelProps {
   defaults: ModelRowsDefaults;
   /** The endpoint's model list by ID; null while it loads or when it is unavailable. */
   endpointModels: ReadonlyMap<string, ChannelModel> | null;
+  /** Blacklist reasons by model ID. */
+  blacklist: ReadonlyMap<string, string>;
+  /** Takes the row's models in their new order, or without a removed one. */
+  onModelsChange: (models: string[]) => void;
+  /** The page's live region. */
+  announce: (text: string) => void;
   /** The panel's last line: its Add control, when the row has one. */
   addControl?: ReactNode;
 }
 
+/** After a remove: the remove button now at that position, else the last one, else the Add button, else the title. */
+function focusAfterRemove(section: HTMLElement, index: number) {
+  const removes = section.querySelectorAll<HTMLButtonElement>('.ms-icon-btn--remove');
+  const target =
+    removes[Math.min(index, removes.length - 1)] ??
+    section.querySelector<HTMLButtonElement>('.ms-add button:not(:disabled)') ??
+    section.querySelector<HTMLElement>('.apd-panel-title');
+  target?.focus();
+}
+
 /** One role's row on one channel: what it drives, its models in order, or what runs without them. */
-export function ModelRolePanel({ channel, role, models, defaults, endpointModels, addControl }: ModelRolePanelProps) {
+export function ModelRolePanel({ channel, role, models, defaults, endpointModels, blacklist, onModelsChange, announce, addControl }: ModelRolePanelProps) {
+  const sectionRef = useRef<HTMLElement>(null);
   const copy = ROLE_COPY[role];
   const title = ROLE_TITLES[role];
   const single = isSingleModelRow(channel, role);
@@ -62,6 +80,14 @@ export function ModelRolePanel({ channel, role, models, defaults, endpointModels
   const n = models.length;
   const defaultModel = channelDefaultModel(defaults, channel);
   const noun = single ? 'No model' : 'No models';
+
+  const remove = (index: number) => {
+    const id = models[index];
+    // Renders the row without the entry first, so the focus target is in the DOM.
+    flushSync(() => onModelsChange(models.filter((_, i) => i !== index)));
+    if (sectionRef.current) focusAfterRemove(sectionRef.current, index);
+    announce(`Removed ${id} from ${title}.`);
+  };
 
   let body;
   if (n === 0) {
@@ -77,7 +103,6 @@ export function ModelRolePanel({ channel, role, models, defaults, endpointModels
       </div>
     );
   } else {
-    const ListTag = single ? 'ul' : 'ol';
     body = (
       <>
         {channel === 'endpoint' && (
@@ -90,17 +115,23 @@ export function ModelRolePanel({ channel, role, models, defaults, endpointModels
             <span />
           </div>
         )}
-        <ListTag className="ms-list" aria-label={single ? `${title} model` : `${title} models, in order`}>
-          {models.map((id, i) => (
-            <ModelRowItem key={id} channel={channel} id={id} position={single ? null : i + 1} endpointModels={endpointModels} />
-          ))}
-        </ListTag>
+        <ModelRowList
+          channel={channel}
+          title={title}
+          models={models}
+          single={single}
+          endpointModels={endpointModels}
+          blacklist={blacklist}
+          onReorder={onModelsChange}
+          onRemove={remove}
+        />
       </>
     );
   }
 
   return (
     <section
+      ref={sectionRef}
       className={`apd-panel ms-role${channel === 'claude_code' ? ' ms-role--cc' : ''}`}
       style={{ '--apd-acc': copy.tone } as CSSProperties}
       aria-labelledby={titleId}
@@ -110,7 +141,7 @@ export function ModelRolePanel({ channel, role, models, defaults, endpointModels
       <div className="ms-role-head">
         <div className="ms-role-titles">
           <div className="ms-role-title-row">
-            <h2 className="apd-panel-title" id={titleId}>
+            <h2 className="apd-panel-title" id={titleId} tabIndex={-1}>
               {title}
             </h2>
           </div>
@@ -129,37 +160,5 @@ export function ModelRolePanel({ channel, role, models, defaults, endpointModels
       {role === 'coder' && n === 1 && <p className="ms-hint">With one model, a retry runs the same model.</p>}
       {addControl ?? <div className="h-2.5" aria-hidden="true" />}
     </section>
-  );
-}
-
-interface ModelRowItemProps {
-  channel: LLMChannel;
-  id: string;
-  /** 1-based; null in the one-model slot. */
-  position: number | null;
-  endpointModels: ReadonlyMap<string, ChannelModel> | null;
-}
-
-function ModelRowItem({ channel, id, position, endpointModels }: ModelRowItemProps) {
-  const listed = channel === 'endpoint' ? endpointModels?.get(id) : undefined;
-  const price = listed ? formatModelPrice(listed) : null;
-  return (
-    <li className="ms-row">
-      <span />
-      <span className="ms-pos">{position ?? ''}</span>
-      <span className="ms-model">
-        <span className="ms-id">{id}</span>
-        {channel === 'claude_code' && <span className="chip-pill ms-kind">{isClaudeCodeAlias(id) ? 'alias' : 'exact version'}</span>}
-      </span>
-      {channel === 'endpoint' ? (
-        <>
-          <span className="ms-ctx">{listed ? formatContextWindow(listed.max_tokens) : '-'}</span>
-          <span className="ms-price">{listed ? (price ?? <span className="ms-noprice">no price</span>) : '-'}</span>
-        </>
-      ) : (
-        <span />
-      )}
-      <span className="ms-row-actions" />
-    </li>
   );
 }

@@ -1,6 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
+import type { Active } from '@dnd-kit/core';
 import { AdminModelSelectionPage } from './AdminModelSelectionPage';
+import { MODEL_ROW_DND_ACCESSIBILITY } from './modelRowDnd';
 import { resetChannelModelsCacheForTests } from '../../hooks/useChannelModels';
 import type { ChannelDrafts } from './useChannelDrafts';
 import type { ChannelModel, ChannelModelList, LLMChannel, LLMChannelView, ModelBlacklistEntry, ModelRowsResponse } from '../../types';
@@ -132,6 +134,18 @@ const status = () => screen.getByTestId('ms-status');
 const region = (name: string) => screen.getByRole('region', { name });
 const panelChannel = () => screen.getByRole('tabpanel').querySelector('section[data-channel]')?.getAttribute('data-channel');
 const cell = (row: HTMLElement, cls: string) => row.querySelector(cls)?.textContent;
+// By class: each reorderable list also renders dnd-kit's own status live region.
+const listNotice = () => document.querySelector('p.ms-notice');
+
+const live = () => screen.getByTestId('ms-live');
+
+/** Runs the action and checks that it announced: the region's text node is replaced, and not by nothing. */
+function expectAnnounced(action: () => void) {
+  const before = live().firstElementChild;
+  action();
+  expect(live().firstElementChild).not.toBe(before);
+  expect(live().textContent).not.toBe('');
+}
 
 async function renderLoaded() {
   const utils = render(<AdminModelSelectionPage />);
@@ -482,20 +496,20 @@ describe('AdminModelSelectionPage - role panels', () => {
     expect(rows[1].querySelector('.ms-price .ms-noprice')).not.toBeNull();
     expect(cell(rows[2], '.ms-ctx')).toBe('-');
     expect(cell(rows[2], '.ms-price')).toBe('-');
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(listNotice()).toBeNull();
   });
 
   it('shows the list notice and no context or price while the endpoint list is unavailable', async () => {
     mocks.getChannelModels.mockResolvedValue(endpointList(false));
     await renderLoaded();
 
-    expect(await screen.findByRole('status')).toBeInTheDocument();
+    await waitFor(() => expect(listNotice()).not.toBeNull());
     const first = within(region('Coder')).getAllByRole('listitem')[0];
     expect(cell(first, '.ms-ctx')).toBe('-');
     expect(cell(first, '.ms-price')).toBe('-');
 
     fireEvent.click(tab('Claude Code'));
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(listNotice()).toBeNull();
   });
 
   it('marks Claude Code entries as alias or exact version', async () => {
@@ -517,7 +531,6 @@ describe('AdminModelSelectionPage - adding a model', () => {
   const addButton = (role: string) => within(region(role)).getByRole('button', { name: `Add a model to ${role}` });
   const pickerInput = () => screen.getByRole('combobox', { name: 'Search models' });
   const rowIds = (role: string) => within(region(role)).getAllByRole('listitem').map((li) => cell(li, '.ms-id'));
-  const live = () => screen.getByTestId('ms-live');
   const highlighted = () => document.getElementById(pickerInput().getAttribute('aria-activedescendant') ?? '');
 
   async function openPicker(role: string) {
@@ -529,14 +542,6 @@ describe('AdminModelSelectionPage - adding a model', () => {
   function typeAndEnter(text: string) {
     fireEvent.change(pickerInput(), { target: { value: text } });
     fireEvent.keyDown(pickerInput(), { key: 'Enter' });
-  }
-
-  /** Runs the action and checks that it announced: the region's text node is replaced, and not by nothing. */
-  function expectAnnounced(action: () => void) {
-    const before = live().firstElementChild;
-    action();
-    expect(live().firstElementChild).not.toBe(before);
-    expect(live().textContent).not.toBe('');
   }
 
   it('Enter adds the highlighted model at the end of the draft row, and Save sends it', async () => {
@@ -611,7 +616,7 @@ describe('AdminModelSelectionPage - adding a model', () => {
   it('Add is disabled on the endpoint tab while the gateway list is unavailable, and not on Claude Code', async () => {
     mocks.getChannelModels.mockResolvedValue(endpointList(false));
     await renderLoaded();
-    await screen.findByRole('status');
+    await waitFor(() => expect(listNotice()).not.toBeNull());
 
     for (const role of ['Orchestrator', 'Coder', 'Reviewer']) {
       expect(addButton(role)).toBeDisabled();
@@ -686,6 +691,350 @@ describe('AdminModelSelectionPage - adding a model', () => {
     fireEvent.click(addButton('Coder'));
     fireEvent.mouseDown(region('Orchestrator'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
+describe('AdminModelSelectionPage - reordering', () => {
+  const ROW_HEIGHT = 40;
+  const rows = (role: string) => within(region(role)).getAllByRole('listitem');
+  const rowIds = (role: string) => rows(role).map((li) => cell(li, '.ms-id'));
+  const grip = (role: string, i: number) => rows(role)[i].querySelector<HTMLButtonElement>('button.ms-grip')!;
+  const draftModels = (ch: LLMChannel, role: 'orchestrator' | 'coder' | 'reviewer') => drafts.current!.rowsFor(ch)[role]?.models;
+
+  // dnd-kit's keyboard sorting reads the rows' rects; jsdom lays nothing out, so rows stack in DOM order.
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+      configurable: true,
+      value(this: HTMLElement) {
+        const parent = this.parentElement;
+        const index = this.matches('li.ms-row') && parent ? [...parent.children].indexOf(this) : -1;
+        const top = index < 0 ? 0 : 40 + index * ROW_HEIGHT;
+        const height = index < 0 ? 0 : ROW_HEIGHT;
+        const width = index < 0 ? 0 : 600;
+        return { x: 0, y: top, top, left: 0, width, height, right: width, bottom: top + height, toJSON: () => ({}) };
+      },
+    });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect');
+  });
+
+  const key = (code: string, k = code) => fireEvent.keyDown(document.activeElement ?? document.body, { key: k, code });
+
+  /** Focuses the grip and presses Space; the keyboard sensor takes the next keys from a timeout. */
+  async function lift(el: HTMLElement) {
+    act(() => el.focus());
+    key('Space', ' ');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  }
+
+  it('Space, ArrowDown, Space moves an entry down one place in the draft, and Save sends the new order', async () => {
+    mocks.putModelRows.mockResolvedValue(rowsResponse());
+    await renderLoaded();
+    await waitFor(() => expect(cell(rows('Coder')[0], '.ms-ctx')).toBe('1.05M'));
+
+    await lift(grip('Coder', 0));
+    expect(grip('Coder', 0)).toHaveAttribute('aria-pressed', 'true');
+    expect(rows('Coder')[0]).toHaveClass('is-dragging');
+
+    key('ArrowDown');
+    key('Space', ' ');
+
+    expect(draftModels('endpoint', 'coder')).toEqual(['openrouter/pareto-code', 'deepseek/deepseek-v4-flash', 'x/not-listed']);
+    expect(rowIds('Coder')).toEqual(['openrouter/pareto-code', 'deepseek/deepseek-v4-flash', 'x/not-listed']);
+    expect(rows('Coder').map((li) => cell(li, '.ms-pos'))).toEqual(['1', '2', '3']);
+    expect(rows('Coder').some((li) => li.classList.contains('is-dragging'))).toBe(false);
+    expect(grip('Coder', 1).getAttribute('aria-label')).toContain('position 2 of 3');
+    expect(tab('OpenRouter').querySelector('.ps-tab-dot')).not.toBeNull();
+    expect(status()).toHaveAttribute('data-state', 'unsaved');
+    // dnd-kit puts focus back on the moved entry's grip.
+    await waitFor(() => expect(grip('Coder', 1)).toHaveFocus());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save OpenRouter rows' }));
+    await waitFor(() => expect(mocks.putModelRows).toHaveBeenCalledOnce());
+    expect(mocks.putModelRows).toHaveBeenCalledWith('endpoint', {
+      orchestrator: { models: ['anthropic/claude-sonnet-5.5'] },
+      coder: { models: ['openrouter/pareto-code', 'deepseek/deepseek-v4-flash', 'x/not-listed'] },
+      reviewer: { models: ['openai/gpt-5.5'] },
+    });
+  });
+
+  /** A primary-button pointer at y on the stubbed rows (the first coder row spans 40 to 80). */
+  const pointer = (clientY: number) => ({ isPrimary: true, button: 0, pointerId: 1, clientX: 10, clientY });
+
+  async function pointerMove(clientY: number) {
+    fireEvent.pointerMove(document, pointer(clientY));
+    await act(async () => {});
+  }
+
+  it('a pointer drag on the grip lifts the entry past 5 px and the drop reorders the draft', async () => {
+    await renderLoaded();
+    fireEvent.pointerDown(grip('Coder', 0), pointer(60));
+
+    await pointerMove(63);
+    expect(rows('Coder')[0]).not.toHaveClass('is-dragging');
+    await pointerMove(66);
+    expect(rows('Coder')[0]).toHaveClass('is-dragging');
+
+    await pointerMove(105);
+    fireEvent.pointerUp(document, pointer(105));
+    await act(async () => {});
+
+    expect(draftModels('endpoint', 'coder')).toEqual(['openrouter/pareto-code', 'deepseek/deepseek-v4-flash', 'x/not-listed']);
+    expect(status()).toHaveAttribute('data-state', 'unsaved');
+  });
+
+  it('a pointer drag starts only on the grip, not on the rest of the row', async () => {
+    await renderLoaded();
+    fireEvent.pointerDown(rows('Coder')[0].querySelector('.ms-id')!, pointer(60));
+
+    await pointerMove(80);
+    expect(rows('Coder')[0]).not.toHaveClass('is-dragging');
+    fireEvent.pointerUp(document, pointer(80));
+    await act(async () => {});
+
+    expect(draftModels('endpoint', 'coder')).toEqual(['deepseek/deepseek-v4-flash', 'openrouter/pareto-code', 'x/not-listed']);
+    expect(status()).toHaveAttribute('data-state', 'saved');
+  });
+
+  it('two ArrowUps from the last place move an entry to the top', async () => {
+    await renderLoaded();
+    await lift(grip('Coder', 2));
+    key('ArrowUp');
+    key('ArrowUp');
+    key('Enter');
+
+    expect(draftModels('endpoint', 'coder')).toEqual(['x/not-listed', 'deepseek/deepseek-v4-flash', 'openrouter/pareto-code']);
+  });
+
+  it('Escape after a move puts the entry back and leaves the draft clean', async () => {
+    await renderLoaded();
+    await lift(grip('Coder', 0));
+    key('ArrowDown');
+    // The move shows before the drop: the entry below shifts up into the lifted entry's place, and the positions follow.
+    expect(rows('Coder')[1].style.transform).toContain(`-${ROW_HEIGHT}px`);
+    expect(rows('Coder').map((li) => cell(li, '.ms-pos'))).toEqual(['2', '1', '3']);
+
+    key('Escape');
+
+    expect(rows('Coder').some((li) => li.classList.contains('is-dragging'))).toBe(false);
+    expect(rows('Coder').map((li) => cell(li, '.ms-pos'))).toEqual(['1', '2', '3']);
+    expect(rowIds('Coder')).toEqual(['deepseek/deepseek-v4-flash', 'openrouter/pareto-code', 'x/not-listed']);
+    expect(draftModels('endpoint', 'coder')).toEqual(['deepseek/deepseek-v4-flash', 'openrouter/pareto-code', 'x/not-listed']);
+    expect(status()).toHaveAttribute('data-state', 'saved');
+    expect(tab('OpenRouter').querySelector('.ps-tab-dot')).toBeNull();
+  });
+
+  it('a lifted entry stays lifted when focus moves away, and the next Tab drops it in place', async () => {
+    await renderLoaded();
+    await lift(grip('Coder', 0));
+    act(() => tab('OpenRouter').focus());
+    fireEvent.mouseDown(region('Reviewer'));
+    fireEvent.click(region('Reviewer'));
+    expect(grip('Coder', 0)).toHaveAttribute('aria-pressed', 'true');
+
+    key('Tab');
+
+    expect(grip('Coder', 0)).not.toHaveAttribute('aria-pressed');
+    expect(rows('Coder')[0]).not.toHaveClass('is-dragging');
+    expect(status()).toHaveAttribute('data-state', 'saved');
+  });
+
+  it('switching tabs abandons a lifted move: a later drop changes no draft', async () => {
+    await renderLoaded();
+    await lift(grip('Coder', 0));
+    key('ArrowDown');
+    fireEvent.click(tab('Claude Code'));
+
+    fireEvent.keyDown(document.body, { key: 'Enter', code: 'Enter' });
+
+    expect(drafts.current!.isDirty('endpoint')).toBe(false);
+    expect(drafts.current!.isDirty('claude_code')).toBe(false);
+    expect(draftModels('endpoint', 'coder')).toEqual(['deepseek/deepseek-v4-flash', 'openrouter/pareto-code', 'x/not-listed']);
+    expect(tab('OpenRouter').querySelector('.ps-tab-dot')).toBeNull();
+    expect(status()).toHaveAttribute('data-state', 'saved');
+  });
+
+  it('dnd-kit reads the pick-up through its own live region, not cut off by the entry being over its own place', async () => {
+    await renderLoaded();
+    await lift(grip('Coder', 1));
+
+    const items = ['deepseek/deepseek-v4-flash', 'openrouter/pareto-code', 'x/not-listed'];
+    const active = { id: items[1], data: { current: { sortable: { containerId: 'coder', index: 1, items } } }, rect: { current: { initial: null, translated: null } } } as Active;
+    const dndRegion = region('Coder').querySelector('[id^="DndLiveRegion"]');
+    expect(dndRegion?.textContent).toBe(MODEL_ROW_DND_ACCESSIBILITY.announcements.onDragStart({ active }));
+    expect(live().textContent).toBe('');
+  });
+
+  it('gives each grip the sortable attributes and the instructions', async () => {
+    await renderLoaded();
+    const g = grip('Coder', 2);
+    expect(g).toHaveAttribute('aria-roledescription', 'sortable');
+    expect(g.getAttribute('aria-label')).toContain('x/not-listed');
+    expect(g.getAttribute('aria-label')).toContain('3 of 3');
+    // dnd-kit renders the instructions from an effect after it mounts.
+    await waitFor(() =>
+      expect(document.getElementById(g.getAttribute('aria-describedby') ?? '')?.textContent).toBe(MODEL_ROW_DND_ACCESSIBILITY.screenReaderInstructions.draggable),
+    );
+  });
+
+  it('the Claude Code orchestrator slot has no grip but can be removed; the other rows have grips', async () => {
+    channel.view = channelView('claude_code');
+    await renderLoaded();
+    const slot = within(region('Orchestrator')).getByRole('listitem');
+    expect(slot.querySelector('.ms-grip')).toBeNull();
+    expect(slot.querySelector('.ms-icon-btn--remove')).not.toBeNull();
+    expect(rows('Coder').every((li) => li.querySelector('.ms-grip') !== null)).toBe(true);
+
+    fireEvent.click(tab('OpenRouter'));
+    expect(within(region('Orchestrator')).getByRole('listitem').querySelector('.ms-grip')).not.toBeNull();
+  });
+});
+
+describe('AdminModelSelectionPage - removing', () => {
+  const rows = (role: string) => within(region(role)).queryAllByRole('listitem');
+  const removeButtons = (role: string) => [...region(role).querySelectorAll<HTMLButtonElement>('button.ms-icon-btn--remove')];
+  const draftModels = (ch: LLMChannel, role: 'orchestrator' | 'coder' | 'reviewer') => drafts.current!.rowsFor(ch)[role]?.models ?? [];
+
+  it('takes the entry out of the draft, renumbers, keeps focus at that position and announces', async () => {
+    await renderLoaded();
+    const second = removeButtons('Coder')[1];
+    expect(second.getAttribute('aria-label')).toContain('openrouter/pareto-code');
+
+    expectAnnounced(() => fireEvent.click(second));
+
+    expect(draftModels('endpoint', 'coder')).toEqual(['deepseek/deepseek-v4-flash', 'x/not-listed']);
+    expect(rows('Coder').map((li) => cell(li, '.ms-id'))).toEqual(['deepseek/deepseek-v4-flash', 'x/not-listed']);
+    expect(rows('Coder').map((li) => cell(li, '.ms-pos'))).toEqual(['1', '2']);
+    expect(removeButtons('Coder')[1]).toHaveFocus();
+    expect(tab('OpenRouter').querySelector('.ps-tab-dot')).not.toBeNull();
+    expect(status()).toHaveAttribute('data-state', 'unsaved');
+  });
+
+  it('removing the last entry focuses the remove button now last, then the Add button once the row is empty', async () => {
+    mocks.putModelRows.mockResolvedValue(rowsResponse());
+    await renderLoaded();
+    await waitFor(() => expect(within(region('Coder')).getByRole('button', { name: 'Add a model to Coder' })).toBeEnabled());
+
+    fireEvent.click(removeButtons('Coder')[2]);
+    expect(removeButtons('Coder')[1]).toHaveFocus();
+    fireEvent.click(removeButtons('Coder')[1]);
+    fireEvent.click(removeButtons('Coder')[0]);
+
+    expect(draftModels('endpoint', 'coder')).toEqual([]);
+    expect(rows('Coder')).toHaveLength(0);
+    expect(region('Coder').querySelector('.ms-empty')).not.toBeNull();
+    expect(within(region('Coder')).getByRole('button', { name: 'Add a model to Coder' })).toHaveFocus();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save OpenRouter rows' }));
+    await waitFor(() => expect(mocks.putModelRows).toHaveBeenCalledOnce());
+    expect(mocks.putModelRows).toHaveBeenCalledWith('endpoint', {
+      orchestrator: { models: ['anthropic/claude-sonnet-5.5'] },
+      reviewer: { models: ['openai/gpt-5.5'] },
+    });
+  });
+
+  it('keeps focus in the panel when no Add button can take it', async () => {
+    mocks.getChannelModels.mockResolvedValue(endpointList(false));
+    await renderLoaded();
+    await waitFor(() => expect(listNotice()).not.toBeNull());
+
+    fireEvent.click(removeButtons('Orchestrator')[0]);
+
+    expect(draftModels('endpoint', 'orchestrator')).toEqual([]);
+    expect(region('Orchestrator').contains(document.activeElement)).toBe(true);
+  });
+
+  it('empties the Claude Code orchestrator slot', async () => {
+    channel.view = channelView('claude_code');
+    await renderLoaded();
+
+    expectAnnounced(() => fireEvent.click(removeButtons('Orchestrator')[0]));
+
+    expect(draftModels('claude_code', 'orchestrator')).toEqual([]);
+    expect(region('Orchestrator').querySelector('.ms-empty')).not.toBeNull();
+    expect(region('Orchestrator').contains(document.activeElement)).toBe(true);
+    expect(status()).toHaveAttribute('data-state', 'unsaved');
+  });
+});
+
+describe('AdminModelSelectionPage - row flags', () => {
+  const row = (role: string, id: string) => within(region(role)).getAllByRole('listitem').find((li) => cell(li, '.ms-id') === id)!;
+  const flagged = (role: string) =>
+    within(region(role))
+      .queryAllByRole('listitem')
+      .filter((li) => li.querySelector('.ms-flag-line'))
+      .map((li) => cell(li, '.ms-id'));
+  const chips = (li: HTMLElement) => [...li.querySelectorAll('.ms-model > .chip-pill')];
+
+  async function renderWithBlacklist(entries: ModelBlacklistEntry[]) {
+    mocks.adminModelBlacklist.mockResolvedValue({ models: entries });
+    const utils = await renderLoaded();
+    if (entries.length > 0) await waitFor(() => expect(screen.getByRole('button', { name: `Delist ${entries[0].slug}` })).toBeInTheDocument());
+    return utils;
+  }
+
+  it('flags a blacklisted endpoint entry with the chip and its reason, keeping its context and price', async () => {
+    await renderWithBlacklist([blacklistEntry({ slug: 'openrouter/pareto-code', reason: 'no tool calls' })]);
+    await waitFor(() => expect(cell(row('Coder', 'deepseek/deepseek-v4-flash'), '.ms-ctx')).toBe('1.05M'));
+
+    const li = row('Coder', 'openrouter/pareto-code');
+    expect(li).toHaveClass('ms-row--flag-bl');
+    expect(li).not.toHaveClass('ms-row--flag-gone');
+    expect(chips(li)).toHaveLength(1);
+    expect(chips(li)[0]).not.toHaveClass('ms-chip-gone');
+    expect(li.querySelector('.ms-flag-line')).toHaveTextContent('no tool calls');
+    expect(cell(li, '.ms-ctx')).toBe('2M');
+    expect(row('Coder', 'deepseek/deepseek-v4-flash').className).toBe('ms-row');
+  });
+
+  it('never flags on the Claude Code tab, even an ID blacklisted and flagged on the endpoint tab', async () => {
+    const res = rowsResponse();
+    res.rows.endpoint.reviewer = { models: ['openai/gpt-5.5', 'claude-opus-5-5'] };
+    mocks.getModelRows.mockResolvedValue(res);
+    const list = endpointList();
+    list.models.push(model('claude-opus-5-5', 1_000_000, [15, 75]));
+    mocks.getChannelModels.mockResolvedValue(list);
+    await renderWithBlacklist([blacklistEntry({ slug: 'claude-opus-5-5', reason: 'no tool calls' })]);
+
+    await waitFor(() => expect(row('Reviewer', 'claude-opus-5-5')).toHaveClass('ms-row--flag-bl'));
+
+    fireEvent.click(tab('Claude Code'));
+    expect(row('Coder', 'claude-opus-5-5')).not.toHaveClass('ms-row--flag-bl');
+    for (const role of ['Orchestrator', 'Coder']) expect(flagged(role)).toEqual([]);
+  });
+
+  it('flags an entry the available gateway list no longer serves, with context and price "-"', async () => {
+    await renderLoaded();
+    await waitFor(() => expect(row('Coder', 'x/not-listed')).toHaveClass('ms-row--flag-gone'));
+
+    const li = row('Coder', 'x/not-listed');
+    expect(chips(li).map((c) => c.classList.contains('ms-chip-gone'))).toEqual([true]);
+    expect(li.querySelector('.ms-flag-line')).not.toBeNull();
+    expect(cell(li, '.ms-ctx')).toBe('-');
+    expect(cell(li, '.ms-price')).toBe('-');
+    for (const role of ['Orchestrator', 'Coder', 'Reviewer']) expect(flagged(role).filter((id) => id !== 'x/not-listed')).toEqual([]);
+  });
+
+  it('flags nothing as not served while the list is unavailable, but still flags a blacklisted entry', async () => {
+    mocks.getChannelModels.mockResolvedValue(endpointList(false));
+    await renderWithBlacklist([blacklistEntry({ slug: 'openai/gpt-5.5', reason: 'no tool calls' })]);
+    await waitFor(() => expect(listNotice()).not.toBeNull());
+
+    expect(document.querySelectorAll('.ms-row--flag-gone')).toHaveLength(0);
+    expect(row('Reviewer', 'openai/gpt-5.5')).toHaveClass('ms-row--flag-bl');
+    expect(flagged('Coder')).toEqual([]);
+  });
+
+  it('a blacklisted entry the list no longer serves carries the blacklist flag only', async () => {
+    await renderWithBlacklist([blacklistEntry({ slug: 'x/not-listed', reason: 'no tool calls' })]);
+    await waitFor(() => expect(cell(row('Coder', 'deepseek/deepseek-v4-flash'), '.ms-ctx')).toBe('1.05M'));
+
+    const li = row('Coder', 'x/not-listed');
+    expect(li).toHaveClass('ms-row--flag-bl');
+    expect(li).not.toHaveClass('ms-row--flag-gone');
+    expect(li.querySelector('.ms-chip-gone')).toBeNull();
+    expect(li.querySelectorAll('.ms-flag-line')).toHaveLength(1);
   });
 });
 

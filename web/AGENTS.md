@@ -181,6 +181,13 @@ Both `useSensor()` calls run unconditionally (Rules of Hooks); the result only
 selects which descriptor reaches `useSensors()`. Reuse this setup for new drag
 interactions.
 
+The model rows on the Model selection page (`Admin/ModelRowList.tsx`) add a
+`KeyboardSensor` with `sortableKeyboardCoordinates` to that setup, and put the
+sortable `listeners` and `attributes` on a grip button
+(`setActivatorNodeRef`) instead of the whole row. Their instructions and
+announcements are `MODEL_ROW_DND_ACCESSIBILITY` (`Admin/modelRowDnd.ts`). The
+board keeps no keyboard sensor (`Board.test.tsx` checks it).
+
 ## Cross-cutting UI rules
 
 - **Confirmations:** use `ConfirmModal`

@@ -77,7 +77,7 @@ export function AdminModelSelectionPage() {
     () => (endpointList?.available ? new Map<string, ChannelModel>(endpointList.models.map((m) => [m.id, m])) : null),
     [endpointList],
   );
-  // From the blacklist the table shows, so the picker and the table agree, also while the gateway's list is down.
+  // From the blacklist the table shows, so the picker, the row flags and the table agree, also while the gateway's list is down.
   const blacklistReasons = useMemo(() => new Map(blacklist.items.models.map((m) => [m.slug, m.reason])), [blacklist.items]);
 
   const label = (channel: LLMChannel) => (view ? channelLabel(view, channel) : channel === 'claude_code' ? 'Claude Code' : 'Endpoint');
@@ -263,6 +263,9 @@ export function AdminModelSelectionPage() {
                       models={drafts.rowsFor(selected)[role]?.models ?? []}
                       defaults={response.defaults}
                       endpointModels={endpointModels}
+                      blacklist={blacklistReasons}
+                      onModelsChange={(models) => drafts.setModels(selected, role, models)}
+                      announce={announce}
                       addControl={addControl(selected, role)}
                     />
                   ))
