@@ -212,7 +212,6 @@ describe('ChatModelPicker', () => {
     );
     const flagged = screen.getByRole('option', { name: /Opus 4\.8/ });
     expect(flagged).toHaveTextContent('blacklisted');
-    expect(flagged).toHaveTextContent('reported incapable');
     expect(flagged).not.toBeDisabled();
     expect(screen.getByRole('option', { name: /Sonnet 4\.6/ })).not.toHaveTextContent(
       'blacklisted',

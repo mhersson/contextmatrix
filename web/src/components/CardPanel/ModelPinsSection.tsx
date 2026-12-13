@@ -14,9 +14,9 @@ interface ModelPinsSectionProps {
   /** CM model-catalog slugs; [] = catalog unavailable → free-text fallback. */
   models: string[];
   /**
-   * Slugs on the ops.db model blacklist (reported incapable by the agent
-   * backend). Rendered with a BlacklistedChip next to the flagged entries;
-   * purely informational - pinning a blacklisted model stays allowed.
+   * Slugs on the ops.db model blacklist. Rendered with a BlacklistedChip next
+   * to the flagged entries; purely informational - pinning a blacklisted
+   * model stays allowed.
    */
   blacklistedSlugs?: string[];
   /**

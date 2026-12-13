@@ -71,7 +71,7 @@ export function ChatModelPicker({
           {models.map((m) => (
             <option key={m.id} value={m.id}>
               {m.label} ({formatTokens(m.max_tokens)} context)
-              {m.blacklisted ? ' - blacklisted (reported incapable; a pin overrides)' : ''}
+              {m.blacklisted ? ' - blacklisted (a pin overrides)' : ''}
               {m.id === defaultModel ? ' - default' : ''}
             </option>
           ))}

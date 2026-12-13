@@ -108,8 +108,8 @@ describe('CreateCardPanel - blacklisted model marker in the pin pickers', () => 
     const orchestrator = screen.getByLabelText('Orchestrator model pin');
     fireEvent.change(orchestrator, { target: { value: 'vendor/bad-model' } });
     fireEvent.blur(orchestrator);
-    expect(screen.getByTitle(/reported incapable/i)).toBeInTheDocument();
-    expect(screen.getAllByTitle(/reported incapable/i)).toHaveLength(1);
+    expect(screen.getByText('blacklisted')).toBeInTheDocument();
+    expect(screen.getAllByText('blacklisted')).toHaveLength(1);
   });
 
   it('renders no marker for an unflagged pin', () => {
@@ -119,7 +119,7 @@ describe('CreateCardPanel - blacklisted model marker in the pin pickers', () => 
     const orchestrator = screen.getByLabelText('Orchestrator model pin');
     fireEvent.change(orchestrator, { target: { value: 'vendor/good-model' } });
     fireEvent.blur(orchestrator);
-    expect(screen.queryByTitle(/reported incapable/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('blacklisted')).not.toBeInTheDocument();
   });
 
   it('keeps a blacklisted model selectable via the combobox', () => {

@@ -23,6 +23,11 @@ import type {
   ChatMessage,
   ChatModelList,
   ModelCatalogResponse,
+  ChannelModelList,
+  ChannelRows,
+  ModelRowsResponse,
+  ProjectModelRowsInput,
+  ProjectModelRowsResponse,
   ActivityFeedResponse,
   AboutResponse,
   BackendHealth,
@@ -36,10 +41,6 @@ import type {
   CredentialInfo,
   CreateCredentialInput,
   ModelBlacklist,
-  SelectorLadders,
-  SelectorLaddersResponse,
-  SelectorCandidatesResponse,
-  SelectorPreview,
   PlaybookSummary,
   PlaybookDetail,
   CreatePlaybookInput,
@@ -431,14 +432,27 @@ class APIClient {
     return this.request<{ deleted: string }>(`/admin/model-blacklist/${slug}`, { method: 'DELETE' });
   }
 
-  async adminSelectorLadders(): Promise<SelectorLaddersResponse> {
-    return this.request<SelectorLaddersResponse>('/admin/selector/ladders');
+  async getModelRows(): Promise<ModelRowsResponse> {
+    return this.request<ModelRowsResponse>('/admin/model-rows');
   }
 
-  async adminSelectorPutLadders(ladders: SelectorLadders, headroom: number): Promise<SelectorLaddersResponse> {
-    return this.request<SelectorLaddersResponse>('/admin/selector/ladders', {
+  /** Replaces one channel's global rows; a role left out has no row afterwards. */
+  async putModelRows(channel: LLMChannel, rows: ChannelRows): Promise<ModelRowsResponse> {
+    return this.request<ModelRowsResponse>(`/admin/model-rows/${encodeURIComponent(channel)}`, {
       method: 'PUT',
-      body: JSON.stringify({ ladders, headroom }),
+      body: JSON.stringify(rows),
+    });
+  }
+
+  async getProjectModelRows(project: string): Promise<ProjectModelRowsResponse> {
+    return this.request<ProjectModelRowsResponse>(`/projects/${encodeURIComponent(project)}/model-rows`);
+  }
+
+  /** Replaces all of the project's rows on both channels. */
+  async putProjectModelRows(project: string, body: ProjectModelRowsInput): Promise<ProjectModelRowsResponse> {
+    return this.request<ProjectModelRowsResponse>(`/projects/${encodeURIComponent(project)}/model-rows`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
     });
   }
 
@@ -467,20 +481,6 @@ class APIClient {
 
   async putLLMChannel(mode: LLMChannel): Promise<LLMChannelView> {
     return this.request<LLMChannelView>('/admin/llm-channel', { method: 'PUT', body: JSON.stringify({ mode }) });
-  }
-
-  async adminSelectorCandidates(): Promise<SelectorCandidatesResponse> {
-    return this.request<SelectorCandidatesResponse>('/admin/selector/candidates');
-  }
-
-  // signal lets the ladders page drop a preview that a newer drag step has
-  // already superseded.
-  async adminSelectorPreview(ladders: SelectorLadders, headroom: number, signal?: AbortSignal): Promise<SelectorPreview> {
-    return this.request<SelectorPreview>('/admin/selector/preview', {
-      method: 'POST',
-      body: JSON.stringify({ ladders, headroom }),
-      signal,
-    });
   }
 
   // Task skills (project default + per-card selectors)
@@ -583,6 +583,10 @@ class APIClient {
 
   async getModelCatalog(): Promise<ModelCatalogResponse> {
     return this.request<ModelCatalogResponse>('/models');
+  }
+
+  async getChannelModels(channel: LLMChannel): Promise<ChannelModelList> {
+    return this.request<ChannelModelList>(`/models?channel=${encodeURIComponent(channel)}`);
   }
 
   async getChat(id: string): Promise<ChatSession> {

@@ -327,55 +327,6 @@ describe('admin endpoints', () => {
     expect(JSON.parse(init.body as string)).toEqual({ slug: 'z-ai/glm-5.2' });
     expect(result).toEqual({ slug: 'z-ai/glm-5.2' });
   });
-
-  it('adminSelectorPutLadders PUTs both ladders and the headroom', async () => {
-    const ladders = {
-      coder: { simple: 0.65, moderate: 0.8, complex: 0.9, critical: 0.95 },
-      reviewer: { simple: 0.65, moderate: 0.76, complex: 0.82, critical: 0.93 },
-    };
-    const reply = {
-      ladders,
-      defaults: { simple: 0.65, moderate: 0.76, complex: 0.82, critical: 0.9 },
-      headroom: 2,
-      headroom_default: 1.5,
-      is_default: false,
-      updated_at: '2026-09-10T12:00:00Z',
-    };
-    fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(makeResponse(reply));
-
-    const result = await api.adminSelectorPutLadders(ladders, 2);
-
-    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('/api/admin/selector/ladders');
-    expect(init.method).toBe('PUT');
-    expect(JSON.parse(init.body as string)).toEqual({ ladders, headroom: 2 });
-    expect(result).toEqual(reply);
-  });
-
-  it('adminSelectorPreview POSTs the ladders and headroom and forwards the abort signal', async () => {
-    const ladders = {
-      coder: { simple: 0.65, moderate: 0.76, complex: 0.82, critical: 0.9 },
-      reviewer: { simple: 0.65, moderate: 0.76, complex: 0.82, critical: 0.9 },
-    };
-    fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(makeResponse({ tiers: {} }));
-    const controller = new AbortController();
-
-    await api.adminSelectorPreview(ladders, 1.5, controller.signal);
-
-    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('/api/admin/selector/preview');
-    expect(init.method).toBe('POST');
-    expect(JSON.parse(init.body as string)).toEqual({ ladders, headroom: 1.5 });
-    expect(init.signal).toBeInstanceOf(AbortSignal);
-    controller.abort();
-    expect(init.signal?.aborted).toBe(true);
-  });
-
-  it('adminSelectorCandidates surfaces the 503 as a typed APIError', async () => {
-    fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(makeErrorResponse('CATALOG_UNAVAILABLE', 'catalog not available yet', 503));
-
-    await expect(api.adminSelectorCandidates()).rejects.toMatchObject({ code: 'CATALOG_UNAVAILABLE', error: 'catalog not available yet' });
-  });
 });
 
 
@@ -510,5 +461,72 @@ describe('api.setChatMode', () => {
     expect(String(url)).toContain('/chats/S1/mode');
     expect((init as RequestInit).method).toBe('POST');
     expect(JSON.parse((init as RequestInit).body as string)).toEqual({ mode: 'auto+emit' });
+  });
+});
+
+describe('model rows endpoints', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const rowsBody = {
+    rows: { endpoint: {}, claude_code: { orchestrator: { models: ['opus'], effort: 'high' } } },
+    defaults: { endpoint: { model: '' }, claude_code: { model: 'claude-sonnet-5-5', effort: '' } },
+    channels: ['endpoint', 'claude_code'],
+  };
+
+  it.each([
+    ['getModelRows', () => api.getModelRows(), '/api/admin/model-rows'],
+    ['getProjectModelRows', () => api.getProjectModelRows('my project'), '/api/projects/my%20project/model-rows'],
+    ['getChannelModels endpoint', () => api.getChannelModels('endpoint'), '/api/models?channel=endpoint'],
+    ['getChannelModels claude_code', () => api.getChannelModels('claude_code'), '/api/models?channel=claude_code'],
+  ])('%s GETs its route', async (_name, call, want) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(makeResponse({}));
+    await call();
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit | undefined];
+    expect(url).toBe(want);
+    expect(init?.method ?? 'GET').toBe('GET');
+  });
+
+  it('putModelRows PUTs the role map to the channel route with the CSRF header and returns the GET body', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(makeResponse(rowsBody));
+    const rows = { orchestrator: { models: ['opus'], effort: 'high' as const }, coder: { models: ['sonnet', 'claude-opus-5-5'] } };
+
+    const result = await api.putModelRows('claude_code', rows);
+
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/admin/model-rows/claude_code');
+    expect(init.method).toBe('PUT');
+    expect((init.headers as Record<string, string>)['X-Requested-With']).toBe('contextmatrix');
+    expect(JSON.parse(init.body as string)).toEqual(rows);
+    expect(result).toEqual(rowsBody);
+  });
+
+  it('putModelRows surfaces a 422 with its details as a typed APIError', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({ error: 'invalid model row', code: 'VALIDATION_ERROR', details: 'coder row: "x": not a tool-capable model' }),
+        { status: 422, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await expect(api.putModelRows('endpoint', { coder: { models: ['x'] } })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: 'coder row: "x": not a tool-capable model',
+    });
+  });
+
+  it('putProjectModelRows PUTs the channel-keyed body to the project route', async () => {
+    const reply = { ...rowsBody, project: rowsBody.rows, global: rowsBody.rows };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(makeResponse(reply));
+    const body = { endpoint: { coder: { models: ['moonshotai/kimi-k3'] } }, claude_code: {} };
+
+    const result = await api.putProjectModelRows('my project', body);
+
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/projects/my%20project/model-rows');
+    expect(init.method).toBe('PUT');
+    expect(JSON.parse(init.body as string)).toEqual(body);
+    expect(result).toEqual(reply);
   });
 });

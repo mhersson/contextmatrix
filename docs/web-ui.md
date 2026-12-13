@@ -18,7 +18,7 @@ reference for people using the UI; execution semantics live in
 | `/sessions`                                 | Sessions page. `?tab=chats`, `?tab=blueprints` or `?tab=playbooks` picks the tab; `?tab=playbooks&new=1` opens the create row |
 | `/admin/users`, `/admin/credentials`        | Admin pages, `multi` auth mode only                      |
 | `/admin/chats`                              | Chat administration (admin; open in `none` mode)         |
-| `/admin/model-selection`                    | Tier ladders (admin; open in `none` mode)                |
+| `/admin/model-selection`                    | Model selection (admin; open in `none` mode)             |
 | `/admin/sentinel`                           | Sentinel settings (admin; open in `none` mode)           |
 
 Every view updates live from one Server-Sent Events stream per tab
@@ -1044,82 +1044,123 @@ See [playbooks](playbooks.md#follow-ups).
 
 ## Model selection
 
-`/admin/model-selection` is the tier ladders page. The header names the
-catalog it shows: the Claude Code catalog while card runs start on Claude
-Code, else the catalog the gateway serves. Switching the LLM channel refetches
-it. A data-source strip under
-the header states the catalog snapshot the page shows: the Artificial Analysis
-Intelligence Index version, the AA models scored, the models scored and served
-by the gateway with tool use (the Claude Code models scored, for the Claude
-Code catalog), the candidate count and quality floor, the best
-AA score (prior 1.00), the reasoning effort the gateway pins for its OpenAI
-models when one is configured, the refresh time, and a link to Artificial
-Analysis. While the catalog is loading or unavailable the strip shows no
-numbers.
+`/admin/model-selection` shows the global model rows: per LLM channel and
+role, the ordered models the operator chose (`GET /api/admin/model-rows`).
+Card triggers do not carry these rows; [model selection](model-selection.md)
+describes how a run's models are picked.
 
-The **Tier ladder** panel plots every candidate as a point on a price ×
-quality chart. The x axis is the prompt + completion price per million tokens
-on a log scale, with unpriced candidates in a narrow "no price" gutter at the
-left edge; the right axis is the prior (0-1), and the left axis shows AA
-Intelligence Index points only when the catalog knows the best AA score. The
-quality floor is a dashed line marked "(config)" with the area below it
-shaded. Each tier bar is a horizontal line with a draggable handle labelled
-with the tier initial (`S`, `M`, `C`, `X`) and the bar; handles that would
-overlap fan out with a connector to their line, a drag clamps between the
-neighbouring bars and at or above the floor, and the arrow keys step a focused
-handle by 0.005 (Home and End jump to the ends of its range). A candidate
-whose coder and reviewer priors differ (a `model_priors` entry) is two points
-at one price joined by a thin segment.
-
-The **Separate reviewer ladder** switch in the panel head always starts on,
-whatever the saved ladders are: coder lines are solid with handles on the left
-edge, reviewer lines dashed with handles on the right edge, each in its role
-colour. Turning it off copies the coder ladder onto the reviewer ladder
-(unsaved, so the page turns dirty when the result differs from the saved
-ladders) and leaves one set of lines, each labelled with its tier and bar,
-whose handles move both ladders; turning it back on starts the reviewer
-handles where the coder handles are.
-**Discard changes** and **Reset to defaults** turn it back on; **Save** keeps
-it as it is. The panel head also holds the **Price headroom** field (the
-best-value band multiplier, at least 1, built-in 1.5), saved with the ladders
-and applied by the pick preview.
-
-The selected tier (`complex` at first) drives the chart's marks: its coder
-pick is a filled point in the coder colour, its reviewer pick a filled point
-in the reviewer colour, its panel seats get a dashed ring, and only those
-points carry a name label. Each role's price band for that tier, from the
-cheapest price in the preview's pool to that price × the applied headroom, is
-a stripe tinted in the role colour above the bar of the rung the pick landed
-on; when both roles land on the same band it reads as one stripe. A
-blacklisted point is faded and struck. Hovering a point shows its slug, its
-prior and, when the best AA score is known, its AA score (or "operator prior"
-with both values for a `model_priors` entry, never an AA score), its prompt
-and completion prices, the tiers it clears (per role when they differ), and
-the AA row it was scored from when an automatic join scored it.
-
-Provider chips above the chart, each with its candidate count, plus `all` and
-`none`, hide that provider's points; the panel meta then shows
-`N of M candidates shown`. The selection is remembered per browser and is
-display-only: it never changes the scales, picks, seats, counts, saved ladders
-or any request. The Claude Code catalog shows no chips and every point.
-
-The pick preview sits right of the chart, and under it on narrow screens. Its
-rows run from `critical` to `simple`: the bar (both bars when the switch is on
-and they differ), how many candidates outside the blacklist clear it (per role
-when the counts differ), the coder pick, the reviewer pick and the three-seat
-review panel with prices and the panel total, `↓ <rung>` when a pick walked
-down and `walked` on a seat that re-anchored its price band. A price marked
-*list* is the Artificial Analysis list price for a model the gateway does not
-price. Clicking a row selects that tier on the chart. Nothing is sent until
-**Save**; the status pill in the header says whether the next run uses the
-values on screen. The blacklist panel below lists the models the agent
-reported incapable, with a per-row **Delist**. Right-clicking a point, a pick
-name in the preview, or a panel seat opens a menu with **Add to blacklist**, or
-**Remove from blacklist** when the model is already struck; either change
-refetches the catalog and re-runs the preview at once, independently of the
-unsaved ladders. On the Claude Code catalog a point struck only by an entry
-stored under its gateway slug opens no menu; its table row delists it. Details in
-[model selection](model-selection.md#the-ladders-page).
+- **Channel tabs.** One tab per channel the agent backend can run on, as the
+  rows response's `channels` lists them; when it lists none, or the rows
+  cannot be loaded, the channels the LLM channel view says are configured.
+  With none at all the page says no LLM channel is configured for the agent
+  backend. An install with one channel shows one tab. The endpoint tab carries
+  the channel's label: "OpenRouter" on an `openrouter` endpoint, "Endpoint"
+  otherwise. The page opens on the active LLM channel, whose tab carries an
+  `active` mark; the arrow keys, `Home` and `End` move between tabs. A note
+  under the tabs says card runs use the channel now, or, on the other tab when
+  the channel can be switched, that it is not the active channel.
+- **Saving.** Each channel keeps its own draft across tab switches, and a tab
+  with unsaved edits carries a yellow dot. The status pill says whether the
+  channel has unsaved changes, saved rows (which card runs do not use yet) or
+  none. **Discard** drops the selected channel's draft; its Save button
+  (**Save OpenRouter rows**, for example) sends one
+  `PUT /api/admin/model-rows/{channel}` for that channel and leaves the other
+  channel's draft alone. Edits made while the save runs stay unsaved when it
+  answers, unless they end at the rows it sent. A rejected save keeps the
+  draft and shows the server's details beside the button until the channel is
+  saved, discarded or edited back to its saved rows. After Discard, and after
+  Save unless focus was moved elsewhere while it ran, focus moves to the
+  channel's tab.
+- **Role panels.** Orchestrator, coder and reviewer, each with a sentence on
+  how its order is read, what the role is used for, and its models with their
+  positions. On the endpoint tab each model shows its context window and
+  price per 1M tokens from the gateway's model list
+  (`GET /api/models?channel=endpoint`): "no price" when the gateway publishes
+  none, `-` when the list does not hold the model. On the Claude Code tab each
+  model is marked `alias` or `exact version`. A role without models names the
+  channel default (`backends.agent.default_model` or
+  `claude_code.default_model`), or says none is set.
+- **Claude Code tab.** Each role with a model has an **Effort** select in its
+  head: `low`, `medium`, `high`, `xhigh`, `max`, or the unset option, which
+  leaves the row to the channel-wide `claude_code.effort` and names that
+  value ("Channel default (medium)"), or Claude Code's own when it is unset.
+  A change is an unsaved edit, and Save sends `effort` only for the rows
+  where it is set. A role without models has no select, since there is no
+  row to keep an effort on; emptying a row drops its effort, so the row filled
+  again starts unset. The orchestrator row holds one model: Claude Code
+  reports no incapable models, so a second one would never run. It has no
+  grip and no position, and instead of **+ Add model** it has **+ Choose
+  model** while empty and **Change model** while set. Both open the picker;
+  under **Change model** the slot's model is listed as `current` and cannot
+  be picked. A pick replaces the model and keeps the row's effort, so the row
+  never holds two.
+  The endpoint orchestrator row stays an ordered list.
+- **Adding a model.** **+ Add model** under a role opens a searchable picker
+  (one at a time on the page). Typing filters it and the arrow keys move the
+  highlight; Enter adds the highlighted model and a click the clicked one, at
+  the end of the row as an unsaved edit. Escape, a click outside or moving
+  focus away closes it. On the endpoint tab it lists the tool-capable models
+  on the gateway's list, by ID, with context window and price. On the Claude
+  Code tab it lists the four aliases (`opus`, `sonnet`, `haiku`, `fable`);
+  text starting with `claude-` or `anthropic/claude-` also offers that exact
+  version in the form it is stored: `anthropic/` and anything from a `:`
+  dropped and dots turned into hyphens, so `claude-sonnet-5.5` is added as
+  `claude-sonnet-5-5`. An incomplete ID, or one not made of lowercase letters,
+  digits and hyphens, gets a message and nothing to add; a well-formed ID is
+  not checked against Claude Code. Models already in the row, and on the
+  endpoint tab models on the blacklist (with its reason), are listed but
+  cannot be added: the highlight still reaches them, and Enter says why. The
+  endpoint tab's Add buttons wait for the gateway's model list and the
+  blacklist to load. A row holds at most 20 models: at 20 its Add button is
+  disabled and says why, and focus moves to the new entry's remove button.
+- **Reordering.** Each entry of a row has a grip; the Claude Code
+  orchestrator slot, which holds one model, has none. Drag the grip with the
+  pointer (a 5 px move starts the drag; on a touch screen, press and hold),
+  or focus it and press Space or Enter to lift the entry, the arrow keys to
+  move it, Space or Enter to drop it and Escape to put it back. Each step is
+  read in a live region. A drop is an unsaved edit and the positions
+  renumber. Moving focus away does not drop a lifted entry: it stays lifted,
+  and the arrow keys still move it, until the next Space, Enter, Tab or
+  Escape wherever focus is (in the picker's search field Escape only closes
+  the picker). That key ends the move instead of doing its usual job (Tab
+  drops the entry where it now is, without moving focus), and focus goes
+  back to the grip. Switching channel tabs abandons a lifted move: the row
+  keeps its order, but until the next Space, Enter, Tab or Escape, which is
+  used up, the arrow keys stay captured and neither move a text cursor nor
+  scroll the page.
+- **Removing.** The X at the end of an entry, the Claude Code orchestrator
+  slot's included, removes it as an unsaved edit and the positions
+  renumber. Focus moves to the remove button now at that position (the last
+  one when the last entry went), or, once the row is empty, to the role's Add
+  button (**+ Choose model** in the Claude Code orchestrator slot), or to the
+  role's title when no Add button can take focus.
+- **Flags.** On the endpoint tab two kinds of entry are flagged, both
+  "Skipped at run time.": an entry on the blacklist, tinted red with the
+  `blacklisted` chip and the blacklist reason, and an entry missing from the
+  gateway's model list, tinted yellow with a `not served` chip and `-` for
+  context and price. An entry carries one flag, the blacklist one when both
+  apply. While the model list cannot be loaded nothing is flagged as not
+  served; the blacklist flag still shows, since it comes from the blacklist
+  panel's data. The Claude Code tab flags nothing.
+- **Model list notice.** While the gateway's model list cannot be loaded, the
+  endpoint tab says so, every context and price reads `-`, and its Add
+  buttons and **+ Blacklist a model** are disabled.
+- **Blacklist.** The blacklist applies to the endpoint channel only, so its
+  panel sits under the endpoint tab only. It lists the models the agent
+  reported incapable and those blacklisted by hand, with reason, sample
+  card, reporter and when each was first and last seen. **+ Blacklist a
+  model** opens the picker over the gateway's model list, where a model
+  already on the blacklist is listed as `blacklisted` and cannot be picked.
+  A pick writes at once, outside the channel drafts
+  (`POST /api/admin/model-blacklist`, reason "blacklisted by operator"):
+  the table, the row flags and the role pickers update, and a refused write
+  shows its error above the panel. Like the Add buttons, it waits for the
+  gateway's model list and the blacklist to load. **Delist** asks for
+  confirmation, then removes the entry
+  (`DELETE /api/admin/model-blacklist/{slug}`), so the model can be added to
+  rows again, and focus moves to **+ Blacklist a model** (to the panel title
+  while that button is disabled). Either change refreshes the endpoint model
+  list.
 
 ## Keyboard shortcuts
 

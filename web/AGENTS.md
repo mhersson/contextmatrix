@@ -36,8 +36,6 @@ Auto-loaded when working in `web/`. Backend conventions live in the root
   NowRail-open, column-sort preferences, `contextmatrix-manual-order-<project>`,
   `contextmatrix-board-header-collapsed`,
   `contextmatrix-sidebar-repo-collapsed` (sidebar repo sections),
-  `contextmatrix-ladder-provider-filter` (model selection provider chips;
-  stores the set of hidden providers),
   `contextmatrix-round-drafts` (unsent question-round picks, decisions and typed
   own answers kept per session and round until sent; cleared when the round
   closes, pruned per session, capped at 50 entries),
@@ -182,6 +180,13 @@ sidebar opener stays pinned while the kanban scrolls. No other layer changes.
 Both `useSensor()` calls run unconditionally (Rules of Hooks); the result only
 selects which descriptor reaches `useSensors()`. Reuse this setup for new drag
 interactions.
+
+The model rows on the Model selection page (`Admin/ModelRowList.tsx`) add a
+`KeyboardSensor` with `sortableKeyboardCoordinates` to that setup, and put the
+sortable `listeners` and `attributes` on a grip button
+(`setActivatorNodeRef`) instead of the whole row. Their instructions and
+announcements are `MODEL_ROW_DND_ACCESSIBILITY` (`Admin/modelRowDnd.ts`). The
+board keeps no keyboard sensor (`Board.test.tsx` checks it).
 
 ## Cross-cutting UI rules
 

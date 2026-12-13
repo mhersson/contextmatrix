@@ -786,7 +786,7 @@ export interface CreateCredentialInput {
   secret: string;
 }
 
-// Admin - blacklisted models (reported incapable by the agent backend).
+// Admin - blacklisted models (reported incapable by the agent backend, or blacklisted by hand).
 // Timestamps are unix seconds.
 export interface ModelBlacklistEntry {
   slug: string;
@@ -799,23 +799,6 @@ export interface ModelBlacklistEntry {
 
 export interface ModelBlacklist {
   models: ModelBlacklistEntry[];
-}
-
-// Admin - selector tier ladders and the pick preview. Shapes mirror the
-// /api/admin/selector/* endpoints; every tier is always present.
-export type SelectorRole = 'coder' | 'reviewer';
-export type SelectorTier = 'simple' | 'moderate' | 'complex' | 'critical';
-export type TierBars = Record<SelectorTier, number>;
-export type SelectorLadders = Record<SelectorRole, TierBars>;
-
-export interface SelectorLaddersResponse {
-  ladders: SelectorLadders;
-  defaults: TierBars;
-  /** The stored price headroom, or the built-in one when nothing is stored. */
-  headroom: number;
-  headroom_default: number;
-  is_default: boolean;
-  updated_at?: string;
 }
 
 /** Global LLM channel: the configured endpoint, or the Claude Code subscription. */
@@ -1023,112 +1006,6 @@ export interface SentinelInfo {
   updated_by?: string;
 }
 
-/** Where a candidate's price came from; `aa` is the Artificial Analysis list price, shown when the gateway publishes none. */
-export type SelectorPriceSource = 'gateway' | 'aa' | 'none' | '';
-
-/** Whether a candidate's priors are AA scores or an operator model_priors entry. */
-export type SelectorPriorSource = 'aa' | 'model_priors';
-
-export interface SelectorCandidate {
-  slug: string;
-  creator: string;
-  coder_prior: number;
-  reviewer_prior: number;
-  prompt_price_per_tok: number;
-  completion_price_per_tok: number;
-  context_window: number;
-  price_source: SelectorPriceSource;
-  /** The AA slug an automatic join scored the priors from; empty for a model_priors entry and for a served candidate on the OpenRouter leg. */
-  scored_from: string;
-  prior_source: SelectorPriorSource;
-}
-
-export interface SelectorFavoriteRule {
-  tier: string;
-  role?: string;
-  models: string[];
-}
-
-/** The LLM channel mode whose catalog a selector response came from: the Claude Code catalog while card runs start on Claude Code, else the served one. */
-export type SelectorCatalog = 'claude_code' | 'endpoint';
-
-export interface SelectorCandidatesResponse {
-  catalog: SelectorCatalog;
-  candidates: SelectorCandidate[];
-  favorites: SelectorFavoriteRule[];
-  blacklist: string[];
-  quality_floor: number;
-  catalog_refreshed_at: string;
-  /** llm_endpoint.reasoning_effort, the effort the gateway pins for its OpenAI models; empty when unset. */
-  reasoning_effort: string;
-  /** AA's intelligence_index_version; empty when AA sent none or the catalog has no AA data. */
-  intelligence_index_version: string;
-  /** AA rows with an intelligence index. */
-  aa_scored_models: number;
-  /** Gateway models with tool use (Claude Code catalog IDs for the claude_code catalog) joined to a scored AA row, before the allowlist and the floor; model_priors entries are not counted. */
-  served_scored_models: number;
-  /** The best AA score, the normalizer behind prior 1.00; 0 when there is none. */
-  best_aa_score: number;
-}
-
-export type SelectorPickSource = 'auto' | 'favorite' | 'pinned' | 'capable-default';
-
-export interface SelectorPick {
-  model: string;
-  context_window: number;
-  role: SelectorRole;
-  requested_tier: SelectorTier;
-  /** Empty when the pick clears no rung (ok false). */
-  met_tier: SelectorTier | '';
-  requested_bar: number;
-  prior: number;
-  has_prior: boolean;
-  source: SelectorPickSource;
-  duplicate: boolean;
-  ok: boolean;
-  price_per_tok: number;
-  price_source: SelectorPriceSource;
-}
-
-export interface SelectorPoolEntry {
-  model: string;
-  prior: number;
-  price_per_tok: number;
-  outcome: 'selected' | 'in-band' | 'out-of-band';
-}
-
-export interface SelectorFilteredOut {
-  reason: string;
-  models: string[];
-}
-
-export interface SelectorReport {
-  rung: SelectorTier | '';
-  bar: number;
-  pool: SelectorPoolEntry[];
-  filtered_out: SelectorFilteredOut[];
-}
-
-export interface SelectorPickReport {
-  pick: SelectorPick;
-  report: SelectorReport;
-}
-
-export interface SelectorSeat extends SelectorPickReport {
-  walked: boolean;
-}
-
-export interface SelectorTierPreview {
-  coder: SelectorPickReport;
-  reviewer: SelectorPickReport;
-  panel: SelectorSeat[];
-}
-
-export interface SelectorPreview {
-  catalog: SelectorCatalog;
-  tiers: Record<SelectorTier, SelectorTierPreview>;
-}
-
 export type ChatStatus = 'cold' | 'active' | 'warm-idle' | 'ending';
 
 export type SessionKind = 'chat' | 'architect';
@@ -1239,6 +1116,89 @@ export interface ModelCatalogResponse {
   // endpoint's served list; 'none' = no catalog builder configured server-side.
   source: 'openrouter' | 'endpoint' | 'none';
   models: ModelCatalogEntry[];
+}
+
+// Model rows - per channel and role, the ordered models the operator chose.
+// Shapes mirror /api/admin/model-rows and /api/projects/{project}/model-rows.
+export type ModelRole = 'orchestrator' | 'coder' | 'reviewer';
+
+export const MODEL_ROLES: readonly ModelRole[] = ['orchestrator', 'coder', 'reviewer'];
+
+/** Claude Code's --effort levels (config.ClaudeCodeEfforts on the server). */
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+export interface ModelRow {
+  models: string[];
+  /** claude_code only; absent when the row has no effort of its own. */
+  effort?: Effort;
+}
+
+/** A role key is present only when that role has a row. */
+export type ChannelRows = Partial<Record<ModelRole, ModelRow>>;
+
+/** One scope's rows; the server always sends both channel keys. */
+export type ModelRowScope = Record<LLMChannel, ChannelRows>;
+
+/** Body of PUT /api/projects/{project}/model-rows: a missing channel leaves no project rows on it. */
+export type ProjectModelRowsInput = Partial<Record<LLMChannel, ChannelRows>>;
+
+/** Each channel's default model settings from the config; unset values are "". */
+export interface ModelRowsDefaults {
+  endpoint: { model: string };
+  claude_code: { model: string; effort: Effort | '' };
+}
+
+/** Shape of GET /api/admin/model-rows and PUT /api/admin/model-rows/{channel}. */
+export interface ModelRowsResponse {
+  rows: ModelRowScope;
+  defaults: ModelRowsDefaults;
+  /** The channels the agent backend can run on, endpoint first. */
+  channels: LLMChannel[];
+  /** Latest global row written; both absent while there are no global rows. */
+  updated_at?: string;
+  updated_by?: string;
+}
+
+/** Shape of GET and PUT /api/projects/{project}/model-rows. */
+export interface ProjectModelRowsResponse {
+  project: ModelRowScope;
+  global: ModelRowScope;
+  defaults: ModelRowsDefaults;
+  channels: LLMChannel[];
+  /** Latest row the project holds; both absent while the project has no rows. */
+  updated_at?: string;
+  updated_by?: string;
+}
+
+/** One entry of GET /api/models?channel=. */
+export interface ChannelModel {
+  id: string;
+  /** Context window in tokens; 0 when the gateway publishes none. */
+  max_tokens: number;
+  /** USD per token; 0 on claude_code. */
+  prompt_price_per_tok: number;
+  completion_price_per_tok: number;
+  /** False when nothing prices the model; a price of 0 is priced. Always false on claude_code. */
+  priced: boolean;
+  /** Endpoint only, present only on a blacklisted model. */
+  blacklisted?: boolean;
+  blacklist_reason?: string;
+  /** claude_code only. */
+  kind?: 'alias' | 'exact';
+}
+
+/** Shape of GET /api/models?channel=endpoint|claude_code. */
+export interface ChannelModelList {
+  source: 'openrouter' | 'endpoint' | 'none' | 'claude_code';
+  channel: LLMChannel;
+  /** False when the endpoint list cannot be loaded; always true on claude_code. */
+  available: boolean;
+  /** Present only when available is false. */
+  error?: string;
+  /** Always an array, [] when unavailable. */
+  models: ChannelModel[];
 }
 
 // Playbooks - a checklist of card and manual entries tracked across

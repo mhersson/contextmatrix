@@ -180,9 +180,9 @@ expansion applies to every path field.
 `/etc/contextmatrix/`. Workflow skills and task skills are two different
 systems; see [Agent workflow](agent-workflow.md).
 
-The selector tier ladders have no config key on either side: they are edited
-on the Model selection admin page, stored in the operational store, and sent
-to the agent with every run. See
+The selector tier ladders have no config key on either side: they are set
+through `PUT /api/admin/selector/ladders`, stored in the operational store,
+and sent to the agent with every run. See
 [model selection](model-selection.md#tiers-are-quality-floors-not-buckets).
 
 The `knowledge` block and the audit log's line format are described in

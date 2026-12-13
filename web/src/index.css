@@ -2792,15 +2792,11 @@ textarea {
 }
 
 /* ============================================================
-   Tier ladders admin page (.tl-*). Sits on the .apd-* dashboard
-   language - same tokens and panels; only the chart, preview and
-   blacklist internals are new. The per-element colour tokens
-   (--tier-c, --sw-c, --handle-c) are set inline.
+   Model selection admin page shell (.tl-*). Sits on the .apd-*
+   dashboard language - same tokens and panels; the switch is shared
+   with the Sentinel admin page.
    ============================================================ */
 .tl-page {
-  --tl-coder: var(--blue);
-  --tl-reviewer: var(--purple);
-  --tl-shared: var(--green);
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -2819,26 +2815,6 @@ textarea {
   gap: var(--apd-gap);
   padding: var(--apd-gap) var(--apd-pad) 28px;
 }
-.tl-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.9fr);
-  gap: var(--apd-gap);
-  align-items: start;
-}
-@media (max-width: 1100px) {
-  .tl-grid {
-    grid-template-columns: 1fr;
-  }
-}
-@media (max-width: 768px) {
-  /* The strip wraps here; its actions must wrap too or Save runs off the screen. */
-  .tl-page .apd-strip-actions {
-    flex-shrink: 1;
-    flex-wrap: wrap;
-    min-width: 0;
-    row-gap: 6px;
-  }
-}
 .tl-error {
   font-size: 12.5px;
   color: var(--red);
@@ -2854,7 +2830,7 @@ textarea {
   row-gap: 6px;
 }
 
-/* --- status pill and the separate reviewer ladder switch --- */
+/* --- status pill and switch --- */
 .tl-status {
   display: inline-flex;
   align-items: center;
@@ -2915,431 +2891,12 @@ textarea {
 .tl-switch.on .tl-switch-knob::after {
   transform: translateX(12px);
 }
-.tl-headroom {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--grey1);
-}
-.tl-headroom input {
-  /* Room for "1.25" beside the native spinner at the meta line's 10.5px mono. */
-  width: 6.5em;
-  font: inherit;
-  font-variant-numeric: tabular-nums;
-  color: inherit;
-  background: transparent;
-  border: 1px solid var(--bg3);
-  border-radius: 4px;
-  padding: 1px 6px;
-}
-.tl-headroom input[aria-invalid='true'] {
-  border-color: var(--red);
-}
-
-.tl-menu {
-  position: fixed;
-  z-index: 40;
-  min-width: 180px;
-  padding: 4px 0;
-  background: var(--bg2);
-  border: 1px solid var(--bg3);
-  border-radius: 6px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
-  display: flex;
-  flex-direction: column;
-}
-.tl-menu-head {
-  padding: 5px 12px 4px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--grey1);
-  border-bottom: 1px solid var(--bg3);
-  margin-bottom: 3px;
-  max-width: 320px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.tl-menu-item {
-  background: transparent;
-  border: none;
-  text-align: left;
-  padding: 7px 12px;
-  font-family: var(--font-sans);
-  font-size: 12px;
-  color: var(--fg);
-  cursor: pointer;
-}
-.tl-menu-item:hover,
-.tl-menu-item:focus-visible {
-  background: var(--bg3);
-  outline: none;
-}
-.tl-menu-item.danger {
-  color: var(--red);
-}
-.tl-legend {
-  display: flex;
-  gap: 14px;
-  flex-wrap: wrap;
-  margin-top: 10px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--grey1);
-}
-.tl-legend span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.tl-legend .tl-sw {
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
-  background: var(--sw-c);
-}
-.tl-legend .tl-legend-note {
-  margin-left: auto;
-}
-.tl-provider-row {
-  --provider-accent: var(--aqua);
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  align-items: center;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--grey1);
-}
-.tl-provider-row .tl-chip {
-  font: inherit;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  border: 1px solid var(--bg4);
-  border-radius: 9999px;
-  padding: 1px 8px;
-  color: var(--fg);
-  background: var(--bg1);
-  cursor: pointer;
-}
-.tl-provider-row .tl-chip small {
-  color: var(--grey1);
-  font-size: inherit;
-}
-.tl-provider-row .tl-chip.off {
-  opacity: 0.4;
-  text-decoration: line-through;
-}
-.tl-provider-row .tl-provider-btn {
-  background: transparent;
-  border: none;
-  padding: 0;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--grey1);
-  cursor: pointer;
-}
-.tl-provider-row .tl-provider-btn:hover {
-  color: var(--provider-accent);
-}
-
-/* --- selection chart (SVG); per-dot colours are set inline from the role tokens --- */
-.tl-chart {
-  position: relative;
-  min-width: 0;
-  user-select: none;
-}
-.tl-chart svg {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-.tl-chart text {
-  fill: var(--grey1);
-  font-family: var(--font-sans);
-  font-size: 11px;
-}
-.tl-chart-grid line {
-  stroke: var(--bg2);
-}
-.tl-chart-gutter {
-  fill: var(--bg1);
-  opacity: 0.6;
-}
-.tl-chart-band {
-  opacity: 0.16;
-}
-.tl-chart-floor-area {
-  fill: var(--bg-red);
-  opacity: 0.35;
-}
-.tl-chart-floor {
-  stroke: var(--red);
-  stroke-dasharray: 3 3;
-}
-.tl-chart text.tl-chart-floor-label {
-  fill: var(--red);
-}
-.tl-chart-link {
-  stroke: var(--grey1);
-  stroke-width: 1;
-}
-.tl-chart-pt {
-  stroke-width: 2;
-}
-.tl-chart-pt.has-menu {
-  cursor: context-menu;
-}
-.tl-chart-tier {
-  stroke-width: 1;
-  opacity: 0.9;
-}
-.tl-chart-tier.selected {
-  stroke-width: 2;
-  opacity: 1;
-}
-.tl-chart-connector {
-  stroke-width: 1;
-}
-.tl-chart-handle {
-  cursor: grab;
-  touch-action: none;
-  outline: none;
-}
-.tl-chart-handle rect {
-  fill: var(--bg1);
-  stroke: var(--handle-c);
-  stroke-width: 1;
-}
-.tl-chart .tl-chart-handle text {
-  fill: var(--fg);
-  font-family: var(--font-mono);
-  font-size: 10px;
-}
-.tl-chart-handle:hover rect {
-  fill: color-mix(in srgb, var(--handle-c) 14%, var(--bg1));
-}
-/* Outlines on SVG groups are unreliable, so focus thickens and tints the box. */
-.tl-chart-handle:focus-visible rect {
-  stroke-width: 2;
-  fill: color-mix(in srgb, var(--handle-c) 22%, var(--bg1));
-}
-.tl-chart-handle.dragging {
-  cursor: grabbing;
-}
-.tl-chart-handle.dragging rect {
-  fill: color-mix(in srgb, var(--handle-c) 22%, var(--bg1));
-}
-.tl-chart-strike {
-  stroke: var(--red);
-  stroke-width: 2;
-}
-.tl-chart text.tl-chart-label {
-  fill: var(--fg);
-  font-weight: 600;
-}
-/* Overlays must not steal the pointer from the dots under them. */
-.tl-chart-tier,
-.tl-chart-tier-label,
-.tl-chart-connector,
-.tl-chart-link,
-.tl-chart-strike,
-.tl-chart-label,
-.tl-chart-band,
-.tl-chart-band-label {
-  pointer-events: none;
-}
-.tl-chart-tip {
-  position: fixed;
-  z-index: 40;
-  pointer-events: none;
-  max-width: 280px;
-  padding: 6px 8px;
-  background: var(--bg0);
-  border: 1px solid var(--bg5);
-  border-radius: 6px;
-  color: var(--fg);
-  font-family: var(--font-sans);
-  font-size: 12px;
-  line-height: 1.4;
-}
-.tl-chart-tip b {
-  font-family: var(--font-mono);
-  font-weight: 600;
-}
-.tl-chart-tip-bl {
-  color: var(--red);
-}
-
-/* --- pick preview --- */
-.tl-pv-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 11.5px;
-}
-.tl-pv-table th {
-  padding: 6px 7px;
-  text-align: left;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  font-weight: 500;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--grey1);
-  border-bottom: 1px solid var(--bg1);
-}
-.tl-pv-table td {
-  padding: 8px 7px;
-  vertical-align: top;
-  border-top: 1px solid var(--bg1);
-}
-.tl-pv-table th:first-child,
-.tl-pv-table td:first-child {
-  padding-left: 14px;
-}
-.tl-pv-table th:last-child,
-.tl-pv-table td:last-child {
-  padding-right: 14px;
-}
-/* Horizontal scrolling only if the columns' narrowest widths still overflow. */
-.tl-page .tl-pv {
-  overflow-x: auto;
-}
-.tl-pv-tier {
-  cursor: pointer;
-}
-.tl-pv-tier:hover {
-  background: var(--bg1);
-}
-.tl-pv-tier.sel {
-  background: var(--bg-blue);
-}
-.tl-pv-tiercell {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.tl-pv-tier-name {
-  align-self: flex-start;
-  padding: 0;
-  border: 0;
-  background: none;
-  cursor: pointer;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  color: var(--tier-c);
-}
-.tl-pv-tier-bar,
-.tl-pv-count {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--grey0);
-}
-.tl-pv-c {
-  color: var(--tl-coder);
-}
-.tl-pv-r {
-  color: var(--tl-reviewer);
-}
-.tl-pv-model {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.tl-pv-name {
-  min-width: 0;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--fg);
-  overflow-wrap: anywhere;
-}
-.tl-pv-none {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--grey0);
-}
-.tl-pv-src {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  color: var(--purple);
-}
-.tl-pv-chip {
-  background: color-mix(in srgb, var(--tier-c) 16%, transparent);
-  color: var(--tier-c);
-}
-.tl-pv-price {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--grey1);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.tl-pv-list {
-  margin-left: 4px;
-  font-size: 9px;
-  color: var(--orange);
-  text-decoration: none;
-  cursor: help;
-}
-.tl-pv[aria-busy="true"] .tl-pv-table {
-  opacity: 0.55;
-  transition: opacity 120ms;
-}
-.tl-pv-error {
-  margin: 0;
-  padding: 8px 14px;
-  font-size: 11.5px;
-  color: var(--red);
-  border-bottom: 1px solid var(--bg1);
-}
-.tl-pending {
-  color: var(--yellow);
-}
-.tl-seats {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-/* One flowing line per seat; names may break anywhere so the column can shrink to its prices. */
-.tl-seat {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  line-height: 1.35;
-  color: var(--fg);
-  overflow-wrap: anywhere;
-}
-.tl-seat b {
-  font-weight: 500;
-  color: var(--grey0);
-}
-.tl-seat.dup .tl-seat-name {
-  color: var(--grey1);
-}
-.tl-seat-px {
-  color: var(--grey1);
-  white-space: nowrap;
-}
-.tl-walked {
-  color: var(--orange);
-  white-space: nowrap;
-}
-.tl-hint,
 .tl-foot {
   margin: 0;
   font-size: 11.5px;
   color: var(--grey1);
   padding: 0 14px 12px;
   line-height: 1.45;
-}
-.tl-hint em {
-  color: var(--orange);
-  font-style: normal;
 }
 
 /* --- blacklist panel --- */
@@ -3399,6 +2956,544 @@ textarea {
 }
 .tl-bl-actions {
   text-align: right;
+}
+
+/* ============================================================
+   Model selection admin page (.ms-*): channel tabs, the per-channel
+   save cluster and the role panels, on the .tl-page shell and the
+   .apd-panel shell. All muted text is --blueprint-quiet-strong.
+   ============================================================ */
+.ms-col {
+  max-width: 1080px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--apd-gap);
+}
+/* .ps-tabs sits later in this file and pins the settings strip; this one scrolls with the page. */
+.ps-tabs.ms-tabs {
+  position: static;
+  background: transparent;
+}
+.ms-active-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 2px;
+  padding: 2px 7px 2px 6px;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklab, var(--green) 50%, transparent);
+  font-size: 10px;
+  line-height: 1;
+  color: var(--fg);
+}
+.ms-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1.5px solid var(--grey0);
+}
+.ms-dot--on {
+  background: var(--green);
+  border-color: var(--green);
+}
+.ms-channel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--apd-gap);
+}
+.ms-channel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+}
+.ms-channel-note {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--blueprint-quiet-strong);
+}
+/* Right-aligned also when the head has no note. */
+.ms-save {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.ms-notice {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 2px solid var(--yellow);
+  border-radius: 0 4px 4px 0;
+  background: color-mix(in oklab, var(--bg-yellow) 55%, transparent);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--fg);
+}
+
+/* --- role panel --- */
+.ms-role {
+  --ms-grip: 24px;
+  --ms-act: 28px;
+  --ms-cols: var(--ms-grip) 22px minmax(0, 1fr) 64px 160px var(--ms-act);
+  /* .apd-panel clips; the model picker leaves the panel. */
+  overflow: visible;
+}
+.ms-role--cc {
+  --ms-cols: var(--ms-grip) 22px minmax(0, 1fr) auto var(--ms-act);
+}
+.ms-role-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px 4px;
+}
+.ms-role-titles {
+  min-width: 0;
+}
+.ms-role-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ms-role-order {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--fg);
+  max-width: 76ch;
+  text-wrap: balance;
+}
+.ms-role-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.ms-role-uses {
+  margin: 0;
+  padding: 3px 14px 9px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  color: var(--blueprint-quiet-strong);
+}
+.ms-role-uses b {
+  margin-right: 6px;
+  font-weight: 500;
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--blueprint-quiet-strong);
+}
+.ms-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ms-list-head,
+.ms-row {
+  display: grid;
+  grid-template-columns: var(--ms-cols);
+  gap: 10px;
+  align-items: center;
+}
+.ms-list-head {
+  padding: 6px 14px;
+  border-top: 1px solid var(--bg1);
+  border-bottom: 1px solid var(--bg1);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--blueprint-quiet-strong);
+}
+.ms-list-head > :nth-child(4),
+.ms-list-head > :nth-child(5) {
+  text-align: right;
+}
+.ms-row {
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--bg1);
+}
+.ms-row:last-child {
+  border-bottom: 0;
+}
+.ms-role--cc .ms-list {
+  border-top: 1px solid var(--bg1);
+}
+.ms-row:hover {
+  background: color-mix(in srgb, var(--bg1) 60%, transparent);
+}
+.ms-pos {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--blueprint-quiet-strong);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ms-model {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 8px;
+}
+.ms-id {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.ms-ctx,
+.ms-price {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--blueprint-quiet-strong);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ms-noprice {
+  font-style: italic;
+}
+.ms-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+}
+.ms-kind {
+  font-size: 10px;
+  padding: 2px 7px;
+  background: var(--bg2);
+  color: var(--blueprint-quiet-strong);
+  border-color: var(--bg4);
+}
+
+/* --- Grip, remove button, flagged and lifted entries --- */
+.ms-grip,
+.ms-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--blueprint-quiet);
+}
+.ms-grip {
+  width: 22px;
+  height: 26px;
+  cursor: grab;
+  touch-action: none;
+}
+.ms-grip:hover,
+.ms-icon-btn:hover {
+  color: var(--fg);
+  background: var(--bg2);
+}
+.ms-grip[aria-pressed='true'] {
+  color: var(--fg);
+  cursor: grabbing;
+}
+.ms-icon-btn {
+  width: 24px;
+  height: 24px;
+}
+.ms-icon-btn--remove:hover {
+  color: var(--red);
+  background: var(--bg-red);
+}
+.ms-grip:focus-visible,
+.ms-icon-btn:focus-visible,
+.ms-opt-btn:focus-visible {
+  outline: 2px solid var(--aqua);
+  outline-offset: 1px;
+}
+.ms-row--flag-bl {
+  background: color-mix(in oklab, var(--bg-red) 45%, transparent);
+}
+.ms-row--flag-gone {
+  background: color-mix(in oklab, var(--bg-yellow) 55%, transparent);
+}
+.ms-row--flag-bl:hover {
+  background: color-mix(in oklab, var(--bg-red) 60%, transparent);
+}
+.ms-row--flag-gone:hover {
+  background: color-mix(in oklab, var(--bg-yellow) 70%, transparent);
+}
+.ms-row--flag-bl .ms-id,
+.ms-row--flag-gone .ms-id,
+.ms-row--flag-bl .ms-ctx,
+.ms-row--flag-gone .ms-ctx,
+.ms-row--flag-bl .ms-price,
+.ms-row--flag-gone .ms-price {
+  color: var(--blueprint-quiet-strong);
+}
+.ms-chip-gone {
+  font-size: 10px;
+  padding: 1px 6px;
+  flex-shrink: 0;
+  background: var(--bg-yellow);
+  color: var(--fg);
+  border: 1px solid color-mix(in oklab, var(--yellow) 60%, transparent);
+}
+.ms-flag-line {
+  flex-basis: 100%;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--fg);
+}
+.ms-flag-line b {
+  font-weight: 600;
+}
+/* After the flag tints, hover included: the lifted look wins while the pointer drags over the row. */
+.ms-row.is-dragging {
+  position: relative;
+  z-index: 2;
+  background: var(--bg2);
+  border-radius: 4px;
+  box-shadow:
+    inset 0 0 0 1px var(--aqua),
+    0 6px 18px -6px color-mix(in oklab, var(--bg-dim) 80%, transparent);
+}
+.ms-empty {
+  margin: 4px 14px 2px;
+  padding: 11px 13px;
+  border: 1px dashed var(--bg5);
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--blueprint-quiet-strong);
+}
+.ms-empty code,
+.ms-hint code,
+.ms-channel-note code {
+  font-size: 0.92em;
+  color: var(--fg);
+}
+.ms-hint {
+  margin: 0;
+  padding: 7px 14px 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--blueprint-quiet-strong);
+}
+
+/* --- Add button and model picker --- */
+.ms-add {
+  position: relative;
+  padding: 9px 14px 12px;
+}
+.ms-add-reason {
+  margin-left: 10px;
+  font-size: 11.5px;
+  color: var(--blueprint-quiet-strong);
+}
+/* .apd-panel clips; the blacklist picker leaves the panel. */
+.ms-bl {
+  overflow: visible;
+}
+.ms-bl .ms-add {
+  padding-top: 10px;
+}
+.ms-picker {
+  position: absolute;
+  left: 14px;
+  top: 40px;
+  z-index: 30;
+  width: min(620px, calc(100% - 28px));
+  padding: 8px;
+  border: 1px solid var(--bg3);
+  border-radius: 6px;
+  background: var(--bg2);
+  box-shadow: 0 14px 34px -10px color-mix(in oklab, var(--bg-dim) 85%, transparent);
+  --field-bg: var(--bg1);
+}
+.ms-picker--cc {
+  width: min(500px, calc(100% - 28px));
+}
+.ms-picker-input {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 7px 10px;
+}
+.ms-opt-head,
+.ms-opt-btn {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px 160px;
+  gap: 10px;
+  align-items: center;
+}
+.ms-picker--cc .ms-opt-btn {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.ms-opt-head {
+  padding: 9px 8px 4px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--blueprint-quiet-strong);
+}
+.ms-opt-head > :nth-child(n + 2) {
+  text-align: right;
+}
+.ms-opts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 268px;
+  overflow-y: auto;
+}
+.ms-opt-btn {
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--fg);
+  cursor: pointer;
+}
+.ms-opt-btn[aria-disabled='true'] {
+  color: var(--blueprint-quiet-strong);
+  cursor: default;
+}
+/* After the disabled rule: a highlighted option shows all its text in --fg, also one that cannot be added. */
+.ms-opt-btn.is-hi {
+  background: var(--bg-visual);
+}
+.ms-opt-btn.is-hi,
+.ms-opt-btn.is-hi .ms-opt-ctx,
+.ms-opt-btn.is-hi .ms-opt-price,
+.ms-opt-btn.is-hi .ms-opt-note,
+.ms-opt-btn.is-hi .ms-opt-why {
+  color: var(--fg);
+}
+.ms-opt-id {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  min-width: 0;
+}
+.ms-opt-name {
+  overflow-wrap: anywhere;
+}
+.ms-opt-why {
+  flex-basis: 100%;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--blueprint-quiet-strong);
+}
+.ms-opt-ctx,
+.ms-opt-price,
+.ms-opt-note {
+  text-align: right;
+  color: var(--blueprint-quiet-strong);
+  white-space: nowrap;
+}
+.ms-opt-note {
+  font-size: 10.5px;
+}
+.ms-opt-group {
+  padding: 9px 8px 3px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--blueprint-quiet-strong);
+}
+.ms-hit {
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--aqua);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
+.ms-picker-msg {
+  margin: 8px 8px 2px;
+  padding: 2px 0 2px 8px;
+  border-left: 2px solid var(--red);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg);
+}
+.ms-picker-msg--info {
+  border-left-color: var(--bg4);
+  color: var(--blueprint-quiet-strong);
+}
+.ms-picker-foot {
+  margin: 8px 8px 2px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--blueprint-quiet-strong);
+}
+
+/* --- Effort (Claude Code rows); the chevron is drawn here, since bf-state-select's is a hex image --- */
+.ms-effort {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--blueprint-quiet-strong);
+}
+.ms-select {
+  position: relative;
+  display: inline-flex;
+}
+.ms-select select {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  padding: 5px 28px 5px 10px;
+  border: 1px solid var(--bg3);
+  border-radius: 6px;
+  background: var(--bg1);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.ms-select select:hover {
+  border-color: var(--bg5);
+}
+.ms-select select:focus {
+  outline: none;
+  border-color: var(--aqua);
+}
+.ms-select::after {
+  content: '';
+  position: absolute;
+  right: 11px;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  margin-top: -4px;
+  border: solid var(--grey1);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.ms-select--unset select {
+  color: var(--blueprint-quiet-strong);
+}
+/* Native popups take the select's colour; the levels must not look disabled while the row is unset. */
+.ms-select--unset select option:not([value='']) {
+  color: var(--fg);
 }
 
 /* Playbook entry node - agent-active card pulses aqua to signal it's the
@@ -10088,32 +10183,6 @@ button.bp-rv-head {
 
 .pb-followups-row + .pb-followups-row {
   border-top: 1px solid color-mix(in srgb, var(--yellow) 25%, transparent);
-}
-
-/* --- data-source strip and ladder panel body --- */
-.tl-source {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-  font-size: 12px;
-  color: var(--grey1);
-  background: var(--bg0);
-  border: 1px solid var(--bg3);
-  border-radius: 8px;
-  padding: 8px 12px;
-}
-.tl-source b {
-  color: var(--fg);
-  font-weight: 600;
-}
-.tl-source a {
-  color: var(--blue);
-}
-.tl-panel-body {
-  padding: 0 14px 12px;
-}
-.tl-panel-body .tl-provider-row {
-  margin: 4px 0 8px;
 }
 
 /* Waiting for you: yellow-tinted band above Work; the badge is shared with row, tab and project signals. */

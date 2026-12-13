@@ -40,9 +40,9 @@ export interface AutomationCheckboxesProps {
   /** OpenRouter catalog slugs for pin autocomplete; [] = free-text only. */
   models?: string[];
   /**
-   * Slugs on the ops.db model blacklist (reported incapable by the agent
-   * backend). Passed through to ModelPinsSection which renders a marker next
-   * to flagged entries; selection stays enabled for them by design.
+   * Slugs on the ops.db model blacklist. Passed through to ModelPinsSection
+   * which renders a marker next to flagged entries; selection stays enabled
+   * for them by design.
    */
   blacklistedSlugs?: string[];
   /**
