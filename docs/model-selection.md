@@ -823,9 +823,10 @@ authoritative review pass), never a retry mechanism.
 
 ## The blacklist
 
-The blacklist is one of three selection data sets in `ops.db`, beside the
-operator-edited tier ladders (`selector_ladder`) and price headroom
-(`selector_headroom`). Agent reports and operators feed it.
+The blacklist is one of the selection data sets in `ops.db`, beside the
+operator-edited tier ladders (`selector_ladder`), the price headroom
+(`selector_headroom`) and the model rows (`model_rows`). Agent reports and
+operators feed it.
 
 `report_incapable_model` records a slug with a reason, an optional sample
 card, and the reporting agent id, and increments
