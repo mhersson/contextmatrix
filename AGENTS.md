@@ -32,7 +32,7 @@ Read the relevant one before working in its area:
 | `docs/api-reference.md`        | REST endpoints, agent identification, error format, response codes.                                                                               |
 | `docs/gotchas.md`              | YAML, go-git, SSE, MCP, Vite, stdlib quirks. Skim before your first commit each session.                                                          |
 | `docs/remote-execution.md`     | Agent and chat backends, webhook protocol, worker lifecycle, MCP auth, Claude Code subscription mode.                                           |
-| `docs/model-selection.md`      | Model catalog pipeline, AA rating, tier bars, pins/favorites/blacklist.                                                                           |
+| `docs/model-selection.md`      | Model rows, resolution, model lists, the trigger's selection, the agent's row walk, pins, blacklist.                                              |
 | `docs/configuration.md`        | Config discovery, `CONTEXTMATRIX_*` override rules, CLI subcommands, state-dir stores, troubleshooting.                                           |
 | `docs/authentication.md`       | `auth.mode` on the wire: bootstrap, invites, admin gate, credential pool, escape hatches, security posture.                                       |
 | `docs/boards.md`               | Project creation, every `.board.yaml` field, body templates, the six built-in states, custom workflow skills.                                     |

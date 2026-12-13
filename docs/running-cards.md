@@ -167,8 +167,10 @@ subscription instead of calling the endpoint (see
   (`opus` as is, `anthropic/claude-opus-5.5` as `claude-opus-5-5`; CM lists
   such pins in the run's `selection.models`) and clears any other pin for that
   run, with one activity-log note per cleared pin. On the endpoint channel a
-  pin the gateway's list lacks, a Claude Code alias or ID among them, is
-  cleared the same way. The note comes from the agent; CM writes none.
+  pin missing from the run's `selection.models` is skipped instead, with one
+  activity-log note per pin per run; while that list is empty, only a Claude
+  Code form without a `/` (an alias or a bare `claude-*` ID) is skipped. The
+  note comes from the agent; CM writes none.
 - **Usage limit.** A run that hits the subscription's usage limit parks (see
   [Parked cards](#parked-cards)); Sentinel can rerun it after the reset (see
   [Sentinel reruns](#sentinel-reruns)).
@@ -357,7 +359,7 @@ Code run has no per-card cost ceiling.
 
 - [Remote execution](remote-execution.md) - webhooks, lifecycle, security
 - [Agent workflow](agent-workflow.md) - phases, gates, skills
-- [Model selection](model-selection.md) - tiers, pins, favorites
+- [Model selection](model-selection.md) - model rows, pins, the blacklist
 - [Data model](data-model.md) - every card field
 - [MCP integration](mcp.md) - the tools the worker calls
 - [Shared boards](shared-boards.md) - runs on other instances

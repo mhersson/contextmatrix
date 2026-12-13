@@ -1045,8 +1045,8 @@ Code alias or ID and no blacklist; any other start maps its model to a Claude
 Code alias or ID by form alone. The
 [`/trigger`](#post-agent_urltrigger) and
 [`/chat/start`](#post-chat_urlchatstart) field tables give each field;
-[model selection](model-selection.md#the-claude-code-catalog) describes the
-catalog.
+[model selection](model-selection.md#claude-code-models) describes the
+Claude Code model list.
 
 ### Sticky runs
 

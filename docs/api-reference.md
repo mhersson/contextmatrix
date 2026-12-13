@@ -764,8 +764,11 @@ posture as project management), admin-gated in `multi` (**403
 Returns every model the agent backend has reported incapable via the MCP
 `report_incapable_model` tool or an operator has blacklisted by hand. A
 blacklisted model cannot be added to an `endpoint` model row (see
-`PUT /api/admin/model-rows/{channel}`); one already in a row stays there.
-Only a card pin overrides the blacklist: pins accept blacklisted models.
+`PUT /api/admin/model-rows/{channel}`); one already in a row stays there, and
+the agent skips it in every endpoint row walk and seat. A card pin still runs
+a blacklisted model (pins accept them), and so do the orchestrator seats and
+Sentinel run kinds when it is the channel default
+([model-selection.md](model-selection.md#the-blacklist)).
 Timestamps are unix seconds; `sample_card` is omitted when the report carried
 none:
 
@@ -2110,7 +2113,7 @@ refresh by re-fetching.
 
 Admin-only in `auth.mode: multi`. Re-prices every card in the project from
 the current catalog prices (see
-[endpoint pricing](model-selection.md#endpoint-pricing)).
+[prices](model-selection.md#prices)).
 
 ```json
 { "default_model": "claude-sonnet-4-6" }
@@ -3104,7 +3107,7 @@ other value is a 400.
   model the endpoint lists, sorted by ID. Also returned as
   `{"source":"endpoint","models":[],"default":"","architect_default":""}` when
   CM has no model catalog (see
-  [Builder modes](model-selection.md#builder-modes)) and the kind asked for
+  [the endpoint list](model-selection.md#the-endpoint-list)) and the kind asked for
   does not start in `claude_code` mode (`architect_default` is still the
   architect entry's default when that backend is configured).
 - `"claude_code"`: new sessions of the kind asked for start in `claude_code`
