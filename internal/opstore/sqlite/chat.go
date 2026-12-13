@@ -767,9 +767,9 @@ func scanSession(sc scanner) (chat.Session, error) {
 // recorded, never CM's estimate), a chat's estimate.
 const sessionCostExpr = "CASE WHEN kind = 'architect' THEN COALESCE(spent_usd, 0) ELSE estimated_cost_usd END"
 
-// sessionSubscriptionCostExpr is the API-equivalent estimate inside sessionCostExpr.
+// sessionSubscriptionCostExpr is the API-equivalent part of sessionCostExpr.
 // Capped at the session total: a blueprint's total is the backend-reported spend, a
-// different source from CM's own frame estimate.
+// different source from the usage frames CM books.
 const sessionSubscriptionCostExpr = "MIN(COALESCE(subscription_cost_usd, 0), " + sessionCostExpr + ")"
 
 // costRowsSubquery is a UNION ALL over live and archived sessions that exposes

@@ -320,7 +320,7 @@ export interface CostText {
   /** Meter fill against the cap; null without a cap. */
   percent: number | null;
   tone: 'ok' | 'warn' | 'over';
-  /** The suffix naming a subscription estimate in the spend; '' when there is none. */
+  /** The suffix naming the API-equivalent subscription part of the spend; '' when there is none. */
   basis: string;
 }
 
@@ -330,10 +330,10 @@ export interface CostSession {
   subscription_cost_usd?: number;
 }
 
-/** The suffix naming a subscription estimate in a blueprint's spend; '' when there is none. */
+/** The suffix naming the API-equivalent subscription part of a blueprint's spend; '' when there is none. */
 export function costBasis(session: CostSession | undefined): string {
   if (session?.llm_channel === 'claude_code') return ', API-equivalent';
-  return (session?.subscription_cost_usd ?? 0) > 0 ? ', includes an API-equivalent estimate' : '';
+  return (session?.subscription_cost_usd ?? 0) > 0 ? ', includes API-equivalent cost, not billed' : '';
 }
 
 export function costLabel(cost: BlueprintCost, session?: CostSession): CostText {

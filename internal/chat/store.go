@@ -31,8 +31,8 @@ type CostSummary struct {
 	Last30d float64
 	// Prior30d is the same sum over the equal-width window before.
 	Prior30d float64
-	// SubscriptionLast30d is the part of Last30d that is an API-equivalent
-	// subscription estimate, never above a session's own cost.
+	// SubscriptionLast30d is the part of Last30d that is API-equivalent
+	// subscription cost, never above a session's own cost.
 	SubscriptionLast30d float64
 	// Series30d holds one daily sum per day of the window, index 0 the first
 	// day, 0.0 for days with no sessions.
@@ -75,7 +75,7 @@ type Store interface {
 	// race-free even under concurrent increments because the DB performs the
 	// arithmetic, not the caller. Returns the new running totals. Returns
 	// ErrSessionNotFound when no row matches (errors.Is(err, sql.ErrNoRows)).
-	// dSubscriptionCost is the subscription-priced share of the frame: it is
+	// dSubscriptionCost is the frame's subscription cost: it is
 	// added to the all-usage cost and to the subscription total, so pass 0 in
 	// dCost for a frame that is all subscription. unpriced sets the session's
 	// HasUnpriced flag; false never clears it.

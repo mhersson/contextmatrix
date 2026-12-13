@@ -496,8 +496,9 @@ once someone has.
   linking back to the chat ("handed over from a chat" without a link when the
   chat is gone). The pane header shows a blueprint's mode and cost cap,
   and the architect's spend from the blueprint view (the figure the scale bar
-  shows) where a chat's header shows its cost (the gateway's reported cost per
-  turn, else CM's estimate from token counts). A cost that includes Claude
+  shows) where a chat's header shows its cost (per metered turn the gateway's
+  reported cost, else CM's estimate from token counts; on the subscription,
+  Claude Code's own figure). A cost that includes Claude
   subscription usage reads "≈ $Y" when all of it does and
   "$X (≈ $Y subscription)" when mixed, with the same tooltip; a blueprint on
   Claude Code reads its whole spend as "≈ $Y", since the architect's figure
@@ -621,8 +622,8 @@ once someone has.
     architect's spend against the blueprint cap; the meter turns orange at 80%
     and red at the cap. The session's LLM channel labels that spend, each
     step's cost, the popover's spend and the board sheet's run cost:
-    ", API-equivalent" on Claude Code, and ", includes an API-equivalent
-    estimate" on the endpoint once the blueprint ran on the subscription
+    ", API-equivalent" on Claude Code, and ", includes API-equivalent cost,
+    not billed" on the endpoint once the blueprint ran on the subscription
     before. Click it (it is a button, also with no cap set) for a popover with
     the labelled spend, the cap, +$2 / +$5 / +$10 raises (added to the cap, or
     to the spend with no cap), an amount field and a "No cap" choice. An
@@ -826,8 +827,9 @@ dashboard.
   tick box, the pin, the title with a status dot (green while active and
   yellow while warm-idle, as in the sidebar), the project or projects, the
   mode as stored (Blueprints only), the cost and the last activity. The cost
-  follows the one-cost rule: a chat's is the gateway's reported cost per turn,
-  else CM's estimate from token counts; a blueprint's is the architect's
+  follows the one-cost rule: a chat's is, per metered turn, the gateway's
+  reported cost, else CM's estimate from token counts, and on the
+  subscription Claude Code's own figure; a blueprint's is the architect's
   recorded spend and "-" until one is recorded, never CM's estimate. A Claude
   subscription share and usage with no price are labelled as in the pane
   header.

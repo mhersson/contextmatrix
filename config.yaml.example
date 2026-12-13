@@ -161,10 +161,11 @@ theme: "everforest"
 # xhigh or max; empty (the default) sends none, so Claude Code uses its own
 # default. A backend's own reasoning_effort applies only on the endpoint side.
 #
-# Card runs on Claude Code report Claude Code's own figure; CM never prices
-# those reports. Elsewhere (chat sessions, blueprints, Sentinel runs), Claude
-# Code model IDs price like any model: a token_costs row keyed on the ID
-# first, then the served catalog's rate when it knows the name, else the
+# Card runs on Claude Code report Claude Code's own figure, and chat and
+# blueprint usage frames carry it; CM never prices either. Elsewhere (a
+# blueprint's start price, Sentinel runs), Claude Code model IDs price like
+# any model: a token_costs row keyed on the ID first, then the served
+# catalog's rate when it knows the name, else the
 # Artificial Analysis list price when the agent backend is enabled with
 # aa_api_key (backends.agent.aa_api_key). Without that key, the Claude Code
 # model IDs you run need token_costs rows.

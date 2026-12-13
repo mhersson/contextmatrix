@@ -445,7 +445,7 @@ export interface DashboardData {
   chat_cost_usd_last_30d?: number;
   chat_cost_usd_prior_30d?: number;
   chat_cost_series_30d?: number[];
-  /** The part of chat_cost_usd_last_30d that is a subscription estimate. */
+  /** The part of chat_cost_usd_last_30d that is API-equivalent subscription cost, not billed. */
   chat_subscription_cost_usd?: number;
   /** True when a session in chat_cost_usd_last_30d had usage with no price, which the figure leaves out. */
   chat_cost_has_unpriced_last_30d?: boolean;
@@ -1167,7 +1167,7 @@ export interface ChatSession {
   cache_creation_tokens?: number;
   /** Running total in USD. Precision floor ~$0.0001. */
   estimated_cost_usd?: number;
-  /** The part of estimated_cost_usd that is a subscription estimate. */
+  /** The part of estimated_cost_usd that is API-equivalent subscription cost, not billed. */
   subscription_cost_usd?: number;
   /** Once set, never cleared: the session had usage with no price, which its cost (spent_usd for a blueprint) leaves out. */
   has_unpriced?: boolean;

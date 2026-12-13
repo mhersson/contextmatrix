@@ -613,7 +613,7 @@ Chat frames set `session_id` instead of `card_id`. `type` is one of:
 | `stderr`    | A raw stderr line from the container.                                                                                                             |
 | `system`    | Container lifecycle event (started, completed, failed, canceled, promoted). A frame carrying `usage_limit` (`{window?, resets_at?}`, `resets_at` absent when the vendor reported none) says a subscription usage limit stopped the turn; CM relays it to the chat or blueprint pane as `session_updated`. |
 | `user`      | A human message echoed by the backend's `/message` handler.                                                                                       |
-| `usage`     | Per-turn token accounting; `content` is empty. `usage` carries `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, and `cost_usd` (gateway-reported turn cost; absent or 0 means none, and CM prices the turn from its rate table). A subscription frame carries `cost_basis: "subscription"` instead of a cost, and `subscription`, the last-seen windows (`window`, `utilization`, `status`, `resets_at`); CM ignores any `cost_usd` on it and prices it from its rate table as an API-equivalent estimate (see [Cost](#cost)). |
+| `usage`     | Per-turn token accounting; `content` is empty. `usage` carries `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, and `cost_usd` (gateway-reported turn cost; absent or 0 means none, and CM prices the turn from its rate table). A subscription frame carries `cost_basis: "subscription"` and `subscription`, the last-seen windows (`window`, `utilization`, `status`, `resets_at`). Its per-call frames carry no `cost_usd`; at the end of each `claude` process, or of each chat turn, one closing frame per model carries that model's `cost_usd`, Claude Code's API-equivalent figure, and the tokens Claude Code did not stream, usually none. CM books a subscription frame's `cost_usd` as is and never prices one (see [Cost](#cost)). A closing frame, and any frame whose four token counts are all zero, leaves the session's context gauge and model as they were; its tokens and cost still count. CM reads `usage` on chat and blueprint frames only: a card's cost travels on `report_usage`. |
 | `status`    | Chat-mode run state, `content` is `working` or `idle`. Ephemeral: the chat manager turns it into presence state and never persists it.            |
 
 `user_question` exists on the wire only for persisted entries that still
@@ -1110,20 +1110,19 @@ A subscription usage limit parks work and never falls back to the endpoint.
 
 - Subscription usage carries `cost_basis: "subscription"` and no billed
   cost, on `report_usage` (see [MCP](mcp.md#usage-and-models)) and on chat
-  usage frames (see [`GET /logs`](#get-backend_urllogs)).
+  and blueprint usage frames (see [`GET /logs`](#get-backend_urllogs)).
 - On a card, `report_usage` carries Claude Code's own figure in
   `actual_cost_usd` when Claude Code reported one. CM stores it as an
   API-equivalent cost, not billed (`cost_source: actual` on the card
   bucket), and never prices a card's subscription report from a rate table:
   a report without a figure adds its tokens at `$0`, and `recalculate_costs`
   leaves subscription buckets as stored.
-- CM prices a chat subscription frame as an estimate by the usual order (see
-  [token cost rates](configuration.md#token-cost-rates)): a
-  `token_costs` row keyed on the Claude Code ID first, then the catalog: the
-  served catalog's rate when it knows the name, else the Claude Code
-  catalog's Artificial Analysis list price, which needs
-  `backends.agent.aa_api_key` on an enabled agent entry. Without that key,
-  key `token_costs` rows on the Claude Code IDs you run.
+- On a chat or blueprint session, CM adds each subscription frame's
+  `cost_usd` to the session's subscription cost and never prices a
+  subscription frame from a rate table. The per-call frames add tokens at
+  `$0`, and the closing frames of a turn (of a `claude` process on a
+  blueprint) add up to Claude Code's figure for it. A turn Claude Code
+  reported no figure for adds its tokens at `$0`.
 - Card usage lands in buckets of its own (see
   [data model](data-model.md#usage-breakdown)) and a chat keeps its
   subscription part in `subscription_cost_usd`. The UI labels both
@@ -1132,7 +1131,7 @@ A subscription usage limit parks work and never falls back to the endpoint.
   [API reference](api-reference.md#get-apiprojectsprojectdashboard)).
 - Prometheus counts the card figure on
   `contextmatrix_llm_subscription_cost_usd_total` (`project`, `model`,
-  `phase`, `run_mode`) and the chat estimate on
+  `phase`, `run_mode`) and the chat and blueprint figure on
   `contextmatrix_chat_subscription_cost_usd_total` (`project`, `model`),
   never on `contextmatrix_llm_cost_usd_total` or
   `contextmatrix_chat_cost_usd_total`.

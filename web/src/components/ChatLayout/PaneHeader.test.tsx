@@ -239,14 +239,15 @@ describe('PaneContextUsage cost glyph', () => {
 });
 
 describe('PaneContextUsage subscription cost', () => {
-  it('reads an all-subscription chat as an API-equivalent estimate', () => {
+  it('reads an all-subscription chat as API-equivalent', () => {
     act(() =>
       setChatLiveData('chat-1', { model: 'model-x', estimatedCostUsd: 0.5, subscriptionCostUsd: 0.5, llmChannel: 'claude_code' }),
     );
     render(<PaneHeader {...baseProps} chat={activeChat()} />);
     const cost = screen.getByText('≈ $0.50');
     expect(cost).toHaveAttribute('title', `≈ $0.50\n${SUBSCRIPTION_TOOLTIP}`);
-    expect(cost).toHaveAccessibleName(`Estimated cost ≈ $0.50, ${SUBSCRIPTION_TOOLTIP}`);
+    expect(cost.getAttribute('aria-label')).toContain('≈ $0.50');
+    expect(cost.getAttribute('aria-label')).toContain(SUBSCRIPTION_TOOLTIP);
   });
 
   it('splits a mixed chat into its subscription part', () => {

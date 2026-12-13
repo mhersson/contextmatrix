@@ -1332,7 +1332,7 @@ and a unique index on `(session_id, seq)`.
 | `container_id`              | TEXT    | NULL    | Worker container ID; cleared when the session goes cold.       |
 | `workspace`                 | TEXT    | NULL    | JSON-encoded workspace directory list.                         |
 | `model`                     | TEXT    | `''`    | Orchestrator model ID.                                         |
-| `context_tokens`            | INTEGER | `0`     | Last context-window token count.                               |
+| `context_tokens`            | INTEGER | `0`     | Last context-window token count; a closing subscription frame or a usage frame with no tokens leaves it. |
 | `context_tokens_updated_at` | INTEGER | NULL    | Unix epoch of the last context-token update.                   |
 | `rehydration_active`        | INTEGER | `0`     | Boolean flag for the rehydration phase.                        |
 | `rehydration_started_at`    | INTEGER | NULL    | Unix epoch when rehydration started.                           |
@@ -1341,7 +1341,7 @@ and a unique index on `(session_id, seq)`.
 | `cache_read_tokens`         | INTEGER | `0`     | Cumulative cache-read tokens.                                  |
 | `cache_creation_tokens`     | INTEGER | `0`     | Cumulative cache-creation tokens.                              |
 | `estimated_cost_usd`        | REAL    | `0`     | Running USD total, accumulated via `IncrementSessionCost`; includes `subscription_cost_usd`. |
-| `subscription_cost_usd`     | REAL    | `0`     | The part of `estimated_cost_usd` that is an API-equivalent estimate of Claude Code subscription usage, priced from the rate table; not billed spend. |
+| `subscription_cost_usd`     | REAL    | `0`     | The part of `estimated_cost_usd` that is API-equivalent cost of Claude Code subscription usage (see [Claude Code cost](remote-execution.md#cost)); not billed spend. |
 | `kind`                      | TEXT    | `chat`  | `chat` or `architect` (blueprint); selects the backend.        |
 | `mode`                      | TEXT    | `''`    | Architect session mode; empty for chat sessions.               |
 | `cost_cap_usd`              | REAL    | `0`     | Architect session cost cap in USD; `0` for chat sessions.      |
@@ -1376,7 +1376,7 @@ blueprint's `spent_usd` (0 until recorded). Rows are retained indefinitely; ther
 | `cache_read_tokens`     | INTEGER | `0`     | Cumulative cache-read tokens.              |
 | `cache_creation_tokens` | INTEGER | `0`     | Cumulative cache-creation tokens.          |
 | `estimated_cost_usd`    | REAL    | `0`     | The session's cost at delete time (a blueprint's `spent_usd`, else the estimate); rows archived earlier keep the estimate. |
-| `subscription_cost_usd` | REAL    | `0`     | The part of `estimated_cost_usd` that is an API-equivalent subscription estimate, capped at the session's cost at delete time. |
+| `subscription_cost_usd` | REAL    | `0`     | The part of `estimated_cost_usd` that is API-equivalent subscription cost, capped at the session's cost at delete time. |
 | `has_unpriced`          | INTEGER | `0`     | The session's `has_unpriced` at delete time. |
 | `deleted_at`            | INTEGER | -       | Unix epoch of deletion.                    |
 

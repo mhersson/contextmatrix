@@ -41,7 +41,7 @@ export function sessionCostUSD(s: ChatSession): number | undefined {
   return sessionKind(s) === 'architect' ? s.spent_usd : (s.estimated_cost_usd ?? 0);
 }
 
-/** The part of a session's cost that is a subscription estimate; 0 when its cost is unknown. */
+/** The part of a session's cost that is API-equivalent subscription cost; 0 when its cost is unknown. */
 export function sessionSubscriptionCostUSD(s: ChatSession): number {
   const total = sessionCostUSD(s);
   if (total === undefined) return 0;

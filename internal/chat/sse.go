@@ -51,7 +51,7 @@ type SSEEvent struct {
 // fields mean "unchanged" - the client merges these into its session view.
 type SessionUpdate struct {
 	ContextTokens          int64     `json:"context_tokens,omitempty"`
-	ContextTokensUpdatedAt time.Time `json:"context_tokens_updated_at"`
+	ContextTokensUpdatedAt time.Time `json:"context_tokens_updated_at,omitzero"`
 	Model                  string    `json:"model,omitempty"`
 	RehydrationActive      *bool     `json:"rehydration_active,omitempty"`
 	// Status carries an explicit lifecycle transition. Use a pointer so that

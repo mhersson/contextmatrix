@@ -158,8 +158,8 @@ type DashboardData struct {
 	ChatCostUSDLast30d  float64   `json:"chat_cost_usd_last_30d"`
 	ChatCostUSDPrior30d float64   `json:"chat_cost_usd_prior_30d"`
 	ChatCostSeries30d   []float64 `json:"chat_cost_series_30d,omitempty"`
-	// ChatSubscriptionCostUSD is the part of ChatCostUSDLast30d that is a
-	// subscription estimate.
+	// ChatSubscriptionCostUSD is the part of ChatCostUSDLast30d that is
+	// API-equivalent subscription cost.
 	ChatSubscriptionCostUSD float64 `json:"chat_subscription_cost_usd,omitempty"`
 	// ChatCostHasUnpricedLast30d is true when ChatCostUSDLast30d leaves out the usage
 	// of a session with no gateway cost and no price.
