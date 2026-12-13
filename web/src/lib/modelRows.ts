@@ -1,6 +1,12 @@
 import { MODEL_ROLES } from '../types';
 import type { ChannelRows, LLMChannel, ModelRole, ModelRowsDefaults } from '../types';
 
+export const ROLE_TITLES: Record<ModelRole, string> = {
+  orchestrator: 'Orchestrator',
+  coder: 'Coder',
+  reviewer: 'Reviewer',
+};
+
 /** The channel's default model from the config; "" when unset. */
 export function channelDefaultModel(defaults: ModelRowsDefaults, channel: LLMChannel): string {
   return channel === 'endpoint' ? defaults.endpoint.model : defaults.claude_code.model;

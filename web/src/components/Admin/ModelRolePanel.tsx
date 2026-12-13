@@ -1,11 +1,10 @@
-import type { CSSProperties } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { isClaudeCodeAlias } from '../../lib/claudeCodeModel';
 import { formatContextWindow, formatModelPrice } from '../../lib/modelPrice';
-import { channelDefaultModel, isSingleModelRow } from '../../lib/modelRows';
+import { channelDefaultModel, isSingleModelRow, ROLE_TITLES } from '../../lib/modelRows';
 import type { ChannelModel, LLMChannel, ModelRole, ModelRowsDefaults } from '../../types';
 
 interface RoleCopy {
-  title: string;
   tone: string;
   order: Record<LLMChannel, string>;
   uses: string;
@@ -13,7 +12,6 @@ interface RoleCopy {
 
 const ROLE_COPY: Record<ModelRole, RoleCopy> = {
   orchestrator: {
-    title: 'Orchestrator',
     tone: 'var(--green)',
     order: {
       endpoint: 'The first model runs; later models are used only when a model is reported incapable.',
@@ -22,7 +20,6 @@ const ROLE_COPY: Record<ModelRole, RoleCopy> = {
     uses: 'planning, plan gate, review gate and synthesis, mob moderator, documentation, PR body, Copilot triage, Sentinel runs',
   },
   coder: {
-    title: 'Coder',
     tone: 'var(--blue)',
     order: {
       endpoint: 'Every subtask starts on the first model and moves to the next when it fails. Review fixes do the same.',
@@ -31,7 +28,6 @@ const ROLE_COPY: Record<ModelRole, RoleCopy> = {
     uses: 'subtasks, verify fixes, review fixes, CI and Copilot gate fixes, cleanup fixes',
   },
   reviewer: {
-    title: 'Reviewer',
     tone: 'var(--purple)',
     order: {
       endpoint: 'The list fills review and mob seats in order, and repeats when it is shorter than the seats.',
@@ -53,11 +49,14 @@ interface ModelRolePanelProps {
   defaults: ModelRowsDefaults;
   /** The endpoint's model list by ID; null while it loads or when it is unavailable. */
   endpointModels: ReadonlyMap<string, ChannelModel> | null;
+  /** The panel's last line: its Add control, when the row has one. */
+  addControl?: ReactNode;
 }
 
 /** One role's row on one channel: what it drives, its models in order, or what runs without them. */
-export function ModelRolePanel({ channel, role, models, defaults, endpointModels }: ModelRolePanelProps) {
+export function ModelRolePanel({ channel, role, models, defaults, endpointModels, addControl }: ModelRolePanelProps) {
   const copy = ROLE_COPY[role];
+  const title = ROLE_TITLES[role];
   const single = isSingleModelRow(channel, role);
   const titleId = `ms-role-${channel}-${role}`;
   const n = models.length;
@@ -91,7 +90,7 @@ export function ModelRolePanel({ channel, role, models, defaults, endpointModels
             <span />
           </div>
         )}
-        <ListTag className="ms-list" aria-label={single ? `${copy.title} model` : `${copy.title} models, in order`}>
+        <ListTag className="ms-list" aria-label={single ? `${title} model` : `${title} models, in order`}>
           {models.map((id, i) => (
             <ModelRowItem key={id} channel={channel} id={id} position={single ? null : i + 1} endpointModels={endpointModels} />
           ))}
@@ -112,7 +111,7 @@ export function ModelRolePanel({ channel, role, models, defaults, endpointModels
         <div className="ms-role-titles">
           <div className="ms-role-title-row">
             <h2 className="apd-panel-title" id={titleId}>
-              {copy.title}
+              {title}
             </h2>
           </div>
           <p className="ms-role-order">{copy.order[channel]}</p>
@@ -128,7 +127,7 @@ export function ModelRolePanel({ channel, role, models, defaults, endpointModels
         <p className="ms-hint">Seats prefer a model that did not write the code under review. When the list has no such model, it is used anyway.</p>
       )}
       {role === 'coder' && n === 1 && <p className="ms-hint">With one model, a retry runs the same model.</p>}
-      <div className="h-2.5" aria-hidden="true" />
+      {addControl ?? <div className="h-2.5" aria-hidden="true" />}
     </section>
   );
 }

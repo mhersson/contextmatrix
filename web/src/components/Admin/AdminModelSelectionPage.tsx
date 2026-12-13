@@ -2,14 +2,16 @@ import { useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { api } from '../../api/client';
 import { useAdminResource } from '../../hooks/useAdminResource';
+import { useAnnouncer } from '../../hooks/useAnnouncer';
 import { useChannelModels } from '../../hooks/useChannelModels';
 import { useLLMChannel } from '../../hooks/useLLMChannel';
 import { useModelRows } from '../../hooks/useModelRows';
 import { channelLabel } from '../../lib/llmChannel';
-import { channelDefaultModel, hasNoRows } from '../../lib/modelRows';
+import { channelDefaultModel, hasNoRows, isSingleModelRow, ROLE_TITLES } from '../../lib/modelRows';
 import { MODEL_ROLES } from '../../types';
-import type { ChannelModel, LLMChannel, LLMChannelView, ModelBlacklist } from '../../types';
+import type { ChannelModel, LLMChannel, LLMChannelView, ModelBlacklist, ModelRole } from '../../types';
 import { ConfirmModal } from '../ConfirmModal/ConfirmModal';
+import { ModelPickerControl } from '../ModelPicker';
 import { ModelBlacklistTable } from './ModelBlacklistTable';
 import { ModelRolePanel } from './ModelRolePanel';
 import { useChannelDrafts } from './useChannelDrafts';
@@ -49,6 +51,9 @@ export function AdminModelSelectionPage() {
   const blacklist = useAdminResource(fetchBlacklist, EMPTY_BLACKLIST, 'Failed to load model blacklist.');
   const [picked, setPicked] = useState<LLMChannel | null>(null);
   const [delistSlug, setDelistSlug] = useState<string | null>(null);
+  // The one open picker on the page, as channel:role.
+  const [openPicker, setOpenPicker] = useState<string | null>(null);
+  const { announcement, announce } = useAnnouncer();
   const tabRefs = useRef(new Map<LLMChannel, HTMLButtonElement>());
 
   const response = rows.response;
@@ -59,11 +64,21 @@ export function AdminModelSelectionPage() {
   const active = view?.mode ?? null;
   const selected = picked !== null && channels.includes(picked) ? picked : active !== null && channels.includes(active) ? active : (channels[0] ?? null);
 
+  // Any change of the shown channel closes the picker, not only a tab click:
+  // the view can move the page to the active channel before a tab is picked.
+  const [pickerChannel, setPickerChannel] = useState(selected);
+  if (pickerChannel !== selected) {
+    setPickerChannel(selected);
+    setOpenPicker(null);
+  }
+
   const { list: endpointList, refresh: refreshEndpointModels } = useChannelModels(channels.includes('endpoint') ? 'endpoint' : null);
   const endpointModels = useMemo(
     () => (endpointList?.available ? new Map<string, ChannelModel>(endpointList.models.map((m) => [m.id, m])) : null),
     [endpointList],
   );
+  // From the blacklist the table shows, so the picker and the table agree, also while the gateway's list is down.
+  const blacklistReasons = useMemo(() => new Map(blacklist.items.models.map((m) => [m.slug, m.reason])), [blacklist.items]);
 
   const label = (channel: LLMChannel) => (view ? channelLabel(view, channel) : channel === 'claude_code' ? 'Claude Code' : 'Endpoint');
 
@@ -77,6 +92,40 @@ export function AdminModelSelectionPage() {
   const selectTab = (channel: LLMChannel) => {
     setPicked(channel);
     tabRefs.current.get(channel)?.focus();
+  };
+
+  const addModel = (channel: LLMChannel, role: ModelRole, id: string) => {
+    const models = drafts.rowsFor(channel)[role]?.models ?? [];
+    setOpenPicker(null);
+    if (!models.includes(id)) drafts.setModels(channel, role, [...models, id]);
+  };
+
+  const addControl = (channel: LLMChannel, role: ModelRole) => {
+    if (isSingleModelRow(channel, role)) return undefined;
+    const key = `${channel}:${role}`;
+    const title = ROLE_TITLES[role];
+    // Claude Code needs no list: its options are the aliases and the typed ID.
+    // Until the blacklist answers, a blacklisted model would look addable.
+    const notReady = channel === 'endpoint' && (endpointList?.available !== true || blacklist.loading);
+    return (
+      <ModelPickerControl
+        channel={channel}
+        mode="add"
+        title={title}
+        taken={new Set(drafts.rowsFor(channel)[role]?.models ?? [])}
+        models={endpointList?.available ? endpointList.models : []}
+        blacklist={blacklistReasons}
+        label="+ Add model"
+        buttonLabel={`Add a model to ${title}`}
+        disabled={notReady}
+        disabledReason={channel === 'endpoint' && endpointList?.available === false ? "Needs the gateway's model list." : undefined}
+        open={openPicker === key}
+        onOpen={() => setOpenPicker(key)}
+        onClose={() => setOpenPicker((k) => (k === key ? null : k))}
+        onPick={(id) => addModel(channel, role, id)}
+        announce={announce}
+      />
+    );
   };
 
   const onTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -214,6 +263,7 @@ export function AdminModelSelectionPage() {
                       models={drafts.rowsFor(selected)[role]?.models ?? []}
                       defaults={response.defaults}
                       endpointModels={endpointModels}
+                      addControl={addControl(selected, role)}
                     />
                   ))
                 : rows.listError && (
@@ -235,6 +285,10 @@ export function AdminModelSelectionPage() {
             </div>
           )}
         </div>
+      </div>
+
+      <div className="sr-only" aria-live="assertive" data-testid="ms-live">
+        <span key={announcement.seq}>{announcement.text}</span>
       </div>
 
       <ConfirmModal

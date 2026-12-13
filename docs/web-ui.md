@@ -1066,8 +1066,7 @@ describes how a run's models are picked.
   its Save button (**Save OpenRouter rows**, for example) sends one
   `PUT /api/admin/model-rows/{channel}` for that channel and leaves the other
   channel's draft alone. A rejected save
-  keeps the draft and shows the server's details beside the button. No
-  control on the page edits a row.
+  keeps the draft and shows the server's details beside the button.
 - **Role panels.** Orchestrator, coder and reviewer, each with a sentence on
   how its order is read, what the role is used for, and its models with their
   positions. On the endpoint tab each model shows its context window and
@@ -1078,8 +1077,26 @@ describes how a run's models are picked.
   model, shown without a position. A role without models names the channel
   default (`backends.agent.default_model` or `claude_code.default_model`), or
   says none is set.
+- **Adding a model.** **+ Add model** under a role opens a searchable picker
+  (one at a time on the page). Typing filters it and the arrow keys move the
+  highlight; Enter adds the highlighted model and a click the clicked one, at
+  the end of the row as an unsaved edit. Escape, a click outside or moving
+  focus away closes it. On the endpoint tab it lists the tool-capable models on the gateway's
+  list, by ID, with context window and price. On the Claude Code tab it lists
+  the four aliases (`opus`, `sonnet`, `haiku`, `fable`); text starting with
+  `claude-` or `anthropic/claude-` also offers that exact version in the form
+  it is stored: `anthropic/` and anything from a `:` dropped and dots turned
+  into hyphens, so `claude-sonnet-5.5` is added as `claude-sonnet-5-5`. An
+  incomplete ID, or one not made of lowercase letters, digits and hyphens,
+  gets a message and nothing to add; a well-formed ID is not checked against
+  Claude Code. Models already in the row, and on the endpoint tab models on
+  the blacklist (with its reason), are listed but cannot be added: the
+  highlight still reaches them, and Enter says why. The endpoint tab's Add
+  buttons wait for the gateway's model list and the blacklist to load. The
+  Claude Code orchestrator slot has no Add button.
 - **Model list notice.** While the gateway's model list cannot be loaded, the
-  endpoint tab says so and every context and price reads `-`.
+  endpoint tab says so, every context and price reads `-`, and its Add
+  buttons are disabled.
 - **Blacklist.** Under the endpoint tab only, the blacklist panel lists the
   models the agent reported incapable, each with a **Delist** behind a
   confirmation. A delist refreshes the endpoint model list.

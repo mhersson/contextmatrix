@@ -513,6 +513,182 @@ describe('AdminModelSelectionPage - role panels', () => {
   });
 });
 
+describe('AdminModelSelectionPage - adding a model', () => {
+  const addButton = (role: string) => within(region(role)).getByRole('button', { name: `Add a model to ${role}` });
+  const pickerInput = () => screen.getByRole('combobox', { name: 'Search models' });
+  const rowIds = (role: string) => within(region(role)).getAllByRole('listitem').map((li) => cell(li, '.ms-id'));
+  const live = () => screen.getByTestId('ms-live');
+  const highlighted = () => document.getElementById(pickerInput().getAttribute('aria-activedescendant') ?? '');
+
+  async function openPicker(role: string) {
+    await waitFor(() => expect(addButton(role)).toBeEnabled());
+    fireEvent.click(addButton(role));
+    return screen.getByRole('dialog', { name: `Add a model to ${role}` });
+  }
+
+  function typeAndEnter(text: string) {
+    fireEvent.change(pickerInput(), { target: { value: text } });
+    fireEvent.keyDown(pickerInput(), { key: 'Enter' });
+  }
+
+  /** Runs the action and checks that it announced: the region's text node is replaced, and not by nothing. */
+  function expectAnnounced(action: () => void) {
+    const before = live().firstElementChild;
+    action();
+    expect(live().firstElementChild).not.toBe(before);
+    expect(live().textContent).not.toBe('');
+  }
+
+  it('Enter adds the highlighted model at the end of the draft row, and Save sends it', async () => {
+    mocks.putModelRows.mockResolvedValue(rowsResponse());
+    await renderLoaded();
+    await openPicker('Coder');
+
+    expectAnnounced(() => typeAndEnter('gpt'));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(addButton('Coder')).toHaveFocus();
+    expect(rowIds('Coder')).toEqual(['deepseek/deepseek-v4-flash', 'openrouter/pareto-code', 'x/not-listed', 'openai/gpt-5.5']);
+    const added = within(region('Coder')).getAllByRole('listitem')[3];
+    expect(cell(added, '.ms-pos')).toBe('4');
+    expect(cell(added, '.ms-ctx')).toBe('1.05M');
+    expect(cell(added, '.ms-price')).toBe('$5.00 / $30.00');
+    expect(tab('OpenRouter').querySelector('.ps-tab-dot')).not.toBeNull();
+    expect(status()).toHaveAttribute('data-state', 'unsaved');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save OpenRouter rows' }));
+    await waitFor(() => expect(mocks.putModelRows).toHaveBeenCalledOnce());
+    expect(mocks.putModelRows).toHaveBeenCalledWith('endpoint', {
+      orchestrator: { models: ['anthropic/claude-sonnet-5.5'] },
+      coder: { models: ['deepseek/deepseek-v4-flash', 'openrouter/pareto-code', 'x/not-listed', 'openai/gpt-5.5'] },
+      reviewer: { models: ['openai/gpt-5.5'] },
+    });
+  });
+
+  it('Enter on a model already in the row adds nothing and announces why', async () => {
+    await renderLoaded();
+    await openPicker('Coder');
+
+    expectAnnounced(() => typeAndEnter('openrouter/pareto-code'));
+
+    expect(highlighted()).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(rowIds('Coder')).toEqual(['deepseek/deepseek-v4-flash', 'openrouter/pareto-code', 'x/not-listed']);
+    expect(status()).toHaveAttribute('data-state', 'saved');
+  });
+
+  it('a model on the blacklist the table shows is listed with its reason but cannot be added', async () => {
+    mocks.adminModelBlacklist.mockResolvedValue({ models: [blacklistEntry({ slug: 'openai/gpt-5.5', reason: 'no tool calls' })] });
+    await renderLoaded();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Delist openai/gpt-5.5' })).toBeInTheDocument());
+    await openPicker('Coder');
+
+    expectAnnounced(() => typeAndEnter('openai/gpt-5.5'));
+
+    expect(highlighted()).toHaveAttribute('aria-disabled', 'true');
+    expect(highlighted()?.querySelector('.ms-opt-why')).toHaveTextContent('no tool calls');
+    expect(rowIds('Coder')).toEqual(['deepseek/deepseek-v4-flash', 'openrouter/pareto-code', 'x/not-listed']);
+    expect(status()).toHaveAttribute('data-state', 'saved');
+  });
+
+  it('a typed Claude Code ID is added in the form it is stored', async () => {
+    mocks.putModelRows.mockResolvedValue(rowsResponse());
+    channel.view = channelView('claude_code');
+    await renderLoaded();
+    await openPicker('Coder');
+
+    typeAndEnter('claude-sonnet-5.5');
+
+    expect(rowIds('Coder')).toEqual(['sonnet', 'claude-opus-5-5', 'claude-sonnet-5-5']);
+    fireEvent.click(screen.getByRole('button', { name: 'Save Claude Code rows' }));
+    await waitFor(() => expect(mocks.putModelRows).toHaveBeenCalledOnce());
+    expect(mocks.putModelRows).toHaveBeenCalledWith('claude_code', {
+      orchestrator: { models: ['opus'], effort: 'high' },
+      coder: { models: ['sonnet', 'claude-opus-5-5', 'claude-sonnet-5-5'] },
+    });
+  });
+
+  it('Add is disabled on the endpoint tab while the gateway list is unavailable, and not on Claude Code', async () => {
+    mocks.getChannelModels.mockResolvedValue(endpointList(false));
+    await renderLoaded();
+    await screen.findByRole('status');
+
+    for (const role of ['Orchestrator', 'Coder', 'Reviewer']) {
+      expect(addButton(role)).toBeDisabled();
+      expect(document.getElementById(addButton(role).getAttribute('aria-describedby') ?? '')).toHaveClass('ms-add-reason');
+    }
+
+    fireEvent.click(tab('Claude Code'));
+    expect(addButton('Coder')).toBeEnabled();
+    expect(addButton('Coder')).not.toHaveAttribute('aria-describedby');
+  });
+
+  it('keeps the endpoint Add buttons disabled, with no reason, until the blacklist answers', async () => {
+    let answer!: (b: { models: ModelBlacklistEntry[] }) => void;
+    mocks.adminModelBlacklist.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await renderLoaded();
+    // The gateway's list is in: context shows.
+    await waitFor(() => expect(cell(within(region('Coder')).getAllByRole('listitem')[0], '.ms-ctx')).toBe('1.05M'));
+
+    expect(addButton('Coder')).toBeDisabled();
+    expect(addButton('Coder')).not.toHaveAttribute('aria-describedby');
+
+    await act(async () => answer({ models: [blacklistEntry({ slug: 'openai/gpt-5.5', reason: 'no tool calls' })] }));
+    await openPicker('Coder');
+    fireEvent.change(pickerInput(), { target: { value: 'openai/gpt-5.5' } });
+    expect(highlighted()).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('closes the picker when the shown channel changes without a tab click', async () => {
+    channel.view = null;
+    const { rerender } = await renderLoaded();
+    await openPicker('Coder');
+
+    channel.view = channelView('claude_code');
+    rerender(<AdminModelSelectionPage />);
+    expect(panelChannel()).toBe('claude_code');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    channel.view = channelView('endpoint');
+    rerender(<AdminModelSelectionPage />);
+    expect(panelChannel()).toBe('endpoint');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('the Claude Code orchestrator slot has no Add button', async () => {
+    channel.view = channelView('claude_code');
+    await renderLoaded();
+    expect(within(region('Orchestrator')).queryByRole('button', { name: /^Add a model/ })).not.toBeInTheDocument();
+    expect(addButton('Reviewer')).toBeInTheDocument();
+  });
+
+  it('keeps one picker open at a time, and a tab switch closes it', async () => {
+    await renderLoaded();
+    await openPicker('Coder');
+
+    fireEvent.click(addButton('Reviewer'));
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('dialog', { name: 'Add a model to Reviewer' })).toBeInTheDocument();
+    expect(addButton('Coder')).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(tab('Claude Code'));
+    fireEvent.click(tab('OpenRouter'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('Escape closes the picker and focuses its Add button; a click outside closes it', async () => {
+    await renderLoaded();
+    await openPicker('Coder');
+    fireEvent.keyDown(pickerInput(), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(addButton('Coder')).toHaveFocus();
+
+    fireEvent.click(addButton('Coder'));
+    fireEvent.mouseDown(region('Orchestrator'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
+
 describe('AdminModelSelectionPage - blacklist', () => {
   it('sits under the endpoint tab only', async () => {
     mocks.adminModelBlacklist.mockResolvedValue({ models: [blacklistEntry()] });

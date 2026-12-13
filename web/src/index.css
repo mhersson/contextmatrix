@@ -3201,6 +3201,157 @@ textarea {
   color: var(--blueprint-quiet-strong);
 }
 
+/* --- Add button and model picker --- */
+.ms-add {
+  position: relative;
+  padding: 9px 14px 12px;
+}
+.ms-add-reason {
+  margin-left: 10px;
+  font-size: 11.5px;
+  color: var(--blueprint-quiet-strong);
+}
+.ms-picker {
+  position: absolute;
+  left: 14px;
+  top: 40px;
+  z-index: 30;
+  width: min(620px, calc(100% - 28px));
+  padding: 8px;
+  border: 1px solid var(--bg3);
+  border-radius: 6px;
+  background: var(--bg2);
+  box-shadow: 0 14px 34px -10px color-mix(in oklab, var(--bg-dim) 85%, transparent);
+  --field-bg: var(--bg1);
+}
+.ms-picker--cc {
+  width: min(500px, calc(100% - 28px));
+}
+.ms-picker-input {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 7px 10px;
+}
+.ms-opt-head,
+.ms-opt-btn {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 64px 160px;
+  gap: 10px;
+  align-items: center;
+}
+.ms-picker--cc .ms-opt-btn {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.ms-opt-head {
+  padding: 9px 8px 4px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--blueprint-quiet-strong);
+}
+.ms-opt-head > :nth-child(n + 2) {
+  text-align: right;
+}
+.ms-opts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 268px;
+  overflow-y: auto;
+}
+.ms-opt-btn {
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--fg);
+  cursor: pointer;
+}
+.ms-opt-btn[aria-disabled='true'] {
+  color: var(--blueprint-quiet-strong);
+  cursor: default;
+}
+/* After the disabled rule: a highlighted option shows all its text in --fg, also one that cannot be added. */
+.ms-opt-btn.is-hi {
+  background: var(--bg-visual);
+}
+.ms-opt-btn.is-hi,
+.ms-opt-btn.is-hi .ms-opt-ctx,
+.ms-opt-btn.is-hi .ms-opt-price,
+.ms-opt-btn.is-hi .ms-opt-note,
+.ms-opt-btn.is-hi .ms-opt-why {
+  color: var(--fg);
+}
+.ms-opt-btn:focus-visible {
+  outline: 2px solid var(--aqua);
+  outline-offset: 1px;
+}
+.ms-opt-id {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  min-width: 0;
+}
+.ms-opt-name {
+  overflow-wrap: anywhere;
+}
+.ms-opt-why {
+  flex-basis: 100%;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--blueprint-quiet-strong);
+}
+.ms-opt-ctx,
+.ms-opt-price,
+.ms-opt-note {
+  text-align: right;
+  color: var(--blueprint-quiet-strong);
+  white-space: nowrap;
+}
+.ms-opt-note {
+  font-size: 10.5px;
+}
+.ms-opt-group {
+  padding: 9px 8px 3px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--blueprint-quiet-strong);
+}
+.ms-hit {
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--aqua);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
+.ms-picker-msg {
+  margin: 8px 8px 2px;
+  padding: 2px 0 2px 8px;
+  border-left: 2px solid var(--red);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg);
+}
+.ms-picker-msg--info {
+  border-left-color: var(--bg4);
+  color: var(--blueprint-quiet-strong);
+}
+.ms-picker-foot {
+  margin: 8px 8px 2px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--blueprint-quiet-strong);
+}
+
 /* Playbook entry node - agent-active card pulses aqua to signal it's the
    entry currently being worked. */
 @keyframes pb-pulse-kf {
