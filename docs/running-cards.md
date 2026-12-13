@@ -96,7 +96,7 @@ Copilot PR gates (`await_ci`, `await_copilot_review`) for new cards;
 | Field                                                 | Effect                                                                                                                                       |
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `autonomous`                                          | Routes `start_workflow` to `run-autonomous`; forces HITL off.                                                                                |
-| `max_capability`                                      | Ignore price inside the tier and bypass favorites ("Maximum capability" checkbox).                                                           |
+| `max_capability`                                      | Stored on the card ("Maximum capability" checkbox); card triggers do not carry it, so it does not steer a run.                               |
 | `mob_participants`                                    | 2 or more convenes that many discussion seats; clamped to `mob.max_participants`.                                                            |
 | `mob_phases`                                          | Subset of `plan`, `review`, `execute`.                                                                                                       |
 | `mob_guests`                                          | Names from the `mob.guests` registry joining the discussion.                                                                                 |
@@ -159,18 +159,17 @@ subscription instead of calling the endpoint (see
   takes the channel active at its own trigger (see
   [sticky runs](remote-execution.md#sticky-runs)).
 - **Pins.** `model_orchestrator`, `model_coder` and `model_reviewer` hold
-  endpoint slugs, and CM stores them unchanged. On Claude Code the agent maps
-  a pin whose Claude Code model is a candidate of the run
-  (`anthropic/claude-opus-5.5` runs as `claude-opus-5-5`; without
-  `aa_api_key` the run has none) and clears any other pin for that run, with
-  one activity-log note per cleared pin; the
-  tier ladder then picks. The note comes from the agent; CM writes none.
+  endpoint slugs, and CM stores them unchanged. On Claude Code the agent runs
+  a pin with a Claude Code form under that form (`anthropic/claude-opus-5.5`
+  runs as `claude-opus-5-5`; CM lists such pins in the run's
+  `selection.models`) and clears any other pin for that run, with one
+  activity-log note per cleared pin. The note comes from the agent; CM writes none.
 - **Usage limit.** A run that hits the subscription's usage limit parks (see
   [Parked cards](#parked-cards)); Sentinel can rerun it after the reset (see
   [Sentinel reruns](#sentinel-reruns)).
-- **Models.** Automatic picks, mob seats included, draw on the
-  Claude Code catalog (see
-  [model selection](model-selection.md#the-claude-code-catalog)).
+- **Models.** The run carries the `claude_code` model rows and
+  `claude_code.default_model` (see
+  [model selection](model-selection.md#what-the-trigger-carries)).
 - **Cost.** See [Cost tracking](#cost-tracking).
 
 ## PR gates

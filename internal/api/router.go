@@ -215,12 +215,12 @@ type RouterConfig struct {
 	// and the body-limit envelope still treats /api/images as a 404.
 	ImageStore images.Store
 
-	// Catalog and Blacklist supply model-selection inputs for agent-backend
-	// triggers (attached as SelectionContext on TriggerPayload); runCard
-	// skips Selection when Catalog is nil, so omitting either is safe.
-	// Blacklist also marks blacklisted entries in the model pickers
-	// (best-effort: a failed read serves the list without flags).
-	Catalog   catalogProvider
+	// Catalog is the candidate catalog. Nothing in the router reads it.
+	Catalog catalogProvider
+	// Blacklist is the endpoint blacklist every card trigger and model run
+	// kind on the endpoint channel carries (a failed read sends none); it also
+	// marks blacklisted entries in the model pickers (best-effort: a failed
+	// read serves the list without flags).
 	Blacklist blacklistReader
 	// BlacklistAdmin supplies the list, add and delist surface for the admin
 	// model-blacklist endpoints (GET and POST /api/admin/model-blacklist,
@@ -238,9 +238,8 @@ type RouterConfig struct {
 	ModelRowsConfig ModelRowsConfig
 
 	// SelectorAdmin supplies the stored per-role tier ladders and the price
-	// headroom: read on every agent trigger (SelectionContext.TierBars and
-	// PriceHeadroom) and read+written by the admin selector endpoints. In
-	// main.go it is the same opstore handle as BlacklistAdmin.
+	// headroom the admin selector endpoints read and write. In main.go it is
+	// the same opstore handle as BlacklistAdmin.
 	SelectorAdmin selectorAdminStore
 	// SelectorCatalog backs the admin selector candidates and preview
 	// endpoints. Set with Catalog in main.go, under the same guard, so a
@@ -265,16 +264,22 @@ type RouterConfig struct {
 	// ServedModelsSource labels ServedModels for GET /api/models: "openrouter"
 	// or "endpoint". Empty when ServedModels is nil.
 	ServedModelsSource string
-	// ModelLister backs GET /api/models?channel: the endpoint list and the
-	// Claude Code list. A nil value or a nil receiver means no catalog: the
+	// ModelLister backs GET /api/models?channel (the endpoint list and the
+	// Claude Code list) and the selection.models of every card trigger and
+	// model run kind. A nil value or a nil receiver means no catalog: the
 	// endpoint list is then unavailable.
 	ModelLister modelLister
+	// RunModelRows supplies the model rows every card trigger and model run
+	// kind carries, read so that an unreadable row runs the channel default
+	// instead of failing the run. nil sends no rows.
+	RunModelRows modelRowsReader
 	// ModelBlacklistEntries supplies the blacklist flags and reasons on the
 	// endpoint list (best-effort) and the model-rows puts' check of a new
 	// endpoint entry (a read failure fails that put).
 	ModelBlacklistEntries blacklistEntriesReader
-	// ClaudeCodeDefaultModel is claude_code.default_model, listed after the
-	// aliases on the Claude Code list when it is not one of them.
+	// ClaudeCodeDefaultModel is claude_code.default_model: listed after the
+	// aliases on the Claude Code list when it is not one of them, and the
+	// model of a card trigger or model run kind on the claude_code channel.
 	ClaudeCodeDefaultModel string
 	// ValidateChatModel, when non-nil, reports whether a model slug is in the
 	// served set (fail-open on an empty catalog).
@@ -722,9 +727,10 @@ func NewRouter(cfg RouterConfig) http.Handler {
 		mcpAPIKey:              cfg.MCPAPIKey,
 		sessionManager:         cfg.SessionManager,
 		replayCache:            backend.NewSignatureCache(),
-		catalog:                cfg.Catalog,
+		models:                 cfg.ModelLister,
+		modelRows:              cfg.RunModelRows,
 		blacklist:              cfg.Blacklist,
-		selector:               cfg.SelectorAdmin,
+		claudeCodeDefaultModel: cfg.ClaudeCodeDefaultModel,
 		mob:                    cfg.Mob,
 		taskSkillsDir:          cfg.TaskSkillsDir,
 		taskSkillsGitRemoteURL: cfg.TaskSkillsGitRemoteURL,

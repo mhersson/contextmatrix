@@ -494,8 +494,9 @@ func main() {
 	service.StartModelRowSweeper(ctx, bus, boards.composite, opStore)
 
 	// Model catalog builder: constructed whenever there is a rate source. The
-	// AA+agent path also yields selection candidates (routerCfg.Catalog below);
-	// the endpoint-only path (chat-only deployments) yields pricing only.
+	// AA+agent path also yields the admin selector's candidates
+	// (routerCfg.SelectorCatalog below); every path prices usage and lists the
+	// models a run's selection carries.
 	agentCfg, hasAgent := cfg.AgentBackend()
 
 	chatBackendCfg, chatBackendEnabled := cfg.ChatBackend()
@@ -752,12 +753,11 @@ func main() {
 	// Create router with all API routes. MCP is registered on the inner mux
 	// so it shares the same middleware chain as every other route - no
 	// separate wrapping needed here.
-	// Build RouterConfig with fields that are always present. Catalog is set
-	// conditionally below to avoid boxing a nil *modelcatalog.Builder into the
-	// catalogProvider interface - a typed nil defeats the h.catalog != nil guard
-	// in runCard and causes a panic on the mutex lock (nil receiver dereference).
-	// Blacklist, BlacklistAdmin and SelectorAdmin (all opStore) are always
-	// non-nil so they are set unconditionally.
+	// Build RouterConfig with fields that are always present. Catalog and
+	// SelectorCatalog are set conditionally below so a nil
+	// *modelcatalog.Builder is never boxed into a non-nil interface.
+	// Blacklist, BlacklistAdmin, SelectorAdmin and RunModelRows (all opStore)
+	// are always non-nil so they are set unconditionally.
 	// chatBackendCfg is the dedicated "chat" backend entry (nil when absent
 	// or disabled), already fetched above for the catalog builder switch. Its
 	// key authenticates the chat service's task-skills pointer fetch.
@@ -792,6 +792,7 @@ func main() {
 		Blacklist:              opStore,
 		BlacklistAdmin:         opStore,
 		ModelRows:              opStore,
+		RunModelRows:           opStore,
 		ModelRowsConfig:        modelRowsConfig(cfg),
 		SelectorAdmin:          opStore,
 		ServedModels:           servedModelsFn,      // nil when catalogBuilder == nil

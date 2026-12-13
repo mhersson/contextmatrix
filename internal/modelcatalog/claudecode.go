@@ -11,16 +11,16 @@ import (
 	protocol "github.com/mhersson/contextmatrix-protocol"
 )
 
-// defaultClaudeCodeWindow is the window of a Claude Code ID the served catalog
+// DefaultClaudeCodeWindow is the window of a Claude Code ID the served catalog
 // does not size.
-const defaultClaudeCodeWindow = 1_000_000
+const DefaultClaudeCodeWindow = 1_000_000
 
 // claudeCodeContextWindow is the window of a Claude Code alias or well-formed
 // ID, 0 for any other name. Only exact IDs match: a window lookup resolves no
 // names.
 func claudeCodeContextWindow(name string) int {
 	if id, ok := selection.ClaudeCodeModelID(name); ok && id == name {
-		return defaultClaudeCodeWindow
+		return DefaultClaudeCodeWindow
 	}
 
 	return 0
@@ -120,7 +120,7 @@ func buildClaudeCode(aa []aaModel, served map[string]orEntry, floor float64) ([]
 	for _, id := range ids {
 		window := servedWindow(served, names, snapshots, id)
 		if window <= 0 {
-			window = defaultClaudeCodeWindow
+			window = DefaultClaudeCodeWindow
 		}
 
 		static[id] = orEntry{ContextWindow: window, Tools: true}

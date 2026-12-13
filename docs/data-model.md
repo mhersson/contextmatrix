@@ -609,10 +609,8 @@ names, empty URLs and more than one `Primary`.
 selector, keyed by complexity tier. Each `TierFavorites` is a bare list of
 model slugs (every role) or a `{coder: [...], reviewer: [...]}` map; the
 `favorites:` example under `backends.agent` in `config.yaml.example` shows
-the same shape. `mergeFavorites` (`internal/api/backend_run.go`) combines the
-global `backends.agent.favorites` with the project's at trigger time, project
-entries winning per tier. `json:"-"`: no REST path writes it; hand-edit
-`.board.yaml`. See [model selection](model-selection.md#the-decision-order).
+the same shape. Card triggers do not carry favorites. `json:"-"`: no REST path
+writes it; hand-edit `.board.yaml`. See [model selection](model-selection.md#the-decision-order).
 
 **Immutable fields**: `id`, `project`, `created`, `source`.
 
@@ -720,11 +718,8 @@ not a project default.
 
 ### `max_capability` (optional, bool)
 
-Tells the agent backend to ignore cost when auto-selecting models: the most
-capable candidate in the card's tier wins and favorites are bypassed. Copied
-into the trigger payload (`TriggerPayload.MaxCapability`) in
-`internal/api/backend_launch.go`; the selection behaviour lives in the agent
-repository. In the UI the "Maximum capability" checkbox appears only while
+Stored and shown on the card; card triggers do not carry it, so it does not
+steer a run. In the UI the "Maximum capability" checkbox appears only while
 automatic model selection is on, and re-enabling automatic selection clears
 pins but not this flag. See
 [model selection](model-selection.md#the-decision-order).

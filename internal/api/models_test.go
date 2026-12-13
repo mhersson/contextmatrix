@@ -203,10 +203,12 @@ func TestChatListModelsBlacklist(t *testing.T) {
 }
 
 // stubModelLister serves a fixed endpoint list or error. Its Claude Code
-// list is the real one, so only the endpoint side is faked.
+// list is the real one, so only the endpoint side is faked; windows, when
+// set, replace ContextWindow's answer by name.
 type stubModelLister struct {
-	models []modelcatalog.Model
-	err    error
+	models  []modelcatalog.Model
+	err     error
+	windows map[string]int
 }
 
 func (s *stubModelLister) Models(_ context.Context) ([]modelcatalog.Model, error) {
@@ -215,6 +217,14 @@ func (s *stubModelLister) Models(_ context.Context) ([]modelcatalog.Model, error
 
 func (s *stubModelLister) ClaudeCodeModels(ctx context.Context, def string) []modelcatalog.Model {
 	return (*modelcatalog.Builder)(nil).ClaudeCodeModels(ctx, def)
+}
+
+func (s *stubModelLister) ContextWindow(ctx context.Context, name string) int {
+	if w, ok := s.windows[name]; ok {
+		return w
+	}
+
+	return (*modelcatalog.Builder)(nil).ContextWindow(ctx, name)
 }
 
 type stubBlacklistEntries struct {

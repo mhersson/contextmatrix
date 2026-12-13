@@ -373,12 +373,11 @@ backends: {}
 #    api_key: ""
 #    enabled: false  # flip to true to enable the agent (restart CM to apply)
 #
-#    # Default orchestrator model for the agent backend - any OpenRouter slug.
-#    # Per-card pins override it. The complexity selector picks coder/reviewer
-#    # models per task; this default drives planning, review synthesis and docs.
+#    # Default model of the endpoint channel - any gateway slug. A role with
+#    # no model row and no card pin runs it; on the claude_code channel card
+#    # runs get claude_code.default_model instead.
 #    # OPTIONAL: when unset, triggers carry an empty model and the agent service
-#    # falls back to its own serve-config default. Resolution precedence is
-#    # card pin → CM default_model → agent serve default.
+#    # falls back to its own serve-config default.
 #    # Env: CONTEXTMATRIX_BACKEND_AGENT_DEFAULT_MODEL
 #    default_model: "deepseek/deepseek-v4-flash"
 #
@@ -423,7 +422,8 @@ backends: {}
 #    # model_priors:
 #    #   model-b: { coder: 0.91, reviewer: 0.88 }
 #
-#    # Optional per-tier model preferences, considered before cost-optimal selection.
+#    # Optional per-tier model preferences for the admin selector page. Card
+#    # triggers do not carry them.
 #    # Each tier accepts either a bare list (applies to all roles) or a role map.
 #    # favorites:
 #    #   complex: ["anthropic/claude-opus-4.8"]

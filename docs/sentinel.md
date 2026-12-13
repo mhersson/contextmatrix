@@ -453,8 +453,12 @@ Every run kind's payload starts from the same base, filled by
   installation refuses leaves the revision unsent;
 - for `investigate` and `analyse`, the model, selection context and LLM
   endpoint a card launched now would get (`chooseModel`, shared with
-  `launch`), and the mode that endpoint belongs to. `check` runs no model and
-  gets none of them.
+  `launch`), and the mode that endpoint belongs to. The selection carries all
+  three model rows of that channel, the run kind using the orchestrator row,
+  and lists the card's pins among its models like a card trigger (see
+  [remote execution](remote-execution.md#post-agent_urltrigger)). A selection
+  too large to send leaves the run kind unsent, as a credential failure does.
+  `check` runs no model and gets none of them.
 
 | Kind          | Sends                                                                                                                                                                                                                       |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

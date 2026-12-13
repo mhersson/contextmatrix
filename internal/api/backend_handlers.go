@@ -45,7 +45,7 @@ type catalogProvider interface {
 }
 
 // LLMChannelResolver is the slice of the LLM channel holder that card
-// triggers use. Implemented by *llmchannel.Holder.
+// triggers and the chat handlers use. Implemented by *llmchannel.Holder.
 type LLMChannelResolver interface {
 	Effective(kind llmchannel.Kind) llmchannel.Mode
 	EndpointFor(kind llmchannel.Kind, recorded llmchannel.Mode) (*protocol.LLMEndpoint, llmchannel.Mode)
@@ -95,17 +95,16 @@ type backendHandlers struct {
 	taskSkillsDir          string
 	taskSkillsGitRemoteURL string
 
-	// catalog and blacklist supply model-selection inputs for agent-backend
-	// triggers. Both are nil when no model catalog is configured; runCard
-	// guards on catalog != nil before attaching Selection.
-	catalog   catalogProvider
+	// models, modelRows and blacklist supply a run's selection: the model
+	// list, the stored rows and the endpoint blacklist. A nil models is no
+	// list, a nil modelRows no rows, a nil blacklist an empty one.
+	models    modelLister
+	modelRows modelRowsReader
 	blacklist blacklistReader
 
-	// selector supplies the stored per-role tier ladders and the price
-	// headroom for the payload's SelectionContext. nil when no op store is
-	// wired; an empty store sends neither field, so the agent uses its
-	// built-in ladder and headroom.
-	selector selectorSettingsReader
+	// claudeCodeDefaultModel is claude_code.default_model, the model of a run
+	// on the claude_code channel.
+	claudeCodeDefaultModel string
 
 	// mob supplies the trigger-time mob session re-clamp bounds and the guest
 	// registry. The stored card values were validated against the config in
@@ -124,9 +123,10 @@ type backendHandlers struct {
 	// provider. Never nil: NewRouter defaults it.
 	providerForProject func(ctx context.Context, project string) (githubauth.TokenGenerator, string, error)
 
-	// llmChannel picks the trigger's endpoint, catalog and model by the global
-	// LLM channel mode. Required: it is the only source of the endpoint, and
-	// the backend fails closed when the resolved mode has none.
+	// llmChannel picks the trigger's endpoint, and so its channel, rows and
+	// model, by the global LLM channel mode. Required: it is the only source
+	// of the endpoint, and the backend fails closed when the resolved mode
+	// has none.
 	llmChannel LLMChannelResolver
 
 	// cardRuns records each run's mode; nil skips the record.

@@ -77,7 +77,7 @@ type ProjectConfig struct {
 	// name only that provider understands.
 	KnowledgeProvider string                   `yaml:"knowledge_provider,omitempty" json:"knowledge_provider,omitempty"`
 	KnowledgeScope    string                   `yaml:"knowledge_scope,omitempty"    json:"knowledge_scope,omitempty"`
-	Favorites         map[string]TierFavorites `yaml:"favorites,omitempty"        json:"-"` // per-project tier overrides; merged with global at trigger time
+	Favorites         map[string]TierFavorites `yaml:"favorites,omitempty"        json:"-"` // per-project tier overrides; card triggers do not carry them
 	Templates         map[string]string        `yaml:"-" json:"templates,omitempty"`        // loaded from templates/ dir at runtime
 }
 

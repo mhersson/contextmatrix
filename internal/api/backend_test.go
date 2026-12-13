@@ -34,9 +34,11 @@ import (
 	"github.com/mhersson/contextmatrix/internal/events"
 	"github.com/mhersson/contextmatrix/internal/githubauth"
 	"github.com/mhersson/contextmatrix/internal/gitops"
+	"github.com/mhersson/contextmatrix/internal/llmchannel"
 	"github.com/mhersson/contextmatrix/internal/llmchannel/llmchanneltest"
 	"github.com/mhersson/contextmatrix/internal/lock"
 	"github.com/mhersson/contextmatrix/internal/modelcatalog"
+	"github.com/mhersson/contextmatrix/internal/modelrows"
 	opsqlite "github.com/mhersson/contextmatrix/internal/opstore/sqlite"
 	"github.com/mhersson/contextmatrix/internal/sentinel"
 	"github.com/mhersson/contextmatrix/internal/sentinel/state"
@@ -3567,19 +3569,6 @@ default_skills:
 
 // --- SelectionContext assembly for agent backend ---
 
-type stubCatalog struct {
-	candidates       []protocol.CandidateModel
-	claudeCandidates []protocol.CandidateModel
-}
-
-func (s *stubCatalog) ClaudeCodeCandidates(_ context.Context) []protocol.CandidateModel {
-	return s.claudeCandidates
-}
-
-func (s *stubCatalog) Candidates(_ context.Context) []protocol.CandidateModel {
-	return s.candidates
-}
-
 type stubBlacklist struct {
 	slugs []string
 }
@@ -3588,313 +3577,273 @@ func (s *stubBlacklist) BlacklistedSlugs(_ context.Context) ([]string, error) {
 	return s.slugs, nil
 }
 
-func TestRunCardAttachesSelectionForAgentBackend(t *testing.T) {
-	const (
-		candidateSlug   = "z-ai/glm-5.2"
-		projectFavSlug  = "anthropic/claude-opus-4.8"
-		blacklistedSlug = "bad/model"
-	)
+// selectionRun is one card run through POST .../run for the selection tests.
+type selectionRun struct {
+	mode   llmchannel.Mode
+	lister modelLister
+	pins   service.CreateCardInput
+	// rows writes the stored rows; nil stores none.
+	rows func(t *testing.T, ops *opsqlite.Store)
+	// blacklist replaces the default one-entry blacklist when set.
+	blacklist []string
+}
 
-	// Board config carries a project-level favorites block so the
-	// project-override merge runs end-to-end through runCard (the handler reads
-	// ProjectConfig.Favorites via GetProject at trigger time).
-	const boardConfigWithProjectFavorites = `name: test-project
-prefix: TEST
-next_id: 1
-repo: https://github.com/example/project.git
-states: [todo, in_progress, done, stalled, not_planned]
-types: [task, bug, feature]
-priorities: [low, medium, high]
-transitions:
-  todo: [in_progress]
-  in_progress: [done, todo]
-  done: [todo]
-  stalled: [todo, in_progress]
-  not_planned: [todo]
-remote_execution:
-  worker_image: my-worker:latest
-favorites:
-  critical:
-    reviewer: ["anthropic/claude-opus-4.8"]
-`
+// selectionHolder is the LLM channel holder for mode, with both sides set.
+func selectionHolder(t *testing.T, mode llmchannel.Mode) *llmchannel.Holder {
+	t.Helper()
 
-	svc, bus, cleanup := testSetupWithRemoteExecution(t, boardConfigWithProjectFavorites)
-	defer cleanup()
+	holder, err := llmchannel.New(context.Background(), llmchannel.Config{
+		Endpoint:     gatewayEndpoint(),
+		OAuthToken:   "tok",
+		Supported:    []string{config.BackendNameAgent},
+		DefaultModel: "claude-sonnet-5-5",
+	}, llmchanneltest.Store{}, events.NewBus())
+	require.NoError(t, err)
+	require.NoError(t, holder.Set(context.Background(), mode, "human:test"))
+
+	return holder
+}
+
+// do runs the card and returns the response, the trigger the backend got
+// (zero when none arrived), its raw selection block and the card after.
+func (r selectionRun) do(t *testing.T) (*http.Response, protocol.TriggerPayload, map[string]json.RawMessage, *board.Card) {
+	t.Helper()
+
+	svc, bus, cleanup := testSetupWithRemoteExecution(t, boardConfigRemoteExec)
+	t.Cleanup(cleanup)
 
 	ctx := context.Background()
 
-	card, err := svc.CreateCard(ctx, "test-project", service.CreateCardInput{
-		Title: "Agent task", Type: "task", Priority: "medium",
-	})
+	in := r.pins
+	in.Title, in.Type, in.Priority = "Agent task", "task", "medium"
+	card, err := svc.CreateCard(ctx, "test-project", in)
 	require.NoError(t, err)
 
-	cat := &stubCatalog{
-		candidates: []protocol.CandidateModel{
-			{Slug: candidateSlug, CoderPrior: 0.9, ReviewerPrior: 0.8, Creator: "zai"},
-		},
-	}
-	bl := &stubBlacklist{slugs: []string{blacklistedSlug}}
-	ladders := &stubSelectorAdminStore{
-		ladders: map[string]map[string]float64{
-			"coder":    {"simple": 0.65, "moderate": 0.80, "complex": 0.90, "critical": 0.95},
-			"reviewer": {"simple": 0.65, "moderate": 0.76, "complex": 0.82, "critical": 0.93},
-		},
-		headroom: 2,
+	ops, err := opsqlite.Open(filepath.Join(t.TempDir(), "ops.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ops.Close() })
+
+	if r.rows != nil {
+		r.rows(t, ops)
 	}
 
-	// Global favorites live on the backend config; the "critical" tier is
-	// supplied only by the project config above, so a project-originated rule
-	// in the captured payload proves the merge ran both sources.
-	globalFavs := map[string]board.TierFavorites{
-		"complex": {All: []string{candidateSlug}},
+	blacklist := r.blacklist
+	if blacklist == nil {
+		blacklist = []string{"bad/model"}
 	}
 
-	var capturedPayload protocol.TriggerPayload
+	var (
+		mu      sync.Mutex
+		payload protocol.TriggerPayload
+		raw     struct {
+			Selection map[string]json.RawMessage `json:"selection"`
+		}
+	)
 
-	mockBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewDecoder(r.Body).Decode(&capturedPayload)
+	mockBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		body, _ := io.ReadAll(req.Body)
+
+		mu.Lock()
+		_ = json.Unmarshal(body, &payload)
+		_ = json.Unmarshal(body, &raw)
+		mu.Unlock()
 
 		writeJSON(w, http.StatusOK, protocol.SuccessResponse{OK: true})
 	}))
-	defer mockBackend.Close()
+	t.Cleanup(mockBackend.Close)
 
-	backendClient := backend.NewClient(mockBackend.URL, "aaaabbbbccccddddeeeeffffgggghhhhiiiijjjj")
 	router := newTestRouter(RouterConfig{
-		Service: svc, Bus: bus, Backend: backendClient,
+		Service: svc, Bus: bus,
+		Backend: backend.NewClient(mockBackend.URL, "aaaabbbbccccddddeeeeffffgggghhhhiiiijjjj"),
 		AgentBackendCfg: &config.AgentBackendConfig{
 			APIKey:       "aaaabbbbccccddddeeeeffffgggghhhhiiiijjjj",
 			DefaultModel: "openrouter/auto",
-			Favorites:    globalFavs,
 		},
-		Catalog:       cat,
-		Blacklist:     bl,
-		SelectorAdmin: ladders,
+		ModelLister:            r.lister,
+		RunModelRows:           ops,
+		Blacklist:              &stubBlacklist{slugs: blacklist},
+		ClaudeCodeDefaultModel: "claude-sonnet-5-5",
+		LLMChannel:             selectionHolder(t, r.mode),
 	})
 
 	server := httptest.NewServer(router)
-	defer server.Close()
-
-	req, _ := http.NewRequest("POST",
-		server.URL+"/api/projects/test-project/cards/"+card.ID+"/run", nil)
-
-	resp, err := http.DefaultClient.Do(req)
-
-	require.NoError(t, err)
-	defer closeBody(t, resp.Body)
-
-	require.Equal(t, http.StatusAccepted, resp.StatusCode)
-
-	// Selection must be present for agent backend.
-	require.NotNil(t, capturedPayload.Selection, "Selection must be non-nil for agent backend")
-
-	// Candidates must contain the stub candidate, creator included (the field
-	// must survive the runCard clone and the HTTP JSON round trip).
-	require.Len(t, capturedPayload.Selection.Candidates, 1)
-	assert.Equal(t, candidateSlug, capturedPayload.Selection.Candidates[0].Slug)
-	assert.Equal(t, "zai", capturedPayload.Selection.Candidates[0].Creator)
-
-	// Blacklist must contain the stub slug.
-	assert.Contains(t, capturedPayload.Selection.Blacklist, blacklistedSlug)
-
-	// The stored ladders travel as tier_bars, both roles, every tier.
-	require.NotNil(t, capturedPayload.Selection.TierBars)
-	assert.Len(t, capturedPayload.Selection.TierBars["coder"], 4)
-	assert.InDelta(t, 0.90, capturedPayload.Selection.TierBars["coder"]["complex"], 1e-9)
-	assert.InDelta(t, 0.93, capturedPayload.Selection.TierBars["reviewer"]["critical"], 1e-9)
-
-	// The stored headroom travels as price_headroom.
-	assert.InDelta(t, 2, capturedPayload.Selection.PriceHeadroom, 1e-9)
-
-	// The merged favorites must include both the global (complex/all) rule and
-	// the project-originated (critical/reviewer) rule, proving runCard merges
-	// backend + project config end-to-end.
-	var foundGlobalComplexAll, foundProjectCriticalReviewer bool
-
-	for _, fr := range capturedPayload.Selection.Favorites {
-		switch {
-		case fr.Tier == "complex" && fr.Role == "":
-			assert.Contains(t, fr.Models, candidateSlug)
-
-			foundGlobalComplexAll = true
-		case fr.Tier == "critical" && fr.Role == "reviewer":
-			assert.Contains(t, fr.Models, projectFavSlug)
-
-			foundProjectCriticalReviewer = true
-		}
-	}
-
-	assert.True(t, foundGlobalComplexAll, "global complex/all favorite rule must be present")
-	assert.True(t, foundProjectCriticalReviewer, "project critical/reviewer favorite rule must be present")
-}
-
-func TestRunCardEmptyLadderStoreSendsNoTierBars(t *testing.T) {
-	svc, bus, cleanup := testSetupWithRemoteExecution(t, boardConfigRemoteExec)
-	defer cleanup()
-
-	card, err := svc.CreateCard(context.Background(), "test-project", service.CreateCardInput{
-		Title: "Agent task", Type: "task", Priority: "medium",
-	})
-	require.NoError(t, err)
-
-	var capturedPayload protocol.TriggerPayload
-
-	mockBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewDecoder(r.Body).Decode(&capturedPayload)
-
-		writeJSON(w, http.StatusOK, protocol.SuccessResponse{OK: true})
-	}))
-	defer mockBackend.Close()
-
-	backendClient := backend.NewClient(mockBackend.URL, "aaaabbbbccccddddeeeeffffgggghhhhiiiijjjj")
-	router := newTestRouter(RouterConfig{
-		Service: svc, Bus: bus, Backend: backendClient,
-		AgentBackendCfg: &config.AgentBackendConfig{APIKey: "aaaabbbbccccddddeeeeffffgggghhhhiiiijjjj"},
-		Catalog:         &stubCatalog{candidates: []protocol.CandidateModel{{Slug: "z-ai/glm-5.2", CoderPrior: 0.9, ReviewerPrior: 0.8}}},
-		SelectorAdmin:   &stubSelectorAdminStore{},
-	})
-
-	server := httptest.NewServer(router)
-	defer server.Close()
+	t.Cleanup(server.Close)
 
 	req, _ := http.NewRequest("POST", server.URL+"/api/projects/test-project/cards/"+card.ID+"/run", nil)
 
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
+	t.Cleanup(func() { closeBody(t, resp.Body) })
 
-	defer closeBody(t, resp.Body)
+	after, err := svc.GetCard(ctx, "test-project", card.ID)
+	require.NoError(t, err)
 
-	require.Equal(t, http.StatusAccepted, resp.StatusCode)
-	require.NotNil(t, capturedPayload.Selection)
-	assert.Nil(t, capturedPayload.Selection.TierBars, "an empty store sends no tier_bars, the agent keeps its built-in ladder")
-	assert.Zero(t, capturedPayload.Selection.PriceHeadroom, "an empty store sends no headroom; the agent uses the built-in one")
+	mu.Lock()
+	defer mu.Unlock()
+
+	return resp, payload, raw.Selection, after
 }
 
-// TestRunCardTypedNilCatalogDoesNotPanic reproduces the typed-nil-interface
-// footgun: a nil *modelcatalog.Builder assigned to RouterConfig.Catalog
-// produces a non-nil catalogProvider interface value, so the h.catalog != nil
-// guard in runCard is TRUE and Candidates is called on a nil receiver →
-// mutex lock on nil → panic. The test boxes the typed-nil deliberately, then
-// drives runCard and asserts no panic + 202 Accepted.
-func TestRunCardTypedNilCatalogDoesNotPanic(t *testing.T) {
-	svc, bus, cleanup := testSetupWithRemoteExecution(t, boardConfigRemoteExec)
-	defer cleanup()
+// selectionLister serves z-ai/glm-5.2 and anthropic/claude-opus-5.5 priced,
+// moonshotai/kimi-k3 and openrouter/auto unpriced, and the blacklisted
+// bad/model.
+func selectionLister() *stubModelLister {
+	return &stubModelLister{models: []modelcatalog.Model{
+		{ID: "anthropic/claude-opus-5.5", ContextWindow: 1_000_000, Priced: true, Price: modelcatalog.ModelPrice{Prompt: 5e-6, Completion: 25e-6}},
+		{ID: "bad/model", ContextWindow: 64_000, Priced: true, Price: modelcatalog.ModelPrice{Prompt: 1e-7, Completion: 2e-7}},
+		{ID: "moonshotai/kimi-k3", ContextWindow: 256_000},
+		{ID: "openrouter/auto", ContextWindow: 2_000_000},
+		{ID: "z-ai/glm-5.2", ContextWindow: 128_000, Priced: true, Price: modelcatalog.ModelPrice{Prompt: 1e-6, Completion: 2e-6}},
+	}, windows: map[string]int{"claude-opus-5-5": 400_000, "opus": 0}}
+}
+
+// storeSelectionRows stores global and project rows on both channels.
+func storeSelectionRows(t *testing.T, ops *opsqlite.Store) {
+	t.Helper()
 
 	ctx := context.Background()
 
-	card, err := svc.CreateCard(ctx, "test-project", service.CreateCardInput{
-		Title: "Agent task typed-nil", Type: "task", Priority: "medium",
-	})
-	require.NoError(t, err)
-
-	var capturedPayload protocol.TriggerPayload
-
-	mockBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewDecoder(r.Body).Decode(&capturedPayload)
-
-		writeJSON(w, http.StatusOK, protocol.SuccessResponse{OK: true})
-	}))
-	defer mockBackend.Close()
-
-	// Box a typed nil exactly as main.go did: var catalogBuilder *modelcatalog.Builder
-	// is left nil when no AA key is configured, then passed to RouterConfig.Catalog.
-	// This creates a non-nil interface wrapping a nil pointer - the h.catalog != nil
-	// guard passes, and Builder.Candidates panics on b.mu.Lock() without the fix.
-	var nilBuilder *modelcatalog.Builder
-
-	var typedNilCatalog catalogProvider = nilBuilder // boxes the typed nil
-
-	backendClient := backend.NewClient(mockBackend.URL, "aaaabbbbccccddddeeeeffffgggghhhhiiiijjjj")
-	router := newTestRouter(RouterConfig{
-		Service: svc, Bus: bus, Backend: backendClient,
-		AgentBackendCfg: &config.AgentBackendConfig{
-			APIKey: "aaaabbbbccccddddeeeeffffgggghhhhiiiijjjj",
-		},
-		Catalog: typedNilCatalog,
-	})
-
-	server := httptest.NewServer(router)
-	defer server.Close()
-
-	req, _ := http.NewRequest("POST",
-		server.URL+"/api/projects/test-project/cards/"+card.ID+"/run", nil)
-
-	resp, err := http.DefaultClient.Do(req)
-
-	require.NoError(t, err)
-	defer closeBody(t, resp.Body)
-
-	// Must not panic; must complete successfully.
-	assert.Equal(t, http.StatusAccepted, resp.StatusCode,
-		"typed-nil catalog must not panic and run must succeed")
+	require.NoError(t, ops.PutChannelModelRows(ctx, "", modelrows.ChannelEndpoint, modelrows.ChannelRows{
+		modelrows.RoleOrchestrator: {Models: []string{"z-ai/glm-5.2"}},
+		modelrows.RoleCoder:        {Models: []string{"gone/model", "bad/model"}},
+		modelrows.RoleReviewer:     {Models: []string{"moonshotai/kimi-k3"}},
+	}, "human:test"))
+	require.NoError(t, ops.PutChannelModelRows(ctx, "", modelrows.ChannelClaudeCode, modelrows.ChannelRows{
+		modelrows.RoleCoder:    {Models: []string{"sonnet"}},
+		modelrows.RoleReviewer: {Models: []string{"claude-fable-5-2"}, Effort: "high"},
+	}, "human:test"))
+	require.NoError(t, ops.PutProjectModelRows(ctx, "test-project", modelrows.Scope{
+		modelrows.ChannelEndpoint:   {modelrows.RoleCoder: {Models: []string{"moonshotai/kimi-k3", "gone/model", "bad/model"}}},
+		modelrows.ChannelClaudeCode: {modelrows.RoleReviewer: {Models: []string{"opus"}, Effort: "max"}},
+	}, "human:test"))
 }
 
-// TestRunCardMaxCapabilityPayload covers the payload copy of the per-card
-// max_capability flag: a card with MaxCapability set to true yields
-// payload.MaxCapability == true, a card with it set to false (or unset)
-// yields false.
-func TestRunCardMaxCapabilityPayload(t *testing.T) {
-	cases := []struct {
-		name   string
-		setMax bool // whether to patch MaxCapability
-		maxC   bool
-		want   bool
-	}{
-		{"max_capability true yields true on payload", true, true, true},
-		{"max_capability false yields false on payload", true, false, false},
-		{"max_capability unset (default false) yields false on payload", false, false, false},
-	}
+// selectionPins: the coder pin is unserved on the endpoint and, on Claude
+// Code, the same ID as the default claude-sonnet-5-5.
+var selectionPins = service.CreateCardInput{
+	ModelOrchestrator: "anthropic/claude-opus-5.5",
+	ModelCoder:        "anthropic/claude-sonnet-5.5",
+	ModelReviewer:     "z-ai/glm-5.2",
+}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			svc, bus, cleanup := testSetupWithRemoteExecution(t, boardConfigRemoteExec)
-			defer cleanup()
+func TestRunCardAttachesSelectionForAgentBackend(t *testing.T) {
+	t.Run("endpoint", func(t *testing.T) {
+		resp, p, _, _ := selectionRun{
+			mode: llmchannel.ModeEndpoint, lister: selectionLister(), pins: selectionPins, rows: storeSelectionRows,
+		}.do(t)
+		require.Equal(t, http.StatusAccepted, resp.StatusCode)
 
-			ctx := context.Background()
+		assert.Equal(t, "openrouter/auto", p.Model, "backends.agent.default_model verbatim")
+		require.NotNil(t, p.Selection)
+		assert.Equal(t, &protocol.ModelRows{
+			Orchestrator: protocol.ModelRow{Models: []string{"z-ai/glm-5.2"}},
+			Coder:        protocol.ModelRow{Models: []string{"moonshotai/kimi-k3", "gone/model", "bad/model"}},
+			Reviewer:     protocol.ModelRow{Models: []string{"moonshotai/kimi-k3"}},
+		}, p.Selection.Rows, "the project's row over the global one, as stored, this channel only")
 
-			card, err := svc.CreateCard(ctx, "test-project", service.CreateCardInput{
-				Title: "MaxCapability task", Type: "task", Priority: "medium",
-			})
-			require.NoError(t, err)
+		// The unserved row entry and pin are left out; the served blacklisted
+		// entry is listed; prices only where the gateway publishes them.
+		assert.Equal(t, []protocol.ModelInfo{
+			{Slug: "anthropic/claude-opus-5.5", ContextWindow: 1_000_000, PromptPricePerTok: 5e-6, CompletionPricePerTok: 25e-6},
+			{Slug: "bad/model", ContextWindow: 64_000, PromptPricePerTok: 1e-7, CompletionPricePerTok: 2e-7},
+			{Slug: "moonshotai/kimi-k3", ContextWindow: 256_000},
+			{Slug: "openrouter/auto", ContextWindow: 2_000_000},
+			{Slug: "z-ai/glm-5.2", ContextWindow: 128_000, PromptPricePerTok: 1e-6, CompletionPricePerTok: 2e-6},
+		}, p.Selection.Models)
+		assert.Equal(t, []string{"bad/model"}, p.Selection.Blacklist)
+	})
 
-			if tc.setMax {
-				_, err = svc.PatchCard(ctx, "test-project", card.ID, service.PatchCardInput{
-					MaxCapability: &tc.maxC,
-				})
-				require.NoError(t, err)
-			}
+	t.Run("claude_code", func(t *testing.T) {
+		resp, p, raw, _ := selectionRun{
+			mode: llmchannel.ModeClaudeCode, lister: selectionLister(), pins: selectionPins, rows: storeSelectionRows,
+		}.do(t)
+		require.Equal(t, http.StatusAccepted, resp.StatusCode)
 
-			var capturedPayload protocol.TriggerPayload
+		assert.Equal(t, "claude-sonnet-5-5", p.Model, "claude_code.default_model verbatim")
+		require.NotNil(t, p.Selection)
+		assert.Equal(t, &protocol.ModelRows{
+			Coder:    protocol.ModelRow{Models: []string{"sonnet"}},
+			Reviewer: protocol.ModelRow{Models: []string{"opus"}, Effort: "max"},
+		}, p.Selection.Rows)
 
-			mockBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				_ = json.NewDecoder(r.Body).Decode(&capturedPayload)
+		// Keyed by the Claude Code ID, each ID once; endpoint-only pins are
+		// left out; the window comes from the list, 1,000,000 where it has
+		// none; no prices.
+		assert.Equal(t, []protocol.ModelInfo{
+			{Slug: "claude-opus-5-5", ContextWindow: 400_000},
+			{Slug: "claude-sonnet-5-5", ContextWindow: 1_000_000},
+			{Slug: "opus", ContextWindow: 1_000_000},
+			{Slug: "sonnet", ContextWindow: 1_000_000},
+		}, p.Selection.Models)
+		assert.Nil(t, p.Selection.Blacklist)
+		assert.NotContains(t, raw, "blacklist")
+	})
 
-				writeJSON(w, http.StatusOK, protocol.SuccessResponse{OK: true})
-			}))
-			defer mockBackend.Close()
-
-			backendClient := backend.NewClient(mockBackend.URL, "aaaabbbbccccddddeeeeffffgggghhhhiiiijjjj")
-			router := newTestRouter(RouterConfig{
-				Service: svc, Bus: bus, Backend: backendClient,
-				AgentBackendCfg: &config.AgentBackendConfig{
-					APIKey: "aaaabbbbccccddddeeeeffffgggghhhhiiiijjjj",
-				},
-			})
-
-			server := httptest.NewServer(router)
-			defer server.Close()
-
-			req, _ := http.NewRequest("POST",
-				server.URL+"/api/projects/test-project/cards/"+card.ID+"/run", nil)
-
-			resp, err := http.DefaultClient.Do(req)
-
-			require.NoError(t, err)
-			defer closeBody(t, resp.Body)
-
+	t.Run("no rows send rows {}", func(t *testing.T) {
+		for _, mode := range []llmchannel.Mode{llmchannel.ModeEndpoint, llmchannel.ModeClaudeCode} {
+			resp, p, raw, _ := selectionRun{mode: mode, lister: selectionLister()}.do(t)
 			require.Equal(t, http.StatusAccepted, resp.StatusCode)
-			assert.Equal(t, tc.want, capturedPayload.MaxCapability)
-		})
-	}
+
+			assert.JSONEq(t, `{}`, string(raw["rows"]), "mode %s", mode)
+			assert.Equal(t, &protocol.ModelRows{}, p.Selection.Rows)
+		}
+	})
+
+	t.Run("a failed model list sends no models", func(t *testing.T) {
+		resp, p, raw, _ := selectionRun{
+			mode: llmchannel.ModeEndpoint, lister: &stubModelLister{err: errors.New("gateway down")},
+			pins: selectionPins, rows: storeSelectionRows,
+		}.do(t)
+		require.Equal(t, http.StatusAccepted, resp.StatusCode)
+
+		assert.Empty(t, p.Selection.Models)
+		assert.NotContains(t, raw, "models")
+		assert.Equal(t, []string{"moonshotai/kimi-k3", "gone/model", "bad/model"}, p.Selection.Rows.Coder.Models,
+			"rows are sent whatever the list does")
+		assert.Equal(t, []string{"bad/model"}, p.Selection.Blacklist)
+	})
+
+	t.Run("a selection too large to send is refused before queueing", func(t *testing.T) {
+		huge := make([]string, 700)
+		for i := range huge {
+			huge[i] = fmt.Sprintf("vendor/%04d-%s", i, strings.Repeat("m", 200))
+		}
+
+		resp, p, _, after := selectionRun{
+			mode: llmchannel.ModeEndpoint, lister: selectionLister(), blacklist: huge,
+		}.do(t)
+		require.Equal(t, http.StatusUnprocessableEntity, resp.StatusCode)
+
+		var apiErr APIError
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&apiErr))
+		assert.Equal(t, ErrCodeValidationError, apiErr.Code)
+		assert.NotEmpty(t, apiErr.Details)
+
+		assert.Empty(t, p.CardID, "no trigger reached the backend")
+		assert.Empty(t, after.WorkerStatus, "the card was never queued")
+	})
+}
+
+// TestRunCardTypedNilCatalogDoesNotPanic boxes a nil *modelcatalog.Builder
+// into RouterConfig.ModelLister, as main.go does without a catalog: the
+// non-nil interface reaches the builder's methods on a nil receiver, which
+// must answer "no list" rather than panic.
+func TestRunCardTypedNilCatalogDoesNotPanic(t *testing.T) {
+	var nilBuilder *modelcatalog.Builder
+
+	var typedNil modelLister = nilBuilder
+
+	t.Run("endpoint", func(t *testing.T) {
+		resp, p, _, _ := selectionRun{mode: llmchannel.ModeEndpoint, lister: typedNil}.do(t)
+		require.Equal(t, http.StatusAccepted, resp.StatusCode)
+		assert.Empty(t, p.Selection.Models)
+	})
+
+	t.Run("claude_code", func(t *testing.T) {
+		resp, p, _, _ := selectionRun{mode: llmchannel.ModeClaudeCode, lister: typedNil}.do(t)
+		require.Equal(t, http.StatusAccepted, resp.StatusCode)
+		assert.Equal(t, []protocol.ModelInfo{{Slug: "claude-sonnet-5-5", ContextWindow: 1_000_000}}, p.Selection.Models)
+	})
 }
 
 func TestMergeFavorites(t *testing.T) {

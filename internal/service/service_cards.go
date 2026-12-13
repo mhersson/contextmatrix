@@ -61,8 +61,8 @@ type CreateCardInput struct {
 	ModelOrchestrator string
 	ModelCoder        string
 	ModelReviewer     string
-	// MaxCapability: human-set only, like the model pins. true = ignore cost,
-	// pick the most capable model in tier.
+	// MaxCapability: human-set only, like the model pins. Card triggers do not
+	// carry it.
 	MaxCapability *bool
 	// Mob session fields: human-set only, like the model pins. 0 / nil means off.
 	MobParticipants *int

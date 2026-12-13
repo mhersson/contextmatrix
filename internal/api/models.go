@@ -13,11 +13,13 @@ import (
 	"github.com/mhersson/contextmatrix/internal/opstore/sqlite"
 )
 
-// modelLister is the per-channel model list behind GET /api/models?channel.
-// Implemented by *modelcatalog.Builder, whose methods are nil-receiver safe.
+// modelLister is the per-channel model list behind GET /api/models?channel
+// and a run's selection.models. Implemented by *modelcatalog.Builder, whose
+// methods are nil-receiver safe.
 type modelLister interface {
 	Models(ctx context.Context) ([]modelcatalog.Model, error)
 	ClaudeCodeModels(ctx context.Context, defaultModel string) []modelcatalog.Model
+	ContextWindow(ctx context.Context, name string) int
 }
 
 // blacklistEntriesReader reads the blacklist with reasons. Implemented by

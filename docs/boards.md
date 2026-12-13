@@ -92,7 +92,7 @@ card_defaults:                     # what a new card's Automation rail starts wi
 poc: true                          # proof of concept: lighter review and test bar, see running-cards.md
 knowledge_provider: intent         # a knowledge.providers name in the server config
 knowledge_scope: payments          # the product's name at the provider
-favorites:                         # per-tier model preferences, merged with config.yaml
+favorites:                         # per-tier model preferences; card triggers do not carry them
   complex: [anthropic/claude-opus-4.8]
   critical:
     reviewer: [openai/gpt-5.5]

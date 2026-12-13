@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -266,6 +267,13 @@ func validationBlacklist() *stubBlacklistEntries {
 }
 
 func TestModelRows_PutValidation(t *testing.T) {
+	overfull := make([]string, modelrows.MaxRowEntries+1)
+	for i := range overfull {
+		overfull[i] = fmt.Sprintf("%q", fmt.Sprintf("claude-m%d", i))
+	}
+
+	tooLong := "claude-" + strings.Repeat("a", modelrows.MaxEntryBytes)
+
 	tests := []struct {
 		name    string
 		channel string
@@ -402,6 +410,18 @@ func TestModelRows_PutValidation(t *testing.T) {
 			channel:     "endpoint",
 			body:        `{"planner":{"models":["a/one"]}}`,
 			wantDetails: []string{"planner"},
+		},
+		{
+			name:        "a row over the entry cap",
+			channel:     "claude_code",
+			body:        `{"reviewer":{"models":[` + strings.Join(overfull, ",") + `]}}`,
+			wantDetails: []string{"reviewer"},
+		},
+		{
+			name:        "an entry over the length cap",
+			channel:     "claude_code",
+			body:        `{"coder":{"models":["sonnet","` + tooLong + `"]}}`,
+			wantDetails: []string{"coder", tooLong},
 		},
 	}
 

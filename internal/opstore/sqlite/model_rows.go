@@ -25,22 +25,67 @@ type ModelRowsUpdated struct {
 }
 
 // ModelRows returns every row of one scope ("" is global) by channel and role.
-// A scope with no rows is an empty, non-nil Scope.
+// A scope with no rows is an empty, non-nil Scope. One row that does not
+// decode fails the whole read.
 func (s *Store) ModelRows(ctx context.Context, project string) (modelrows.Scope, ModelRowsUpdated, error) {
+	scope, updated, unreadable, err := s.scanModelRows(ctx, project)
+	if err != nil {
+		return nil, ModelRowsUpdated{}, err
+	}
+
+	if len(unreadable) > 0 {
+		u := unreadable[0]
+
+		return nil, ModelRowsUpdated{}, fmt.Errorf("decode model row %q %s/%s: %w", project, u.Channel, u.Role, u.Err)
+	}
+
+	return scope, updated, nil
+}
+
+// UnreadableModelRow is a stored row that does not decode: its models are not
+// a JSON list of strings, or the list is empty.
+type UnreadableModelRow struct {
+	Channel modelrows.Channel
+	Role    modelrows.Role
+	Err     error
+}
+
+// ReadableModelRows is ModelRows for a reader that must not fail on one bad
+// row: it returns the scope's rows that decode, and each row that does not.
+// A failed query still fails the read.
+func (s *Store) ReadableModelRows(ctx context.Context, project string) (modelrows.Scope, []UnreadableModelRow, error) {
+	scope, _, unreadable, err := s.scanModelRows(ctx, project)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return scope, unreadable, nil
+}
+
+// errEmptyModelRow marks a stored row with no models. The puts never write
+// one, so one is corruption.
+var errEmptyModelRow = errors.New("no models")
+
+// scanModelRows reads one scope, setting aside each row that does not decode.
+// updated covers the rows that decode.
+func (s *Store) scanModelRows(ctx context.Context, project string) (modelrows.Scope, ModelRowsUpdated, []UnreadableModelRow, error) {
 	// Ordered so the last row scanned is the latest write; rowid breaks a tie
 	// within one second in favour of the later insert.
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT channel, role, models, effort, updated_at, updated_by FROM model_rows
 		 WHERE project = ? ORDER BY updated_at, rowid`, project)
 	if err != nil {
-		return nil, ModelRowsUpdated{}, fmt.Errorf("read model rows %q: %w", project, err)
+		return nil, ModelRowsUpdated{}, nil, fmt.Errorf("read model rows %q: %w", project, err)
 	}
 
 	defer rows.Close()
 
 	scope := modelrows.Scope{}
 
-	var updated ModelRowsUpdated
+	var (
+		updated    ModelRowsUpdated
+		unreadable []UnreadableModelRow
+	)
 
 	for rows.Next() {
 		var (
@@ -49,35 +94,37 @@ func (s *Store) ModelRows(ctx context.Context, project string) (modelrows.Scope,
 		)
 
 		if err := rows.Scan(&channel, &role, &models, &effort, &at, &by); err != nil {
-			return nil, ModelRowsUpdated{}, fmt.Errorf("scan model row: %w", err)
+			return nil, ModelRowsUpdated{}, nil, fmt.Errorf("scan model row: %w", err)
 		}
 
-		var row modelrows.Row
+		c, r := modelrows.Channel(channel), modelrows.Role(role)
+
+		row := modelrows.Row{Effort: effort}
 		if err := json.Unmarshal([]byte(models), &row.Models); err != nil {
-			return nil, ModelRowsUpdated{}, fmt.Errorf("decode model row %q %s/%s: %w", project, channel, role, err)
+			unreadable = append(unreadable, UnreadableModelRow{Channel: c, Role: r, Err: err})
+
+			continue
 		}
 
-		// The puts never write an empty row, so one here is corruption.
 		if len(row.Models) == 0 {
-			return nil, ModelRowsUpdated{}, fmt.Errorf("decode model row %q %s/%s: no models", project, channel, role)
+			unreadable = append(unreadable, UnreadableModelRow{Channel: c, Role: r, Err: errEmptyModelRow})
+
+			continue
 		}
 
-		row.Effort = effort
-
-		c := modelrows.Channel(channel)
 		if scope[c] == nil {
 			scope[c] = modelrows.ChannelRows{}
 		}
 
-		scope[c][modelrows.Role(role)] = row
+		scope[c][r] = row
 		updated = ModelRowsUpdated{At: time.Unix(at, 0).UTC(), By: by}
 	}
 
 	if err := rows.Err(); err != nil {
-		return nil, ModelRowsUpdated{}, fmt.Errorf("read model rows %q: %w", project, err)
+		return nil, ModelRowsUpdated{}, nil, fmt.Errorf("read model rows %q: %w", project, err)
 	}
 
-	return scope, updated, nil
+	return scope, updated, unreadable, nil
 }
 
 // PutChannelModelRows replaces one scope's rows on one channel in a single

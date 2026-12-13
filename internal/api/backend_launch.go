@@ -5,14 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
 	protocol "github.com/mhersson/contextmatrix-protocol"
 	"github.com/mhersson/contextmatrix-protocol/selection"
 	"github.com/mhersson/contextmatrix/internal/board"
-	"github.com/mhersson/contextmatrix/internal/config"
 	"github.com/mhersson/contextmatrix/internal/ctxlog"
 	"github.com/mhersson/contextmatrix/internal/llmchannel"
 	"github.com/mhersson/contextmatrix/internal/playbookrun"
@@ -109,12 +107,22 @@ func (h *backendHandlers) launch(ctx context.Context, project, id string, opts l
 		return nil, err
 	}
 
+	// Chosen before the queued write, so a selection too large to send is
+	// refused with nothing to revert.
+	choice, err := h.chooseModel(ctx, project, card)
+	if err != nil {
+		if tooLarge, ok := errors.AsType[*selectionTooLargeError](err); ok {
+			return nil, launchRefused(http.StatusUnprocessableEntity, ErrCodeValidationError,
+				"model selection is too large to send", tooLarge.Error())
+		}
+
+		return nil, err
+	}
+
 	card, err = h.markQueued(ctx, project, id, opts.handRun)
 	if err != nil {
 		return nil, err
 	}
-
-	choice := h.chooseModel(ctx, project, id, projectCfg)
 
 	// Resolve task skills: card.Skills > project.DefaultSkills > nil (mount full set).
 	var taskSkills *[]string
@@ -146,10 +154,6 @@ func (h *backendHandlers) launch(ctx context.Context, project, id string, opts l
 		LLMEndpoint: choice.endpoint,
 		TaskSkills:  taskSkills,
 	}
-
-	// MaxCapability: copy the card-level flag so the agent backend can
-	// honour it (ignores cost, picks most capable in the tier).
-	payload.MaxCapability = card.MaxCapability
 
 	h.attachMob(ctx, &payload, card, project, id)
 
@@ -215,82 +219,9 @@ func (h *backendHandlers) launch(ctx context.Context, project, id string, opts l
 	return card, nil
 }
 
-// modelChoice is what a fresh agent run is given to pick and reach a model,
-// and the LLM channel mode its endpoint belongs to.
-type modelChoice struct {
-	model     string
-	selection *protocol.SelectionContext // nil without a model catalog
-	endpoint  *protocol.LLMEndpoint
-	mode      llmchannel.Mode
-}
-
-// chooseModel resolves the model choice on the agent's effective LLM channel:
-// the backend's default model, the selection context and the endpoint.
-func (h *backendHandlers) chooseModel(ctx context.Context, project, id string, projectCfg *board.ProjectConfig) modelChoice {
-	// Per-card pin overrides of the default model are resolved agent-side.
-	choice := modelChoice{model: h.backendCfg.DefaultModel}
-
-	// The mode is resolved once so endpoint, catalog, favorites and model agree.
-	mode := h.llmChannel.Effective(config.BackendNameAgent)
-	if mode == llmchannel.ModeClaudeCode {
-		choice.model = h.llmChannel.ResolveModel(mode, choice.model, choice.model)
-	}
-
-	if h.catalog != nil {
-		var bl []string
-
-		if h.blacklist != nil {
-			// Best-effort: a blacklist read failure must not block the trigger,
-			// but it is logged - a silent miss would let the agent re-select a
-			// known-incapable model with no trace.
-			var blErr error
-			if bl, blErr = h.blacklist.BlacklistedSlugs(ctx); blErr != nil {
-				ctxlog.Logger(ctx).Warn("failed to read model blacklist; proceeding without it",
-					"card_id", id, "project", project, "error", blErr)
-			}
-		}
-
-		// Clone: the catalog returns its shared cached slice; a defensive
-		// copy keeps the payload independent of the cache's backing array.
-		candidates, favorites, bl := channelSelection(ctx, h.catalog, mode,
-			mergeFavorites(h.backendCfg.Favorites, projectCfg.Favorites), bl)
-
-		choice.selection = &protocol.SelectionContext{
-			Candidates: slices.Clone(candidates),
-			Favorites:  favorites,
-			Blacklist:  bl,
-		}
-
-		// Read per trigger so a save on the admin page reaches the next run.
-		// Best-effort like the blacklist: the agent falls back to the built-in
-		// ladder and headroom, and the miss is logged rather than silent.
-		if h.selector != nil {
-			bars, _, ladderErr := h.selector.SelectorLadders(ctx)
-			if ladderErr != nil {
-				ctxlog.Logger(ctx).Warn("failed to read selector ladders; proceeding with the built-in ladder",
-					"card_id", id, "project", project, "error", ladderErr)
-			} else if len(bars) > 0 {
-				choice.selection.TierBars = bars
-			}
-
-			headroom, _, headroomErr := h.selector.SelectorHeadroom(ctx)
-			if headroomErr != nil {
-				ctxlog.Logger(ctx).Warn("failed to read selector headroom; proceeding with the built-in headroom",
-					"card_id", id, "project", project, "error", headroomErr)
-			} else if headroom > 0 {
-				choice.selection.PriceHeadroom = headroom
-			}
-		}
-	}
-
-	choice.endpoint, choice.mode = h.llmChannel.EndpointFor(config.BackendNameAgent, mode)
-
-	return choice
-}
-
-// channelSelection returns the candidates, favorites and blacklist a run in
-// mode selects from: in claude_code mode the Claude Code catalog, with the
-// favorites and the blacklist mapped to Claude Code IDs.
+// channelSelection returns the candidates, favorites and blacklist the admin
+// selector previews for mode: in claude_code mode the Claude Code catalog,
+// with the favorites and the blacklist mapped to Claude Code IDs.
 func channelSelection(ctx context.Context, cat catalogProvider, mode llmchannel.Mode,
 	favorites []protocol.FavoriteRule, blacklist []string,
 ) ([]protocol.CandidateModel, []protocol.FavoriteRule, []string) {

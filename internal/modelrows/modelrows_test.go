@@ -2,6 +2,7 @@ package modelrows_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -54,6 +55,20 @@ func TestParseRole(t *testing.T) {
 		assert.ErrorIs(t, err, modelrows.ErrUnknownRole, "%q", in)
 	}
 }
+
+// numberedModels is n distinct endpoint slugs, which are also valid Claude
+// Code IDs.
+func numberedModels(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("claude-m%d", i)
+	}
+
+	return out
+}
+
+// slugOfLength is an endpoint slug of n bytes.
+func slugOfLength(n int) string { return "v/" + strings.Repeat("m", n-2) }
 
 func TestNormalize(t *testing.T) {
 	coder := modelrows.RoleCoder
@@ -188,6 +203,35 @@ func TestNormalize(t *testing.T) {
 			name: "endpoint orchestrator may hold several", channel: endpoint, role: orch,
 			in:   modelrows.Row{Models: []string{"a/model", "b/model", "c/model"}},
 			want: modelrows.Row{Models: []string{"a/model", "b/model", "c/model"}},
+		},
+		{
+			name: "a full row", channel: endpoint, role: coder,
+			in:   modelrows.Row{Models: numberedModels(modelrows.MaxRowEntries)},
+			want: modelrows.Row{Models: numberedModels(modelrows.MaxRowEntries)},
+		},
+		{
+			name: "one entry over a full row", channel: claudeCode, role: coder,
+			in: modelrows.Row{Models: numberedModels(modelrows.MaxRowEntries + 1)}, wantErr: true,
+		},
+		{
+			name: "an entry at the length cap", channel: endpoint, role: coder,
+			in:   modelrows.Row{Models: []string{"a/model", slugOfLength(modelrows.MaxEntryBytes)}},
+			want: modelrows.Row{Models: []string{"a/model", slugOfLength(modelrows.MaxEntryBytes)}},
+		},
+		{
+			name: "an entry over the length cap", channel: endpoint, role: coder,
+			in:      modelrows.Row{Models: []string{"a/model", slugOfLength(modelrows.MaxEntryBytes + 1)}},
+			wantErr: true, errEntry: slugOfLength(modelrows.MaxEntryBytes + 1),
+		},
+		{
+			name: "the length cap counts the stored form", channel: endpoint, role: coder,
+			in:   modelrows.Row{Models: []string{"  " + slugOfLength(modelrows.MaxEntryBytes) + "  "}},
+			want: modelrows.Row{Models: []string{slugOfLength(modelrows.MaxEntryBytes)}},
+		},
+		{
+			name: "a claude code entry over the length cap", channel: claudeCode, role: coder,
+			in:      modelrows.Row{Models: []string{"claude-" + strings.Repeat("a", modelrows.MaxEntryBytes)}},
+			wantErr: true, errEntry: "claude-" + strings.Repeat("a", modelrows.MaxEntryBytes),
 		},
 	}
 

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/mhersson/contextmatrix/internal/config"
 	"github.com/mhersson/contextmatrix/internal/githubauth"
 	"github.com/mhersson/contextmatrix/internal/llmchannel"
+	"github.com/mhersson/contextmatrix/internal/modelrows"
 	"github.com/mhersson/contextmatrix/internal/sentinel/state"
 	"github.com/mhersson/contextmatrix/internal/service"
 )
@@ -124,21 +126,60 @@ func TestRunKindBaseCheckHasNoEndpoint(t *testing.T) {
 }
 
 func TestRunKindBaseModelKindChoosesAsLaunchDoes(t *testing.T) {
-	h, svc, cb, _ := channelLaunchHandlers(t, llmchannel.ModeClaudeCode, []string{config.BackendNameAgent})
+	for _, mode := range []llmchannel.Mode{llmchannel.ModeEndpoint, llmchannel.ModeClaudeCode} {
+		t.Run(string(mode), func(t *testing.T) {
+			h, svc, cb, ops := channelLaunchHandlers(t, mode, []string{config.BackendNameAgent})
+			ctx := context.Background()
+
+			require.NoError(t, ops.PutChannelModelRows(ctx, "", modelrows.ChannelEndpoint, modelrows.ChannelRows{
+				modelrows.RoleOrchestrator: {Models: []string{"z-ai/glm-5.2"}},
+				modelrows.RoleCoder:        {Models: []string{"g/coder"}},
+			}, "human:test"))
+			require.NoError(t, ops.PutChannelModelRows(ctx, "", modelrows.ChannelClaudeCode, modelrows.ChannelRows{
+				modelrows.RoleOrchestrator: {Models: []string{"opus"}, Effort: "high"},
+			}, "human:test"))
+			require.NoError(t, ops.PutProjectModelRows(ctx, "test-project", modelrows.Scope{
+				modelrows.ChannelEndpoint:   {modelrows.RoleReviewer: {Models: []string{"p/reviewer"}}},
+				modelrows.ChannelClaudeCode: {modelrows.RoleReviewer: {Models: []string{"sonnet"}}},
+			}, "human:test"))
+
+			card := createRunnable(t, svc, service.CreateCardInput{ModelCoder: "anthropic/claude-opus-5.5"})
+
+			p, gotMode, err := h.runKindBase(ctx, "test-project", card.ID, true)
+			require.NoError(t, err)
+
+			_, err = h.launch(ctx, "test-project", card.ID, launchOptions{})
+			require.NoError(t, err)
+
+			trigger := cb.lastTrigger(t)
+			assert.Equal(t, mode, gotMode)
+			assert.Equal(t, trigger.Model, p.Model)
+			assert.Equal(t, trigger.Selection, p.Selection)
+			assert.Equal(t, trigger.LLMEndpoint, p.LLMEndpoint)
+			require.NotNil(t, p.LLMEndpoint)
+
+			// All three roles travel, the orchestrator row the run kind uses
+			// included.
+			require.NotNil(t, p.Selection)
+			require.NotNil(t, p.Selection.Rows)
+			assert.NotEmpty(t, p.Selection.Rows.Orchestrator.Models)
+			assert.NotEmpty(t, p.Selection.Rows.Reviewer.Models)
+		})
+	}
+}
+
+func TestRunKindBaseRefusesAnOversizedSelection(t *testing.T) {
+	h, svc, _, _ := channelLaunchHandlers(t, llmchannel.ModeEndpoint, []string{config.BackendNameAgent})
+	h.blacklist = &stubBlacklist{slugs: []string{strings.Repeat("b", maxSelectionEnvBytes)}}
 	card := createRunnable(t, svc, service.CreateCardInput{})
 
 	p, mode, err := h.runKindBase(context.Background(), "test-project", card.ID, true)
-	require.NoError(t, err)
+	require.ErrorAs(t, err, new(*selectionTooLargeError))
+	assert.Empty(t, p.CardID, "nothing to send")
+	assert.Empty(t, mode)
 
-	_, err = h.launch(context.Background(), "test-project", card.ID, launchOptions{})
-	require.NoError(t, err)
-
-	trigger := cb.lastTrigger(t)
-	assert.Equal(t, llmchannel.ModeClaudeCode, mode)
-	assert.Equal(t, trigger.Model, p.Model)
-	assert.Equal(t, trigger.Selection, p.Selection)
-	assert.Equal(t, trigger.LLMEndpoint, p.LLMEndpoint)
-	require.NotNil(t, p.LLMEndpoint)
+	_, _, err = h.runKindBase(context.Background(), "test-project", card.ID, false)
+	require.NoError(t, err, "a kind without a model carries no selection")
 }
 
 func TestSentinelRelaunchRecordsSentinelOrigin(t *testing.T) {

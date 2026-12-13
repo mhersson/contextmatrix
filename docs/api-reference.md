@@ -836,8 +836,9 @@ Same registration and gating as the model-blacklist routes. Returns the
 global model rows: per channel and role, the ordered models the operator
 chose. `rows` always carries both channel keys, `{}` for a channel with no
 rows, and a role key only for a role that has a row. `effort` appears only on
-a `claude_code` row that sets one. Card triggers do not carry these rows;
-[model selection](model-selection.md) describes how a run's models are picked.
+a `claude_code` row that sets one. Every card trigger and model run kind
+carries its channel's rows, a project's row winning over the global one per
+role (see [remote execution](remote-execution.md#post-agent_urltrigger)).
 
 `defaults` holds each channel's default model settings from the config:
 `endpoint.model` is `backends.agent.default_model` (empty without an agent
@@ -890,9 +891,10 @@ missing, or whose `models` list is empty, has no row afterwards. Returns
 A row is stored as checked, entries trimmed. Nothing is stored when any row
 is rejected:
 
-- At least one model, none listed twice. `effort` is allowed on `claude_code`
-  only, as one of `low`, `medium`, `high`, `xhigh`, `max`; empty leaves the
-  row without its own effort.
+- At least one model and at most 20, none listed twice, each entry at most
+  256 bytes as stored. `effort` is allowed on `claude_code` only, as one of
+  `low`, `medium`, `high`, `xhigh`, `max`; empty leaves the row without its
+  own effort.
 - A `claude_code` entry is an alias (`opus`, `sonnet`, `haiku`, `fable`) or a
   Claude Code model ID, stored in the form Claude Code runs:
   `claude-opus-5.5` and `anthropic/claude-opus-5.5` are stored as
@@ -1005,13 +1007,12 @@ saved, and is the later of the two writes. Does not depend on the catalog.
 Replaces both ladders. Each role's map merges over the built-in ladder, so a
 partial map sets only the named tiers; both roles must be present and
 non-empty. A ladder must be non-decreasing from `simple` to `critical` with
-every bar in `[0, 1]`. The saved ladders reach the next agent run as the
-trigger's `selection.tier_bars`.
+every bar in `[0, 1]`. Card triggers do not carry the ladders.
 
 `headroom` is optional: the best-value band multiplier, a number of at least
 1. Absent or `0` leaves the stored headroom as it is. Both halves are
-validated before either is written. The saved values reach the next agent
-run as the trigger's `selection.tier_bars` and `selection.price_headroom`.
+validated before either is written. Card triggers do not carry the
+headroom.
 
 ```json
 {
@@ -1034,10 +1035,10 @@ non-decreasing violation, bar out of range, headroom below 1; `details` names th
 The inputs the preview feeds the selector: the cached candidate catalog
 (sorted by slug), the backend-level favorites, the blacklist, the catalog
 quality floor, and when the catalog snapshot was built. Project favorites are
-not included - they are per `.board.yaml` and merged at trigger time.
+not included. Card triggers carry neither the candidates nor the favorites.
 
-`catalog` names the catalog a card run would select from now, as the trigger
-does: `claude_code` while the LLM channel is `claude_code` and the agent is in
+`catalog` names the catalog of the channel a card run would start on now:
+`claude_code` while the LLM channel is `claude_code` and the agent is in
 `claude_code.backends`, else `endpoint`. For `claude_code` the candidates are
 the Claude Code catalog (catalog IDs, empty `creator`), the favorites and the
 blacklist are mapped to Claude Code aliases or IDs (a slug that maps to
@@ -2788,7 +2789,8 @@ value decides whether the worker opens a pull request. The worker pushes its
 own `cm/<lowercase-card-id>` branch (`cm/<lowercase-card-id>-<KEY>` for a
 Jira-imported card, key uppercase); `report_push` afterward sets the stored
 `branch_name` to the worker-reported value. The trigger payload carries a
-git token (`git_token`, `git_token_expires_at`) and the `llm_endpoint`. For a GitHub
+git token (`git_token`, `git_token_expires_at`), the `llm_endpoint` and the
+model `selection` (see [remote execution](remote-execution.md#post-agent_urltrigger)). For a GitHub
 App credential the token covers the project's repository only; a PAT is passed
 through unchanged.
 
@@ -2804,6 +2806,7 @@ asynchronously.
 | 409    | `WORKER_CONFLICT`     | Card is already `queued` or `running`                                                                      |
 | 409    | `PLAYBOOK_RUN_ACTIVE` | The card's playbook run is `running` or `waiting`, including a Run that wins a race                       |
 | 409    | `VALIDATION_ERROR`    | The project's `github_credential` binding is broken, or a git token cannot be minted for the project repo (the App is not installed on it, or `repo` is not an owner/repo remote); worker status reverts, activity entry `run-rejected` |
+| 422    | `VALIDATION_ERROR`    | The model selection is too large for the agent to hand its container (`details` gives the size and the limit); the card is not queued and nothing is sent |
 | 502    | `BACKEND_UNAVAILABLE` | Webhook failed                                                                                             |
 | 503    | `BACKEND_DISABLED`    | No task backend configured                                                                                 |
 

@@ -826,11 +826,13 @@ always sets `inline: true`.
 
 ### Agent backend (worker container)
 
-The agent backend runs no workflow skill and has no fixed model split. CM
-sets the orchestrator model per trigger (`backends.agent.default_model`,
-overridden by the card's `model_orchestrator` pin); the harness's selector
-picks the other seats per tier from the candidates in the trigger. Cards can
-also pin `model_coder` and `model_reviewer`.
+The agent backend runs no workflow skill and has no fixed model split. Each
+trigger carries the run channel's model rows per role (orchestrator, coder,
+reviewer) and the channel default as `model` (`backends.agent.default_model`
+on `endpoint`, `claude_code.default_model` on `claude_code`); a role with no
+row runs its card pin, else that default (see
+[remote execution](remote-execution.md#post-agent_urltrigger)). Cards can pin
+`model_orchestrator`, `model_coder` and `model_reviewer`.
 
 | Seat                                                                  | Role             | Tier or source                                              |
 | --------------------------------------------------------------------- | ---------------- | ----------------------------------------------------------- |

@@ -28,13 +28,19 @@ import (
 // stubLLM is a scripted OpenAI-compatible endpoint. It binds 0.0.0.0 and the
 // port is kernel-assigned; CM and the backends' serve processes call it from
 // the host. It serves POST /chat/completions from a reply function and
-// 404s everything else (including /models - the worker's catalog fetch then
-// degrades to priors and the pinned default model, mirroring the agent's own
-// e2e).
+// GET /models as one tool-capable, unpriced model, stubModelID (the harness's
+// default_model), so a run's selection carries it; it 404s everything else.
 type stubLLM struct {
 	srv  *http.Server
 	port int
 }
+
+// stubModelID is the one model the stub's GET /models lists.
+const stubModelID = "stub/model"
+
+// stubModelsBody is GET /models in the shape CM's endpoint leg reads: tool
+// support from capabilities.features, no pricing block.
+const stubModelsBody = `{"data":[{"id":"` + stubModelID + `","context_length":128000,"capabilities":{"features":["tools"]}}]}`
 
 // startStubLLM stands up the endpoint. reply maps a parsed request to a full
 // SSE body. Every request's first user-message prefix is logged to the runlog.
@@ -49,6 +55,10 @@ func startStubLLM(t *testing.T, rl *runLog, name string, reply func(chatRequest)
 	port := ln.Addr().(*net.TCPAddr).Port
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /models", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, stubModelsBody)
+	})
 	mux.HandleFunc("/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 
