@@ -61,6 +61,7 @@ export function ChatThread({ sessionID, embedded = false, isFocused = true, phon
       ...(sessionUpdate.subscription_cost_usd !== undefined
         ? { subscription_cost_usd: sessionUpdate.subscription_cost_usd }
         : {}),
+      ...(sessionUpdate.has_unpriced !== undefined ? { has_unpriced: sessionUpdate.has_unpriced } : {}),
       ...(sessionUpdate.prompt_tokens !== undefined
         ? { prompt_tokens: sessionUpdate.prompt_tokens }
         : {}),
@@ -193,6 +194,7 @@ export function ChatThread({ sessionID, embedded = false, isFocused = true, phon
       estimatedCostUsd: merged.kind === 'architect' ? undefined : merged.estimated_cost_usd,
       subscriptionCostUsd: merged.subscription_cost_usd,
       llmChannel: merged.llm_channel,
+      hasUnpriced: merged.has_unpriced,
       promptTokens: merged.prompt_tokens,
       completionTokens: merged.completion_tokens,
       cacheReadTokens: merged.cache_read_tokens,

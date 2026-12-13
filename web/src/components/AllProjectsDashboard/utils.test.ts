@@ -373,6 +373,77 @@ describe('aggregateDashboards subscription estimates', () => {
   });
 });
 
+describe('aggregateDashboards usage with no price', () => {
+  const model = (has_unpriced?: boolean) => ({
+    model: 'acme/model',
+    prompt_tokens: 1,
+    completion_tokens: 1,
+    estimated_cost_usd: 0,
+    card_count: 1,
+    ...(has_unpriced ? { has_unpriced } : {}),
+  });
+
+  it.each(['total_cost_has_unpriced', 'total_cost_has_unpriced_last_30d'] as const)(
+    'ORs %s across projects',
+    (flag) => {
+      const one = aggregateDashboards(new Map([['a', summary({ [flag]: false })], ['b', summary({ [flag]: true })]]));
+      expect(one[flag]).toBe(true);
+
+      const none = aggregateDashboards(new Map([['a', summary({ [flag]: false })], ['b', summary()]]));
+      expect(none[flag]).toBe(false);
+    },
+  );
+
+  it('flags a folded model row when any project row has usage with no price', () => {
+    const flagged = aggregateDashboards(
+      new Map([
+        ['a', summary({ model_costs_30d: [model()] })],
+        ['b', summary({ model_costs_30d: [model(true)] })],
+      ]),
+    );
+    expect(flagged.model_costs_30d![0].has_unpriced).toBe(true);
+
+    const clean = aggregateDashboards(
+      new Map([
+        ['a', summary({ model_costs_30d: [model()] })],
+        ['b', summary({ model_costs_30d: [model()] })],
+      ]),
+    );
+    expect(clean.model_costs_30d![0].has_unpriced).toBeFalsy();
+  });
+
+  it('keeps the flag on each card row', () => {
+    const card = (card_id: string, has_unpriced?: boolean) => ({
+      card_id,
+      card_title: card_id,
+      prompt_tokens: 1,
+      completion_tokens: 1,
+      estimated_cost_usd: 0,
+      ...(has_unpriced ? { has_unpriced } : {}),
+    });
+    const result = aggregateDashboards(
+      new Map([
+        ['a', summary({ card_costs_30d: [card('A-1', true)] })],
+        ['b', summary({ card_costs_30d: [card('B-1')] })],
+      ]),
+    );
+    expect(result.card_costs_30d!.map((c) => [c.card_id, Boolean(c.has_unpriced)])).toEqual([
+      ['A-1', true],
+      ['B-1', false],
+    ]);
+  });
+
+  it('carries the chat flag from the response the chat cost comes from', () => {
+    const result = aggregateDashboards(
+      new Map([
+        ['a', summary()],
+        ['b', summary({ chat_cost_usd_last_30d: 3, chat_cost_has_unpriced_last_30d: true })],
+      ]),
+    );
+    expect(result.chat_cost_has_unpriced_last_30d).toBe(true);
+  });
+});
+
 describe('subscriptionCost30d', () => {
   it('sums the subscription part of the 30-day card rows', () => {
     const row = (cost: number, sub?: number) => ({

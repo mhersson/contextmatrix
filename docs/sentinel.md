@@ -93,7 +93,8 @@ The gate uses the agent's effective LLM channel mode: the current mode, or
   counted spend is below the cap, so the last one admitted can take the total
   up to one ceiling over it. A rerun reserves nothing at launch and counts only
   what it has cost so far, so it is bounded by the card's own budget, and one
-  started under the cap can finish over it.
+  started under the cap can finish over it. Usage with no price adds nothing,
+  so the cap is not applied to it; the ledger row says so (see [Spend](#spend)).
 - **Claude Code:** cost does not count. Open while every stored subscription
   window whose reset time is still ahead has a status other than `rejected`
   and a utilization below `headroom`, else
@@ -162,7 +163,8 @@ run-kind intake records results, findings and spend on them.
   reported, each with its routing state, reason, output and the project the
   output lives in (see [Routing findings](#routing-findings)).
 - `sentinel_spend`: the spend ledger, one row per charge with the LLM channel
-  mode it ran on and, for a run kind's status, its run ID.
+  mode it ran on, for a run kind's status its run ID, and `unpriced` when the
+  charge left out usage that had no price.
 - `sentinel_standing_prs`: one row per project for its standing guidance PR (see
   [Standing PR](#standing-pr)).
 
@@ -365,10 +367,17 @@ channel mode its dispatch ran on, once per run ID (`spend.go`):
 - Each usage row is charged its gateway cost (`cost_usd`) when the gateway
   reported one, else the estimate from CM's rate table and model catalog
   (`CardService.PriceTokens`), the same rule card runs and chats use. A row
-  priced neither way charges nothing.
+  priced neither way charges nothing. A published price of 0 is a price, so a
+  free model charges $0.
+- An endpoint row (any `cost_basis` but `subscription`) with tokens and
+  neither a cost nor a price marks the status's ledger row `unpriced`: the
+  charge, the heal's `spend_usd` and the daily cap leave that usage out. A
+  Claude Code row (`cost_basis: subscription`) is never unpriced: it charges
+  the `claude_code` ledger, which the daily cap does not read.
 - An `investigate` or `analyse` status with no usage is charged the
   dispatch's ceiling, so the daily cap never under-counts a run that died
-  before it reported. `check` and `guidance_pr` run no model.
+  before it reported; that row is not unpriced. `check` and `guidance_pr` run
+  no model.
 - A Claude Code row's `subscription` windows are recorded as `report_usage`
   records them, so the budget gate reads current windows.
 - Nothing reaches the card's own token usage or cost.
@@ -377,7 +386,15 @@ A heal's rerun is an ordinary card run, so its cost is on the card. When the
 rerun settles, the heal's ledger is charged one row for it (see
 [Settling a rerun](#settling-a-rerun)), so on the endpoint channel heal reruns
 count toward `daily_cap_usd`; while it is still going, the budget gate counts
-its cost so far.
+its cost so far. The card's cost leaves out its usage with no price, so that
+row is `unpriced` when the rerun added some: when the card's unpriced tokens
+(the four token counts of its own and its direct subtasks' `unpriced` buckets
+that carry no cost) now exceed the count taken at the relaunch. A ceiling
+charged for a run kind that never reported is never `unpriced`.
+
+A heal or analysis reads `unpriced` when any of its ledger rows is, and the
+status's `unpriced_today` when a row of the endpoint ledger since 00:00 UTC is
+(see [Status](#status)).
 
 ## Status
 
@@ -403,8 +420,10 @@ while Sentinel is off or has no controller), `daily_cap_usd`, `headroom`, and
 on Claude Code the `windows` that have not reset. `healing` counts the heals
 still open after the pass, `analysing` the analyses in flight after it,
 `healed_today` the cards whose heal reached `healed`
-since 00:00 UTC, and `spent_today_usd` the endpoint ledger since 00:00 UTC; a
-pass reads the spend before it acts, so a charge it makes shows on the next.
+since 00:00 UTC, `spent_today_usd` the endpoint ledger since 00:00 UTC, and
+`unpriced_today` whether a row of that ledger left out usage that had no price,
+so the daily cap was not applied to it; a pass reads the spend before it acts,
+so a charge it makes shows on the next.
 The gate also counts work in flight, so the status can read
 `daily cap reached` while `spent_today_usd` is still below the cap.
 
@@ -748,7 +767,8 @@ What a heal leaves behind, and where:
   subtasks) and the activity entries above. The section is the note a human
   reads on the card.
 - `sentinel_heals`: every heal's stage, diagnosis, reasons (with why a fix's
-  section was dropped) and spend.
+  section was dropped) and spend, with whether the spend left out usage that
+  had no price.
 - `sentinel_findings`: the friction findings of an investigation or analysis,
   stored only while `friction` is on. `project_verify` findings, the project's
   CM execution setup (verify command, worker image) and re-routed guidance, are
@@ -1105,12 +1125,12 @@ run whose `completed` status arrived without a park leaves the card with no
 worker status.
 
 Before anything launches, `relaunch` counts the rerun on the run row and saves
-the heal at `rerun` with `relaunched_at` and the card's cost with its
-subtasks' as the cost base, so the rerun's run row starts at or after
-`relaunched_at`. A move to `todo`, Stop or Play that fails parks the heal with
-`rerun refused: cannot <step>: <class>`, and a refused launch with
-`rerun refused: <launch error>`; the attempt stays counted. Only a rerun that
-launched writes the rerun's activity entry. The launch is
+the heal at `rerun` with `relaunched_at`, the card's cost with its subtasks' as
+the cost base and their unpriced tokens as the unpriced base, so the rerun's
+run row starts at or after `relaunched_at`. A move to `todo`, Stop or Play that
+fails parks the heal with `rerun refused: cannot <step>: <class>`, and a
+refused launch with `rerun refused: <launch error>`; the attempt stays counted.
+Only a rerun that launched writes the rerun's activity entry. The launch is
 `backendHandlers.sentinelRelaunch` (`internal/api/backend_runkind.go`), which
 the router hands the controller: a hand run's checks and `launch`, with a raw
 service error reduced to its sanitized class.
@@ -1148,7 +1168,9 @@ closes the heal instead), `settle` (`settle.go`) saves the heal at
 charges the ledger one row for the rerun:
 the card's cost with its subtasks' now, less the cost base taken at the
 relaunch, never below zero (`rerunCharge`), on the mode the rerun's run row
-records. A healed heal then forwards its fix while `healing` is on (see [Fix forward](#fix-forward)).
+records, and `unpriced` when the card's unpriced tokens exceed the unpriced
+base (`unpricedTokens`; see [Spend](#spend)). A healed heal then forwards its
+fix while `healing` is on (see [Fix forward](#fix-forward)).
 The stage is saved first, so a save refused because the heal changed since the
 pass read it charges and forwards nothing, and the next pass settles, charges
 and forwards once.
@@ -1224,7 +1246,7 @@ the next pass.
 | `internal/sentinel/check_text.go`           | `checkText`, `humanText` (the human-written text it reads) and `agentHeadings` |
 | `internal/sentinel/trim.go`                 | The pure `trimFix`, which drops a section only the section checks refuse, and `withFix`, which puts the trimmed fix on the heal |
 | `internal/sentinel/apply.go`                | Applying a fix: the route first, then `applyFix` (the guarded write `writeFix`, retiring subtasks, the snapshot refresh), `freshRerun`, and `writtenBody`, the one builder of the body a section write sends |
-| `internal/sentinel/relaunch.go`             | Rerunning a card: `planRelaunch` (through `activePlaybook`) and the pure `relaunchRoute`, `usageRerun`, `relaunch` (counting the rerun, rerun stage, then the move to `todo` and launch or Stop then Play, then the activity entry) and the activity texts |
+| `internal/sentinel/relaunch.go`             | Rerunning a card: `planRelaunch` (through `activePlaybook`) and the pure `relaunchRoute`, `usageRerun`, `relaunch` (counting the rerun, rerun stage, then the move to `todo` and launch or Stop then Play, then the activity entry), `cardCost` and `unpricedTokens` (the cost and unpriced bases) and the activity texts |
 | `internal/sentinel/settle.go`               | Settling a rerun: `settle` (the stage, then the charge, then a healed heal's fix forward) and the pure `rerunCharge` |
 | `internal/sentinel/forward.go`              | Fix forward: `forward`, the pure `forwardTargets`, `forwardFix` and `forwardOutcome`, `forwardTo` (vet, guarded write, forward row, activity entry), and the circuit breaker's `onTrial` and `judge` |
 | `internal/sentinel/playbook.go`             | The playbook run holding a card: `activePlaybook`, the project's `todoCards`, and the pure `siblings` |
@@ -1233,7 +1255,7 @@ the next pass.
 | `internal/sentinel/payload.go`              | The pure run-kind payloads: `investigatePayload` and `analysePayload` under the 1 MiB cap, `checkPayload` and `guidancePayload`; `runKindStopCause` |
 | `internal/sentinel/intake.go`               | `RunKindStatus`: record a run kind's terminal status, its windows and findings |
 | `internal/sentinel/limits.go`               | `ValidateRunKindStatus`: the run-kind status values and size limits |
-| `internal/sentinel/spend.go`                | `Pricer`, `priceUsage` (what a run kind's usage costs) and `usageWindows` |
+| `internal/sentinel/spend.go`                | `Pricer`, `priceUsage` (what a run kind's usage costs, and whether any of it had no price) and `usageWindows` |
 | `internal/sentinel/gate.go`                 | The pure budget gate and analysis gate (`analysisGate`) with an analysis's ceiling (`analyseCeiling`), what work in flight counts against the cap (`inFlightReserve`, `rerunAccrued`), the daily cap's day (`dayStart`) and the worker-slot check (`roomFor`) |
 | `internal/sentinel/status.go`               | `Status`, the states and the pure summary |
 | `internal/sentinel/marks.go`                | `SentinelMarks`: each card's board mark from its latest heal, or `created` for a card made from a finding; `markFor`, and `CardHolds`: whether a card is being healed or parked for a human |

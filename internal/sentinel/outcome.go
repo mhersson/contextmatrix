@@ -74,7 +74,7 @@ func (c *Controller) failUnreported(ctx context.Context, h *state.Heal) error {
 }
 
 func (c *Controller) chargeCeiling(ctx context.Context, h *state.Heal, at time.Time) error {
-	if err := c.cfg.Store.Charge(ctx, h.ID, h.Dispatch.Mode, h.Dispatch.CeilingUSD, at); err != nil {
+	if err := c.cfg.Store.Charge(ctx, h.ID, h.Dispatch.Mode, h.Dispatch.CeilingUSD, false, at); err != nil {
 		return fmt.Errorf("charge the %s ceiling: %w", h.Dispatch.Kind, err)
 	}
 

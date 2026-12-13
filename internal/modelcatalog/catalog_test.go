@@ -881,7 +881,7 @@ func TestBuilderAAFailureKeepsAAPricedCatalog(t *testing.T) {
 
 // TestBuilderFirstRefreshAAFailureStillServes: with no last-good catalog, an
 // AA failure on the very first refresh still leaves the gateway's served set
-// behind Rate() and Served(), unpriced, so pickers and validation work.
+// behind Served() and ContextWindow(), unpriced, so pickers and validation work.
 func TestBuilderFirstRefreshAAFailureStillServes(t *testing.T) {
 	endpointSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"data":[{"id":"vendor/model-a","context_length":200000,
@@ -900,11 +900,12 @@ func TestBuilderFirstRefreshAAFailureStillServes(t *testing.T) {
 
 	ctx := context.Background()
 
-	price, ok := b.Rate(ctx, "vendor/model-a")
-	require.True(t, ok, "the served set is known even though AA failed")
-	assert.Zero(t, price.Prompt)
+	assert.Equal(t, 200000, b.ContextWindow(ctx, "vendor/model-a"), "the served set is known even though AA failed")
 	assert.Len(t, b.Served(ctx), 1)
 	assert.Empty(t, b.Candidates(ctx))
+
+	_, ok := b.Rate(ctx, "vendor/model-a")
+	assert.False(t, ok, "a model without a published price has no rate")
 }
 
 // TestBuilderRatePricesExcludedServedModelsFromAA: floor and allowlist gate
@@ -1141,4 +1142,54 @@ func TestBuildWithUnsetFloorKeepsModelsAboveFiftyPercent(t *testing.T) {
 	}
 
 	assert.ElementsMatch(t, []string{"openai/top-1", "openai/mid-1"}, slugs)
+}
+
+// TestBuilderRateNeedsAPublishedPrice: Rate has no rate for a served model
+// without a published price, so no cost path books it at $0, while a model
+// published at 0 is priced at $0. Both legs.
+func TestBuilderRateNeedsAPublishedPrice(t *testing.T) {
+	endpointSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"vendor/unpriced","context_length":1000,"capabilities":{"features":["tools"]}},
+			{"id":"vendor/free","context_length":1000,"pricing":{"prompt":"0","completion":"0"},"capabilities":{"features":["tools"]}}
+		]}`))
+	}))
+	defer endpointSrv.Close()
+
+	orSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"openrouter/auto","context_length":1000,"pricing":{"prompt":"-1","completion":"-1"},"supported_parameters":["tools"]},
+			{"id":"vendor/model:free","context_length":1000,"pricing":{"prompt":"0","completion":"0"},"supported_parameters":["tools"]}
+		]}`))
+	}))
+	defer orSrv.Close()
+
+	endpoint := NewBuilder("", 0.5, nil, time.Hour, WithEndpoint(endpointSrv.URL, "secret", nil))
+	openRouter := NewBuilder("", 0.5, nil, time.Hour, WithCatalogURLs("", orSrv.URL))
+
+	tests := []struct {
+		name   string
+		b      *Builder
+		slug   string
+		wantOK bool
+	}{
+		{name: "endpoint without a pricing block", b: endpoint, slug: "vendor/unpriced"},
+		{name: "endpoint name echo of an unpriced model", b: endpoint, slug: "unpriced"},
+		{name: "endpoint free model", b: endpoint, slug: "vendor/free", wantOK: true},
+		{name: "OpenRouter negative price", b: openRouter, slug: "openrouter/auto"},
+		{name: "OpenRouter free model", b: openRouter, slug: "vendor/model:free", wantOK: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+
+			// Served: the same name lookup sizes it.
+			require.Equal(t, 1000, tt.b.ContextWindow(ctx, tt.slug))
+
+			price, ok := tt.b.Rate(ctx, tt.slug)
+			assert.Equal(t, tt.wantOK, ok)
+			assert.Equal(t, ModelPrice{}, price)
+		})
+	}
 }

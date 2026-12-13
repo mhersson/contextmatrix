@@ -2,10 +2,17 @@ import { Link, useNavigate } from 'react-router';
 import type { ProjectConfig } from '../../types';
 import { useMemo } from 'react';
 import { chipTint } from '../../lib/chip';
-import { subscriptionShareTitle } from '../../lib/subscription';
+import {
+  NO_PRICE_TOOLTIP,
+  UNPRICED_MARK,
+  UNPRICED_TOOLTIP,
+  subscriptionShareTitle,
+} from '../../lib/subscription';
+import { NoPrice } from '../NoPrice';
 import {
   distributionSegments,
   formatUsd,
+  joinTitles,
   projectRow,
 } from './utils';
 import { boardsRepoName, type BoardsRepoInfo, type DashboardData } from '../../types';
@@ -62,6 +69,8 @@ export function ProjectsTable({ projects, summaries, boardsRepos = [] }: Project
     const display = row.config.display_name ?? name;
     const repo = row.config.repo ?? '';
     const subscription = row.data?.total_subscription_cost_usd ?? 0;
+    const unpriced = Boolean(row.data?.total_cost_has_unpriced);
+    const noPrice = unpriced && row.cost === 0;
     return (
       <tr
         key={name}
@@ -122,11 +131,26 @@ export function ProjectsTable({ projects, summaries, boardsRepos = [] }: Project
             fontFamily: 'var(--font-mono)',
             fontSize: 11.5,
             color: row.cost > 0 ? 'var(--yellow)' : 'var(--grey0)',
+            whiteSpace: 'nowrap',
           }}
-          title={subscription > 0 ? subscriptionShareTitle(subscription, formatUsd) : undefined}
+          title={
+            noPrice
+              ? NO_PRICE_TOOLTIP
+              : joinTitles(
+                  subscription > 0 && subscriptionShareTitle(subscription, formatUsd),
+                  unpriced && UNPRICED_TOOLTIP,
+                )
+          }
         >
-          {formatUsd(row.cost)}
-          {subscription > 0 ? '≈' : ''}
+          {noPrice ? (
+            <NoPrice />
+          ) : (
+            <>
+              {formatUsd(row.cost)}
+              {subscription > 0 ? '≈' : ''}
+              {unpriced ? UNPRICED_MARK : ''}
+            </>
+          )}
         </td>
       </tr>
     );

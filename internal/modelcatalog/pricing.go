@@ -20,9 +20,9 @@ const (
 )
 
 // applyTokenCosts fills the per-token prices of endpoint models the gateway
-// serves without a pricing block, reading them from the operator's token_costs
-// rate table. An entry the gateway did price is left alone: the provider's
-// own numbers win, token_costs only covers what the provider omits. It
+// serves without a price, reading them from the operator's token_costs rate
+// table. An entry the gateway priced, at 0 included, is left alone: the
+// provider's own numbers win, token_costs only covers what the provider omits. It
 // also tags each entry with where its price came from (`PriceSource`),
 // which the candidate build reads to rank the gateway's price above the AA
 // list price above the fill.
@@ -42,7 +42,7 @@ const (
 // left without a price - the ones the selector will treat as free.
 func applyTokenCosts(cat map[string]orEntry, costs map[string]ModelPrice) (filled int, unpriced []string) {
 	for slug, e := range cat {
-		if e.PromptPrice != 0 || e.CompletionPrice != 0 {
+		if e.Priced {
 			e.PriceSource = priceSourceGateway
 			cat[slug] = e
 
@@ -63,6 +63,7 @@ func applyTokenCosts(cat map[string]orEntry, costs map[string]ModelPrice) (fille
 		e.CacheReadPrice = p.CacheRead
 		e.CacheWritePrice = p.CacheWrite
 		e.PriceSource = priceSourceTokenCosts
+		e.Priced = true
 		cat[slug] = e
 		filled++
 	}
@@ -105,13 +106,13 @@ func lookupTokenCost(slug string, aliases []string, costs map[string]ModelPrice)
 // served slug onto its catalog entry, all four rates, tagging it aa, so
 // Rate() prices card costs the way the selector priced the candidate. It
 // replaces a token_costs fill: the list price is live, the table is whatever
-// the operator last typed. A gateway-priced entry never appears in prices
-// (candidatePrice ranks the gateway first), so it is never touched. Returns
-// how many entries it priced.
+// the operator last typed. An entry the gateway priced is skipped: a model
+// published at 0 keeps its $0 card price, though the selector ranks it on the
+// list price. Returns how many entries it priced.
 func applyAAListPrices(cat map[string]orEntry, prices map[string]ModelPrice) (filled int) {
 	for slug, p := range prices {
 		e, ok := cat[slug]
-		if !ok {
+		if !ok || e.PriceSource == priceSourceGateway {
 			continue
 		}
 
@@ -120,6 +121,7 @@ func applyAAListPrices(cat map[string]orEntry, prices map[string]ModelPrice) (fi
 		e.CacheReadPrice = p.CacheRead
 		e.CacheWritePrice = p.CacheWrite
 		e.PriceSource = priceSourceAA
+		e.Priced = true
 		cat[slug] = e
 		filled++
 	}
@@ -128,15 +130,15 @@ func applyAAListPrices(cat map[string]orEntry, prices map[string]ModelPrice) (fi
 }
 
 // warnUnpriced logs, once per refresh, each tool-capable served slug that no
-// source priced: its card costs will report as 0. slugs is the list
-// applyTokenCosts returned; entries priced since (by the AA fill) are skipped.
+// source priced. slugs is the list applyTokenCosts returned; entries priced
+// since (by the AA fill) and free models the gateway priced at 0 are skipped.
 func warnUnpriced(cat map[string]orEntry, slugs []string) {
 	for _, slug := range slugs {
-		if e := cat[slug]; e.PromptPrice != 0 || e.CompletionPrice != 0 {
+		if cat[slug].Priced {
 			continue
 		}
 
-		slog.Warn("endpoint model has no gateway, Artificial Analysis or token_costs price; card costs for it will report as 0",
+		slog.Warn("endpoint model has no gateway, Artificial Analysis or token_costs price; its card usage will be stored unpriced",
 			"slug", slug, "hint", "add a token_costs entry for this slug, its vendor-stripped name, or one of its gateway aliases")
 	}
 }

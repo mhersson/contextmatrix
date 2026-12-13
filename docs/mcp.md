@@ -152,17 +152,19 @@ also records that window as `rejected` at full utilization, valid until
 | Tool                     | Description                                                     | Caller |
 | ------------------------ | --------------------------------------------------------------- | ------ |
 | `report_usage`           | Add tokens, cache tokens, cost, phase, step and duration to a card; cost basis and subscription windows on Claude Code | owner |
-| `recalculate_costs`      | Re-price estimated buckets from the current rate table          | any    |
+| `recalculate_costs`      | Re-price metered estimates and price unpriced usage whose model now has a price; actual costs never re-priced, subscription buckets never modified | any    |
 | `report_incapable_model` | Blacklist a model that could not drive the tool loop            | any    |
 
 A Claude Code subscription run calls `report_usage` with
-`cost_basis: "subscription"` and its last-seen windows in
+`cost_basis: "subscription"`, Claude Code's own figure in `actual_cost_usd`
+when Claude Code reported one, and its last-seen windows in
 `subscription_usage`, each `{window, utilization, status?, resets_at}` with a
 non-empty `window`, a non-negative `utilization` and an RFC 3339 `resets_at`.
-`actual_cost_usd` is refused with that basis, `subscription_usage` is refused
-without it, and any other `cost_basis` value is refused. A window whose
-`resets_at` is the zero time is dropped before CM stores the readings. The
-other rules are in
+CM stores the figure as an API-equivalent cost, not billed, and never prices
+a subscription report from a rate table. `subscription_usage` is refused without
+that basis, and any other `cost_basis` value, `unpriced` included, is
+refused. A window whose `resets_at` is the zero time is dropped before CM
+stores the readings. The other rules are in
 [agent workflow](agent-workflow.md#token-cost-configuration).
 
 ### Projects

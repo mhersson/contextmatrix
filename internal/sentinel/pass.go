@@ -28,6 +28,7 @@ type passReads struct {
 	mode       llmchannel.Mode
 	windows    []protocol.SubscriptionUsage
 	charged    float64                 // the endpoint ledger since 00:00 UTC
+	unpriced   bool                    // a row of that ledger left out usage that had no price
 	spent      float64                 // what the daily cap counts: charged, plus work in flight, kept current through the pass
 	heals      []state.Heal            // the open heals
 	analyses   []state.Heal            // the open analyses, newest first
@@ -126,6 +127,7 @@ func (c *Controller) pass(ctx context.Context) error {
 	in.GateOpen, in.GateReason = r.gate()
 	in.Mode, in.Windows, in.NoRunKinds = r.mode, r.windows, c.noRunKinds(now)
 	in.Healing, in.Analysing, in.HealedToday, in.SpentToday = len(open), analysing, healed, r.charged
+	in.Unpriced = r.unpriced
 	c.record(in)
 
 	if again {
@@ -149,6 +151,11 @@ func (c *Controller) read(ctx context.Context, set state.Settings, now time.Time
 		return nil, fmt.Errorf("read today's spend: %w", err)
 	}
 
+	unpriced, err := c.cfg.Store.UnpricedSince(ctx, string(llmchannel.ModeEndpoint), dayStart(now))
+	if err != nil {
+		return nil, fmt.Errorf("read today's unpriced spend: %w", err)
+	}
+
 	heals, err := c.cfg.Store.OpenHeals(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list open heals: %w", err)
@@ -166,7 +173,7 @@ func (c *Controller) read(ctx context.Context, set state.Settings, now time.Time
 
 	r := &passReads{
 		set: set, now: now, mode: c.cfg.Channel.Effective(config.BackendNameAgent),
-		windows: windows, charged: charged, spent: charged + inFlightReserve(inFlight), heals: heals, analyses: analyses,
+		windows: windows, charged: charged, unpriced: unpriced, spent: charged + inFlightReserve(inFlight), heals: heals, analyses: analyses,
 		inFlight: inFlight,
 	}
 	log := ctxlog.Logger(ctx)

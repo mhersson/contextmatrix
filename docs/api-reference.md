@@ -1108,8 +1108,11 @@ Sentinel's status and stored settings.
 
 `status.state` is `off`, `watching`, `working`, `paused` or `not_running`;
 `reason` explains `paused` and `not_running`, and `windows` lists the
-subscription usage windows in `claude_code` mode. Without an execution backend
-there is no controller: the status is `off` while Sentinel is off and
+subscription usage windows in `claude_code` mode. `spent_today_usd` is the
+endpoint spend ledger since 00:00 UTC; `unpriced_today` is `true` when a row of
+it left out usage that had no price, so the daily cap was not applied to that
+usage, and is omitted otherwise. Without an execution backend there is no
+controller: the status is `off` while Sentinel is off and
 `not_running` (`no execution backend`) once it is on. Before any save,
 `settings` are the defaults and `updated_at` and `updated_by` are omitted.
 
@@ -1225,7 +1228,9 @@ the retired subtask IDs and `fresh` says the rerun starts fresh. `dropped`
 lists why the fix's proposed `## Sentinel` section failed the section checks
 and was not written: the section checks' violations, such as
 `introduces <entry>` (see [Sentinel](sentinel.md#dropping-a-section)). It is
-`[]` when nothing was dropped. `spend_usd` is the heal's recorded spend.
+`[]` when nothing was dropped. `spend_usd` is the heal's recorded spend;
+`unpriced` is `true` when one of its charges (a run kind's or its rerun's) left
+out usage that had no price, and is omitted otherwise.
 
 `findings` is newest heal first and is `[]` when there are none. Sentinel
 stores them only while the friction analysis switch is on; switching it off
@@ -1247,9 +1252,11 @@ project a card output lives in; it is omitted when the finding records none,
 which means the finding's own project.
 
 `analyses` is the card's run analyses, newest first, `[]` when there are none;
-`stage` is `analyse`, `analysed`, `analyse_failed` or `analyse_skipped` and
-`spend_usd` is the analysis's recorded spend. `standing_pr` is the project's
-standing guidance PR as Sentinel last read it, or null when it has none.
+`stage` is `analyse`, `analysed`, `analyse_failed` or `analyse_skipped`,
+`spend_usd` is the analysis's recorded spend and `unpriced` is `true` when it
+left out usage that had no price (omitted otherwise). `standing_pr` is the
+project's standing guidance PR as Sentinel last read it, or null when it has
+none.
 `guidance_revision` is the project's newest guidance revision when it ended
 without going out (`stage` `revision_failed`, `revision_stale` or
 `revision_refused`), with `reason` saying why, such as a write token GitHub
@@ -1408,9 +1415,10 @@ omitted when zero or empty; the rest are always present.
 | `worker_status?`                                                | string                  | `queued`, `running`, `completed`, `failed`, `killed`, `parked`                                                                                                      |
 | `phase?`                                                        | string                  |                                                                                                                                                                     |
 | `token_usage?`                                                  | object                  | `{model?, prompt_tokens, completion_tokens, cache_read_tokens?, cache_creation_tokens?, estimated_cost_usd}`                                                        |
-| `usage_breakdown?`                                              | object[]                | Per `(agent, model, role, cost_basis)` buckets: `{agent, model, role?, steps?, prompt_tokens, completion_tokens, cache_read_tokens?, cache_creation_tokens?, cost_usd, cost_source, counts_source?, cost_basis?}` |
+| `usage_breakdown?`                                              | object[]                | Per `(agent, model, role, cost_basis)` buckets: `{agent, model, role?, steps?, prompt_tokens, completion_tokens, cache_read_tokens?, cache_creation_tokens?, cost_usd, cost_source, counts_source?, cost_basis?}`; `cost_source` is `actual`, `estimated` or `none`, `cost_basis` is `subscription` or `unpriced` (see [usage breakdown](data-model.md#usage-breakdown)) |
 | `subtask_cost_usd?`, `subtask_cost_has_estimates?`              | float, bool             | Computed on `GET .../cards/{id}` only                                                                                                                               |
-| `subtask_usage?`                                                | object[]                | Computed on `GET .../cards/{id}` only: `{card_id, buckets}` per costed direct subtask, in id order                                                                  |
+| `subtask_cost_has_unpriced?`                                    | bool                    | Computed on `GET .../cards/{id}` only: a direct subtask holds `unpriced` usage, which `subtask_cost_usd` leaves out                                                 |
+| `subtask_usage?`                                                | object[]                | Computed on `GET .../cards/{id}` only: `{card_id, buckets}` per direct subtask with usage, in id order                                                              |
 | `park_resets_at?`                                               | RFC 3339                | Computed on read while `worker_status` is `parked`: when the subscription usage limit that parked the run resets                                                    |
 | `in_playbooks?`                                                 | string[]                | Computed on read                                                                                                                                                    |
 | `created`, `updated`                                            | RFC 3339                |                                                                                                                                                                     |
@@ -1418,9 +1426,10 @@ omitted when zero or empty; the rest are always present.
 
 ### GET /api/projects/{project}/cards/{id}
 
-Returns a single card. `subtask_cost_usd` and `subtask_usage` are present
-here for a card with costed direct subtasks - computed on read, omitted when
-zero - and absent from list responses.
+Returns a single card. `subtask_cost_usd` is present here when the card's
+direct subtasks cost something, and `subtask_usage` when any of them has
+usage, priced or not. Both are computed on read and absent from list
+responses.
 
 ### Card list query parameters
 
@@ -1954,8 +1963,10 @@ present except `subscription_cost_usd`; `card_count` counts cards with a
 ```
 
 `subscription_cost_usd` is the part of `estimated_cost_usd` from
-subscription-basis buckets: an API-equivalent estimate of flat-rate Claude
-subscription usage, not billed spend. It is omitted when zero.
+subscription-basis buckets: the API-equivalent cost of flat-rate subscription
+usage (Claude Code's figure, or an older rate-table estimate), not billed. It
+is omitted when zero. `estimated_cost_usd` leaves out `unpriced` usage, whose
+tokens are still counted.
 
 ### GET /api/projects/{project}/dashboard
 
@@ -1968,8 +1979,10 @@ subscription usage, not billed spend. It is omitted when zero.
   ],
   "total_cost_usd": 0.315,
   "total_cost_has_estimates": true,
+  "total_cost_has_unpriced": true,
   "total_cost_usd_last_30d": 0.284,
   "total_cost_has_estimates_last_30d": true,
+  "total_cost_has_unpriced_last_30d": true,
   "total_cost_usd_prior_30d": 0.241,
   "cost_series_30d": [0.003, 0.012, 0.008, "... 30 daily buckets, oldest first"],
   "cards_completed_today": 2,
@@ -1988,14 +2001,16 @@ subscription usage, not billed spend. It is omitted when zero.
     "shipped_parents":   [0, 0, 1, 1, 0, 1, 1, 1]
   },
   "model_costs_30d": [
-    { "model": "claude-sonnet-4-5", "prompt_tokens": 25000, "completion_tokens": 6000, "estimated_cost_usd": 0.18, "card_count": 4, "has_estimates": true }
+    { "model": "claude-sonnet-4-5", "prompt_tokens": 25000, "completion_tokens": 6000, "estimated_cost_usd": 0.18, "card_count": 4, "has_estimates": true },
+    { "model": "vendor/new-model", "prompt_tokens": 8000, "completion_tokens": 1500, "estimated_cost_usd": 0, "card_count": 1, "has_unpriced": true }
   ],
   "card_costs_30d": [
-    { "card_id": "ALPHA-003", "card_title": "...", "assigned_agent": "claude-7a3f", "prompt_tokens": 5000, "completion_tokens": 1200, "estimated_cost_usd": 0.033, "has_estimates": true }
+    { "card_id": "ALPHA-003", "card_title": "...", "assigned_agent": "claude-7a3f", "prompt_tokens": 5000, "completion_tokens": 1200, "estimated_cost_usd": 0.033, "has_estimates": true, "has_unpriced": true }
   ],
   "chat_cost_usd_last_30d": 0.142,
   "chat_cost_usd_prior_30d": 0.098,
-  "chat_cost_series_30d": [0.001, 0.004, 0.009, "... 30 daily buckets, oldest first"]
+  "chat_cost_series_30d": [0.001, 0.004, 0.009, "... 30 daily buckets, oldest first"],
+  "chat_cost_has_unpriced_last_30d": true
 }
 ```
 
@@ -2003,9 +2018,15 @@ subscription usage, not billed spend. It is omitted when zero.
   can show run-level numbers next to card-level ones.
 - `total_cost_has_estimates*` and each row's `has_estimates` are `true` when
   any contributing bucket has `cost_source: estimated`; omitted when false.
+- `total_cost_has_unpriced*` and each row's `has_unpriced` are `true` when a
+  contributing card holds an `unpriced` bucket with tokens: metered usage with
+  no price, which the cost totals leave out. A card row counts the subtasks
+  folded into it; a model row counts only that model's own buckets and keeps
+  listing the usage, its tokens counted and its cost 0. An `unpriced` bucket
+  with no tokens is ignored. Omitted when false.
 - `total_subscription_cost_usd`, `chat_subscription_cost_usd`, each
   `card_costs_30d` row's `subscription_cost_usd` and each `model_costs_30d`
-  row's `subscription` say how much of a total is an API-equivalent estimate of
+  row's `subscription` say how much of a total is API-equivalent cost of
   flat-rate subscription usage rather than billed spend; the totals still
   include it. All are omitted when zero or false. A model row is flagged when
   any of its cost is subscription usage. The chat part is capped per session at
@@ -2038,12 +2059,15 @@ subscription usage, not billed spend. It is omitted when zero.
   The summary is cached for 30 seconds, so the fan-out requests the All
   Projects view makes return identical values.
   `chat_cost_series_30d` is omitted when empty; treat missing as `0`.
+  `chat_cost_has_unpriced_last_30d` is `true` when a session counted in
+  `chat_cost_usd_last_30d` has `has_unpriced` set: metered usage with no
+  gateway cost and no price, which the figure leaves out. Omitted when false.
 
 Prometheus counters related to chat cost (admin `/metrics` listener):
 
 | Counter                                        | Labels  | Meaning                                                                                   |
 | ---------------------------------------------- | ------- | ----------------------------------------------------------------------------------------- |
-| `contextmatrix_chat_usage_unknown_model_total` | `model` | A chat usage frame without a gateway cost named a model not in `token_costs`; tokens accumulate, cost stays `$0` |
+| `contextmatrix_chat_usage_unknown_model_total` | `model` | A chat usage frame had no gateway cost and no price for its model; tokens accumulate, cost stays `$0`, and a metered frame with tokens sets the session's `has_unpriced` |
 | `contextmatrix_chat_cost_summary_errors_total` | -       | The chat-cost summary failed inside the dashboard; chat-cost fields render as zero        |
 | `contextmatrix_chat_subscription_cost_usd_total` | `project`, `model` | Chat subscription usage priced from the rate table as an API-equivalent estimate; not billed spend, never added to `contextmatrix_chat_cost_usd_total` |
 
@@ -2070,17 +2094,34 @@ refresh by re-fetching.
 ### POST /api/projects/{project}/recalculate-costs
 
 Admin-only in `auth.mode: multi`. Re-prices every card in the project from
-the current `token_costs` rates.
+the current rates (see
+[token cost rates](configuration.md#token-cost-rates)).
 
 ```json
 { "default_model": "claude-sonnet-4-6" }
 ```
 
-`default_model` is required (400 without it) and is used for cards that have
-tokens but no model recorded. Cards with a `usage_breakdown`: every bucket
-with `cost_source: estimated` is re-priced; `cost_source: actual` buckets are
-never modified. Legacy cards without a breakdown: fill-missing-only - cards
-with tokens but $0 cost get a cost; existing costs are kept.
+`default_model` is required (400 without it) and prices usage with no model
+recorded on its bucket or its card. Cards with a `usage_breakdown`:
+
+- A metered bucket with `cost_source: estimated` is re-priced; one whose
+  model has no price any more keeps its stored cost.
+- A `cost_basis: unpriced` bucket whose model now has a price is priced and
+  moves into the metered bucket of the same agent, model and role (its own
+  model, empty included); with no such bucket it becomes one, with
+  `cost_source: estimated`. The sticky rules of `report_usage` apply: an
+  `actual` target stays `actual`, and collector counts on either side make it
+  `collector`. It stays unpriced while its model has no price, and one with
+  no tokens is dropped.
+- `cost_source: actual` costs are never re-priced (an `actual` bucket can
+  still take in moved unpriced usage at its estimate); `cost_basis:
+  subscription` buckets are never modified.
+
+On every card it changes, `estimated_cost_usd` becomes the bucket sum. Legacy
+cards without a breakdown: fill-missing-only - cards with tokens but $0 cost
+get a cost; existing costs are kept. On a shared board run it from one
+instance: two instances moving the same unpriced usage within one sync cycle
+count it twice (see [shared boards](shared-boards.md#merge-rules)).
 
 ```json
 { "cards_updated": 12, "total_cost_recalculated": 0.847 }
@@ -2954,6 +2995,7 @@ management lives under `/api/admin/chats`.
 | `prompt_tokens`, `completion_tokens`, `cache_read_tokens`, `cache_creation_tokens` | omitempty | Cumulative totals across usage frames                                                      |
 | `estimated_cost_usd`                                                               | omitempty | Running cost: per usage frame the gateway's `cost_usd` when reported, else the `report_usage` cache-tier formula. A subscription frame always takes the formula, never a gateway cost; see [Claude Code cost](remote-execution.md#cost) for its rates |
 | `subscription_cost_usd`                                                            | omitempty | The part of `estimated_cost_usd` that is an API-equivalent estimate of Claude Code subscription usage, not billed spend |
+| `has_unpriced`                                                                     | omitempty | `true` once a metered usage frame with tokens had no gateway cost and no price: the session's cost (`estimated_cost_usd`, `spent_usd` for a blueprint) leaves that usage out. Never cleared |
 | `pinned`                                                                           | omitempty | `true` once pinned; set through `PATCH /api/chats/{id}`                                    |
 | `spent_usd`                                                                        | omitempty | Architect sessions only: the architect's `cost.spent_usd` as CM last read it; absent until the first read. CM reads it on each blueprint view read, after each architect run, and once at startup for a blueprint without one or with a stored wait |
 | `assistant_working`, `assistant_working_since`                                     | omitempty | In-memory presence derived from `status` log frames                                        |
@@ -3386,6 +3428,7 @@ Three event kinds share the wire:
   | `rehydration_active`                                                                                     | `false` once `chat_rehydration_complete` is called            |
   | `status`                                                                                                 | Present only when the lifecycle state changed; never `ending` |
   | `prompt_tokens`, `completion_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `estimated_cost_usd`, `subscription_cost_usd` | New cumulative totals; omitted when zero |
+  | `has_unpriced`                                                                                           | The session's `has_unpriced` after the usage frame; omitted when false |
   | `assistant_working`, `assistant_working_since`                                                           | Presence derived from `status` log frames                     |
   | `usage_limit`                                                                                            | `{window?, resets_at?}`: a Claude Code subscription usage limit stopped the turn; `resets_at` is absent when the vendor reported none |
 

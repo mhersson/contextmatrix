@@ -489,7 +489,7 @@ Differences from a chat start:
 | `model`                                         | The session row's model, else `backends.architect.default_model` (`claude_code.default_model` in `claude_code` mode), mapped as for chat. |
 | `llm_endpoint`, `mcp_api_key`                   | As for chat: the session's LLM channel endpoint and CM's `mcp_api_key`. A start re-sent to an architect that lost an active or warm-idle blueprint keeps the mode the blueprint started in while that mode is still usable; otherwise it takes the architect's current mode, and the session row records that mode and model. |
 | `git_credentials_token`                         | Minted over the architect entry's `api_key`, in the same `<session_id>.<mac>` form as for chat. `GET /api/worker/git-credentials` verifies it and refuses it once the session ends.                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `architect`                                     | `{"projects": ["alpha", "beta"], "mode": "default", "cost_cap_usd": 3, "context_window": 200000, "price": {"prompt_usd_per_mtok": 3, "completion_usd_per_mtok": 15, "cache_read_usd_per_mtok": 0.3, "cache_write_usd_per_mtok": 3.75}}`. `mode` is `default`, `auto`, `auto+emit` or `yolo`. `mode` and `cost_cap_usd` are the session row's, so every start carries the values last changed through `/api/chats/{id}/mode` and `/api/chats/{id}/cap`; the architect takes them only when it creates the blueprint and otherwise keeps its own. `plain_language`, `true` for a blueprint created in plain language and omitted otherwise, is the row's too and is taken the same way. `unattended`, `true` for a blueprint created Unattended and omitted otherwise, is also the row's and is taken the same way. `price` is the model's resolved per-token rate from CM's `token_costs` and catalog lookup, in USD per million tokens with the cache defaults applied; it is omitted when CM has no price for the model, or prices neither its prompt nor its completion tokens, and the architect then refuses to run a capped blueprint. `context_window` is the model's context length in tokens from CM's model catalog, looked up by the same catalog lookup as `price`; a well-formed Claude Code ID the catalog does not list takes the default Claude Code window. It is omitted when neither gives a length, and the architect then sizes compaction by its own default. `research`, `{"provider": "brave", "api_key": "..."}`, is present only when `backends.architect.research` is `search`; the architect then gives its interviewing stages web search and fetch. |
+| `architect`                                     | `{"projects": ["alpha", "beta"], "mode": "default", "cost_cap_usd": 3, "context_window": 200000, "price": {"prompt_usd_per_mtok": 3, "completion_usd_per_mtok": 15, "cache_read_usd_per_mtok": 0.3, "cache_write_usd_per_mtok": 3.75}}`. `mode` is `default`, `auto`, `auto+emit` or `yolo`. `mode` and `cost_cap_usd` are the session row's, so every start carries the values last changed through `/api/chats/{id}/mode` and `/api/chats/{id}/cap`; the architect takes them only when it creates the blueprint and otherwise keeps its own. `plain_language`, `true` for a blueprint created in plain language and omitted otherwise, is the row's too and is taken the same way. `unattended`, `true` for a blueprint created Unattended and omitted otherwise, is also the row's and is taken the same way. `price` is the model's resolved per-token rate from CM's `token_costs` and catalog lookup, in USD per million tokens with the cache defaults applied; it is omitted when CM has no price for the model, and the architect then refuses to run a capped blueprint; a resolved price of 0 is sent as 0, not omitted. `context_window` is the model's context length in tokens from CM's model catalog, looked up by the same catalog lookup as `price`; a well-formed Claude Code ID the catalog does not list takes the default Claude Code window. It is omitted when neither gives a length, and the architect then sizes compaction by its own default. `research`, `{"provider": "brave", "api_key": "..."}`, is present only when `backends.architect.research` is `search`; the architect then gives its interviewing stages web search and fetch. |
 
 `/chat/end` ends the session on the architect; reopening it sends a new
 `/chat/start` for the same session id. Architect sessions do not count toward
@@ -960,11 +960,14 @@ any worker implementation, including custom worker images:
   difference.
 - Pass `actual_cost_usd` whenever the gateway reports a per-call cost.
   Without it CM prices the counts from `token_costs` and the served catalog.
-- On a Claude Code subscription run pass `cost_basis: "subscription"`, never
-  `actual_cost_usd`, and the last-seen windows in `subscription_usage` (see
+- On a Claude Code subscription run pass `cost_basis: "subscription"`,
+  Claude Code's own figure in `actual_cost_usd` when Claude Code reported
+  one, and the last-seen windows in `subscription_usage` (see
   [Claude Code cost](#cost)).
-- Pass `model` as the gateway's vendor-prefixed slug, or the bare Claude Code ID (`claude-sonnet-5-5`) on a subscription run. A slug neither source
-  can price costs $0, logs a warning, and increments
+- Pass `model` as the gateway's vendor-prefixed slug, or the bare Claude Code
+  ID (`claude-sonnet-5-5`) on a subscription run. Metered usage of a slug
+  neither source can price is stored unpriced (`cost_basis: unpriced`, left
+  out of the card's cost total), logs a warning, and increments
   `contextmatrix_report_usage_unknown_model_total`.
 
 The full collector protocol, including transcript deduplication and
@@ -1105,8 +1108,13 @@ A subscription usage limit parks work and never falls back to the endpoint.
 - Subscription usage carries `cost_basis: "subscription"` and no billed
   cost, on `report_usage` (see [MCP](mcp.md#usage-and-models)) and on chat
   usage frames (see [`GET /logs`](#get-backend_urllogs)).
-- CM prices it as an estimate (`cost_source: estimated` on a card bucket) by
-  the usual order (see
+- On a card, `report_usage` carries Claude Code's own figure in
+  `actual_cost_usd` when Claude Code reported one. CM stores it as an
+  API-equivalent cost, not billed (`cost_source: actual` on the card
+  bucket), and never prices a card's subscription report from a rate table:
+  a report without a figure adds its tokens at `$0`, and `recalculate_costs`
+  leaves subscription buckets as stored.
+- CM prices a chat subscription frame as an estimate by the usual order (see
   [token cost rates](configuration.md#token-cost-rates)): a
   `token_costs` row keyed on the Claude Code ID first, then the catalog: the
   served catalog's rate when it knows the name, else the Claude Code
@@ -1115,14 +1123,15 @@ A subscription usage limit parks work and never falls back to the endpoint.
   key `token_costs` rows on the Claude Code IDs you run.
 - Card usage lands in buckets of its own (see
   [data model](data-model.md#usage-breakdown)) and a chat keeps its
-  subscription part in `subscription_cost_usd`. The UI labels both as
-  API-equivalent estimates (see [web UI](web-ui.md#board-view)), and the
+  subscription part in `subscription_cost_usd`. The UI labels both
+  API-equivalent and not billed (see [web UI](web-ui.md#board-view)), and the
   dashboard reports the subscription part beside each total (see the
   [API reference](api-reference.md#get-apiprojectsprojectdashboard)).
-- Prometheus counts the estimate on
+- Prometheus counts the card figure on
   `contextmatrix_llm_subscription_cost_usd_total` (`project`, `model`,
-  `phase`, `run_mode`) and `contextmatrix_chat_subscription_cost_usd_total`
-  (`project`, `model`), never on `contextmatrix_llm_cost_usd_total` or
+  `phase`, `run_mode`) and the chat estimate on
+  `contextmatrix_chat_subscription_cost_usd_total` (`project`, `model`),
+  never on `contextmatrix_llm_cost_usd_total` or
   `contextmatrix_chat_cost_usd_total`.
 
 ## Security Model

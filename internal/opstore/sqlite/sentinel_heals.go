@@ -19,20 +19,21 @@ import (
 const healMutable = `run_id, cause, response, stage, reason,
 	dispatch_kind, dispatch_mode, dispatch_ceiling_usd, dispatch_at, dispatch_answered_run_id, dispatch_failure,
 	investigation, check_result, sent_subtasks, sent_siblings, change, dropped,
-	relaunched_at, cost_base_usd, source_card, updated_at, sent_findings, allowed`
+	relaunched_at, cost_base_usd, source_card, updated_at, sent_findings, allowed, unpriced_base_tokens`
 
 // healMutableParams holds one parameter per healMutable column.
-const healMutableParams = `?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?`
+const healMutableParams = `?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?`
 
 const healSelect = `SELECT id, kind, project, card_id, run_started, created_at, ` + healMutable + `,
-	(SELECT COALESCE(SUM(usd), 0) FROM sentinel_spend WHERE heal_id = h.id), version, result
+	(SELECT COALESCE(SUM(usd), 0) FROM sentinel_spend WHERE heal_id = h.id),
+	EXISTS (SELECT 1 FROM sentinel_spend WHERE heal_id = h.id AND unpriced != 0), version, result
 	FROM sentinel_heals h`
 
 // healKinds are the kinds a heal list, a board mark and the open-heal flow
 // read; analysis and revision rows are never heals.
 const healKinds = `'heal', 'forward'`
 
-const insertSpend = `INSERT INTO sentinel_spend (heal_id, mode, usd, at, run_id) VALUES (?, ?, ?, ?, ?)`
+const insertSpend = `INSERT INTO sentinel_spend (heal_id, mode, usd, at, run_id, unpriced) VALUES (?, ?, ?, ?, ?, ?)`
 
 // OpenHeal inserts a heal or forward row and returns its ID. A heal also marks
 // its run decided in the same transaction; a second heal for the same run
@@ -246,7 +247,7 @@ func (s *Store) RecordRunKindStatus(ctx context.Context, r state.RunKindReport) 
 		usd = ceiling
 	}
 
-	if _, err := tx.ExecContext(ctx, insertSpend, healID, mode, usd, unixNano(r.At), r.RunID); err != nil {
+	if _, err := tx.ExecContext(ctx, insertSpend, healID, mode, usd, unixNano(r.At), r.RunID, r.Unpriced); err != nil {
 		return 0, false, fmt.Errorf("record run kind status: %w", err)
 	}
 
@@ -289,9 +290,10 @@ func (s *Store) CardFindings(ctx context.Context, project, cardID string) ([]sta
 	return s.queryFindings(ctx, `project = ? AND card_id = ? ORDER BY heal_id DESC, id`, project, cardID)
 }
 
-// Charge adds one row to a heal's spend ledger, tied to no run kind's status.
-func (s *Store) Charge(ctx context.Context, healID int64, mode string, usd float64, at time.Time) error {
-	if _, err := s.db.ExecContext(ctx, insertSpend, healID, mode, usd, unixNano(at), ""); err != nil {
+// Charge adds one row to a heal's spend ledger, tied to no run kind's status;
+// unpriced marks a charge that left out usage with no price.
+func (s *Store) Charge(ctx context.Context, healID int64, mode string, usd float64, unpriced bool, at time.Time) error {
+	if _, err := s.db.ExecContext(ctx, insertSpend, healID, mode, usd, unixNano(at), "", unpriced); err != nil {
 		return fmt.Errorf("charge heal: %w", err)
 	}
 
@@ -308,6 +310,19 @@ func (s *Store) SpentSince(ctx context.Context, mode string, since time.Time) (f
 	}
 
 	return usd, nil
+}
+
+// UnpricedSince reports whether a ledger row charged on mode at or after since
+// left out usage that had no price.
+func (s *Store) UnpricedSince(ctx context.Context, mode string, since time.Time) (bool, error) {
+	var unpriced bool
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM sentinel_spend WHERE mode = ? AND at >= ? AND unpriced != 0)`,
+		mode, unixNano(since)).Scan(&unpriced); err != nil {
+		return false, fmt.Errorf("read unpriced sentinel spend: %w", err)
+	}
+
+	return unpriced, nil
 }
 
 // HealedSince counts the distinct cards with a heal row saved as healed at or
@@ -374,7 +389,7 @@ func healValues(h state.Heal) ([]any, error) {
 		vals = append(vals, string(b))
 	}
 
-	return vals, nil
+	return append(vals, h.UnpricedBaseTokens), nil
 }
 
 func scanHeal(sc scanner) (state.Heal, error) {
@@ -392,7 +407,8 @@ func scanHeal(sc scanner) (state.Heal, error) {
 		&h.RunID, &h.Cause, &h.Response, &h.Stage, &h.Reason,
 		&d.Kind, &d.Mode, &d.CeilingUSD, &dispatchAt, &d.AnsweredRunID, &d.Failure,
 		&inv, &check, &subtasks, &siblings, &chng, &dropped,
-		&relaunched, &h.CostBaseUSD, &h.SourceCard, &updated, &sentFindings, &allowed, &h.SpendUSD, &h.Version, &result)
+		&relaunched, &h.CostBaseUSD, &h.SourceCard, &updated, &sentFindings, &allowed,
+		&h.UnpricedBaseTokens, &h.SpendUSD, &h.Unpriced, &h.Version, &result)
 	if err != nil {
 		return state.Heal{}, fmt.Errorf("scan heal: %w", err)
 	}

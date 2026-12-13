@@ -70,9 +70,11 @@ export interface Card {
   usage_breakdown?: UsageBucket[];
   /** Summed estimated cost of direct subtasks. Computed on read; absent when zero. */
   subtask_cost_usd?: number;
-  /** True when any direct subtask's cost includes rate-table-estimated buckets. */
+  /** True when any direct subtask holds an estimated bucket, older subscription buckets included. */
   subtask_cost_has_estimates?: boolean;
-  /** Each direct subtask's usage buckets, in card-id order. Computed on read; absent when none cost anything. */
+  /** True when any direct subtask holds usage with no price, which subtask_cost_usd leaves out. */
+  subtask_cost_has_unpriced?: boolean;
+  /** Each direct subtask's usage buckets, in card-id order. Computed on read; absent when no subtask has usage. */
   subtask_usage?: SubtaskUsage[];
   /** IDs of playbooks holding a card entry for this card. Computed on read. */
   in_playbooks?: string[];
@@ -111,10 +113,15 @@ export interface UsageBucket {
   cache_read_tokens?: number;
   cache_creation_tokens?: number;
   cost_usd: number;
-  cost_source: 'actual' | 'estimated';
+  /** `none` when nothing priced the usage: an unpriced bucket, or a subscription report without Claude Code's figure. */
+  cost_source: 'actual' | 'estimated' | 'none';
   counts_source?: 'collector' | 'self';
-  /** "subscription" for flat-rate Claude subscription usage, an API-equivalent estimate priced from the rate table; absent for metered usage. */
-  cost_basis?: 'subscription';
+  /**
+   * "subscription" for flat-rate Claude subscription usage, API-equivalent and not billed; "unpriced" for metered
+   * usage with neither a provider cost nor a known price, held at $0 outside the card's total; absent for
+   * priced metered usage.
+   */
+  cost_basis?: 'subscription' | 'unpriced';
 }
 
 export interface SubtaskUsage {
@@ -373,8 +380,10 @@ export interface ModelCost {
   completion_tokens: number;
   estimated_cost_usd: number;
   card_count: number;
-  /** True when any card folded into this row carries a rate-table-estimated cost. */
+  /** True when any card folded into this row carries a cost estimated from a known price. */
   has_estimates?: boolean;
+  /** True when the row includes usage with no price: its tokens count, its cost is 0. */
+  has_unpriced?: boolean;
   /** True when the row includes subscription usage (an API-equivalent estimate); a row can mix both bases. */
   subscription?: boolean;
 }
@@ -386,8 +395,10 @@ export interface CardCost {
   prompt_tokens: number;
   completion_tokens: number;
   estimated_cost_usd: number;
-  /** True when this card, or any subtask folded into it, carries a rate-table-estimated cost. */
+  /** True when this card, or any subtask folded into it, carries a cost estimated from a known price. */
   has_estimates?: boolean;
+  /** True when this card, or any subtask folded into it, has usage with no price, which estimated_cost_usd leaves out. */
+  has_unpriced?: boolean;
   /** The part of estimated_cost_usd that is a subscription estimate. */
   subscription_cost_usd?: number;
 }
@@ -409,11 +420,15 @@ export interface DashboardData {
   total_cost_usd: number;
   /** The part of total_cost_usd that is a subscription estimate, not billed spend. */
   total_subscription_cost_usd?: number;
-  /** True when any card contributing to total_cost_usd carries a rate-table-estimated cost. */
+  /** True when any card contributing to total_cost_usd carries a cost estimated from a known price. */
   total_cost_has_estimates?: boolean;
+  /** True when any card contributing to total_cost_usd has usage with no price, which the total leaves out. */
+  total_cost_has_unpriced?: boolean;
   total_cost_usd_last_30d?: number;
-  /** True when any card contributing to total_cost_usd_last_30d carries a rate-table-estimated cost. */
+  /** True when any card contributing to total_cost_usd_last_30d carries a cost estimated from a known price. */
   total_cost_has_estimates_last_30d?: boolean;
+  /** total_cost_has_unpriced over the cards in total_cost_usd_last_30d. */
+  total_cost_has_unpriced_last_30d?: boolean;
   total_cost_usd_prior_30d?: number;
   cost_series_30d?: number[];
   cards_completed_today: number;
@@ -432,6 +447,8 @@ export interface DashboardData {
   chat_cost_series_30d?: number[];
   /** The part of chat_cost_usd_last_30d that is a subscription estimate. */
   chat_subscription_cost_usd?: number;
+  /** True when a session in chat_cost_usd_last_30d had usage with no price, which the figure leaves out. */
+  chat_cost_has_unpriced_last_30d?: boolean;
 }
 
 export interface ActivityFeedEntry {
@@ -853,6 +870,8 @@ export interface SentinelStatus {
   analysing: number;
   healed_today: number;
   spent_today_usd: number;
+  /** Some of today's endpoint spend had no price: spent_today_usd leaves it out and the daily cap did not apply to it. */
+  unpriced_today?: boolean;
   daily_cap_usd: number;
   headroom: number;
   windows?: Pick<LLMChannelUsage, 'window' | 'utilization'>[];
@@ -886,6 +905,8 @@ export interface SentinelAnalysisView {
   stage: string;
   reason: string;
   spend_usd: number;
+  /** The analysis had usage with no price, which spend_usd leaves out and the cost cap did not apply to. */
+  unpriced?: boolean;
   created_at: string;
 }
 
@@ -931,6 +952,8 @@ export interface SentinelHealView {
   change?: SentinelChangeView;
   dropped: string[];
   spend_usd: number;
+  /** A charge of the heal had usage with no price, which spend_usd leaves out and the cost cap did not apply to. */
+  unpriced?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -1146,6 +1169,8 @@ export interface ChatSession {
   estimated_cost_usd?: number;
   /** The part of estimated_cost_usd that is a subscription estimate. */
   subscription_cost_usd?: number;
+  /** Once set, never cleared: the session had usage with no price, which its cost (spent_usd for a blueprint) leaves out. */
+  has_unpriced?: boolean;
   /** The LLM channel the session runs on: set at creation and at every cold open, kept while live. */
   llm_channel?: LLMChannel;
   /** Pinned sessions stay in the sidebar; omitted when false. */
@@ -1489,6 +1514,7 @@ export interface ChatSessionUpdate {
   // Cost and token counters - new running totals after each usage frame.
   estimated_cost_usd?: number;
   subscription_cost_usd?: number;
+  has_unpriced?: boolean;
   prompt_tokens?: number;
   completion_tokens?: number;
   cache_read_tokens?: number;

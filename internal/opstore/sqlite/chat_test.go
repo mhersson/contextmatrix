@@ -338,22 +338,22 @@ func TestIncrementSessionCost_HappyPath(t *testing.T) {
 	sessionID := newTestSession(t, store)
 
 	// First frame: 100 prompt, 50 completion, 200 cache_read, 10 cache_creation, $0.01
-	p, c, cr, cc, cost, _, err := store.IncrementSessionCost(ctx, sessionID, 100, 50, 200, 10, 0.01, 0, "claude-sonnet-4-6")
+	got, err := store.IncrementSessionCost(ctx, sessionID, 100, 50, 200, 10, 0.01, 0, false, "claude-sonnet-4-6")
 	require.NoError(t, err)
-	assert.Equal(t, int64(100), p)
-	assert.Equal(t, int64(50), c)
-	assert.Equal(t, int64(200), cr)
-	assert.Equal(t, int64(10), cc)
-	assert.InDelta(t, 0.01, cost, 1e-9)
+	assert.Equal(t, int64(100), got.PromptTokens)
+	assert.Equal(t, int64(50), got.CompletionTokens)
+	assert.Equal(t, int64(200), got.CacheReadTokens)
+	assert.Equal(t, int64(10), got.CacheCreationTokens)
+	assert.InDelta(t, 0.01, got.EstimatedCostUSD, 1e-9)
 
 	// Second frame: another 100 prompt, 50 completion - totals double.
-	p2, c2, cr2, cc2, cost2, _, err := store.IncrementSessionCost(ctx, sessionID, 100, 50, 0, 0, 0.01, 0, "claude-sonnet-4-6")
+	got, err = store.IncrementSessionCost(ctx, sessionID, 100, 50, 0, 0, 0.01, 0, false, "claude-sonnet-4-6")
 	require.NoError(t, err)
-	assert.Equal(t, int64(200), p2)
-	assert.Equal(t, int64(100), c2)
-	assert.Equal(t, int64(200), cr2)
-	assert.Equal(t, int64(10), cc2)
-	assert.InDelta(t, 0.02, cost2, 1e-9)
+	assert.Equal(t, int64(200), got.PromptTokens)
+	assert.Equal(t, int64(100), got.CompletionTokens)
+	assert.Equal(t, int64(200), got.CacheReadTokens)
+	assert.Equal(t, int64(10), got.CacheCreationTokens)
+	assert.InDelta(t, 0.02, got.EstimatedCostUSD, 1e-9)
 
 	// Verify the row also reflects the totals via GetSession.
 	sess, err := store.GetSession(ctx, sessionID)
@@ -370,7 +370,7 @@ func TestIncrementSessionCost_NotFound(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 
 	ctx := context.Background()
-	_, _, _, _, _, _, err = store.IncrementSessionCost(ctx, "nonexistent-session", 100, 50, 0, 0, 0.01, 0, "claude-sonnet-4-6")
+	_, err = store.IncrementSessionCost(ctx, "nonexistent-session", 100, 50, 0, 0, 0.01, 0, false, "claude-sonnet-4-6")
 	require.ErrorIs(t, err, chat.ErrSessionNotFound)
 }
 
@@ -390,7 +390,7 @@ func TestIncrementSessionCost_ConcurrentIncrementsAreRaceFree(t *testing.T) {
 	var wg sync.WaitGroup
 	for range N {
 		wg.Go(func() {
-			_, _, _, _, _, _, err := store.IncrementSessionCost(ctx, sessionID, 1, 0, 0, 0, 0.001, 0, "claude-sonnet-4-6")
+			_, err := store.IncrementSessionCost(ctx, sessionID, 1, 0, 0, 0, 0.001, 0, false, "claude-sonnet-4-6")
 			assert.NoError(t, err)
 		})
 	}
@@ -424,7 +424,7 @@ func TestIncrementSessionCost_EmptyModelPreservesExisting(t *testing.T) {
 	}))
 
 	// Call with empty model - existing column value must be preserved.
-	_, _, _, _, _, _, err = store.IncrementSessionCost(ctx, sessionID, 10, 5, 0, 0, 0.001, 0, "")
+	_, err = store.IncrementSessionCost(ctx, sessionID, 10, 5, 0, 0, 0.001, 0, false, "")
 	require.NoError(t, err)
 
 	sess, err := store.GetSession(ctx, sessionID)
@@ -432,7 +432,7 @@ func TestIncrementSessionCost_EmptyModelPreservesExisting(t *testing.T) {
 	assert.Equal(t, "claude-sonnet-4-6", sess.Model, "empty model must not overwrite existing value")
 
 	// Call with a real model - column must be updated.
-	_, _, _, _, _, _, err = store.IncrementSessionCost(ctx, sessionID, 10, 5, 0, 0, 0.001, 0, "claude-opus-4-7")
+	_, err = store.IncrementSessionCost(ctx, sessionID, 10, 5, 0, 0, 0.001, 0, false, "claude-opus-4-7")
 	require.NoError(t, err)
 
 	sess, err = store.GetSession(ctx, sessionID)
@@ -457,7 +457,7 @@ func newTestSessionAtTime(t *testing.T, store *Store, lastActive time.Time, cost
 	}))
 
 	if cost > 0 {
-		_, _, _, _, _, _, err := store.IncrementSessionCost(ctx, sessionID, 10, 5, 0, 0, cost, 0, "claude-sonnet-4-6")
+		_, err := store.IncrementSessionCost(ctx, sessionID, 10, 5, 0, 0, cost, 0, false, "claude-sonnet-4-6")
 		require.NoError(t, err)
 	}
 
@@ -487,8 +487,10 @@ func TestAggregateCost_HappyPath(t *testing.T) {
 	// Session C: 20 days ago. Cost $3.00. -> series[9] (29-20)
 	newTestSessionAtTime(t, store, todayStart.Add(-20*24*time.Hour).Add(6*time.Hour), 3.00)
 
-	last30d, prior30d, _, series30d, err := store.AggregateCost(ctx, since, until)
+	sum, err := store.AggregateCost(ctx, since, until)
 	require.NoError(t, err)
+
+	last30d, prior30d, series30d := sum.Last30d, sum.Prior30d, sum.Series30d
 
 	// Total last30d = 1 + 2 + 3 = 6
 	assert.InDelta(t, 6.00, last30d, 1e-9, "last30d should be sum of all three")
@@ -527,8 +529,10 @@ func TestAggregateCost_Empty(t *testing.T) {
 	until := todayStart.Add(24 * time.Hour)
 	since := todayStart.AddDate(0, 0, -29)
 
-	last30d, prior30d, _, series30d, err := store.AggregateCost(ctx, since, until)
+	sum, err := store.AggregateCost(ctx, since, until)
 	require.NoError(t, err)
+
+	last30d, prior30d, series30d := sum.Last30d, sum.Prior30d, sum.Series30d
 
 	assert.InDelta(t, 0.0, last30d, 1e-9)
 	assert.InDelta(t, 0.0, prior30d, 1e-9)
@@ -554,8 +558,10 @@ func TestAggregateCost_PriorPeriod(t *testing.T) {
 	// Session 35 days ago - in the prior window (since-30..since).
 	newTestSessionAtTime(t, store, todayStart.Add(-35*24*time.Hour).Add(6*time.Hour), 5.00)
 
-	last30d, prior30d, _, series30d, err := store.AggregateCost(ctx, since, until)
+	sum, err := store.AggregateCost(ctx, since, until)
 	require.NoError(t, err)
+
+	last30d, prior30d, series30d := sum.Last30d, sum.Prior30d, sum.Series30d
 
 	assert.InDelta(t, 0.0, last30d, 1e-9, "last30d should be 0 (session is outside window)")
 	assert.InDelta(t, 5.0, prior30d, 1e-9, "prior30d should capture the 35-day-old session")
@@ -589,7 +595,7 @@ func TestDeleteSession_ArchivesBehavior(t *testing.T) {
 		Model:      "claude-sonnet-4-6",
 	}))
 	// Add cost so we can assert it's preserved in the archive.
-	_, _, _, _, _, _, err = store.IncrementSessionCost(ctx, sessionID, 100, 50, 20, 10, 0.042, 0, "claude-sonnet-4-6")
+	_, err = store.IncrementSessionCost(ctx, sessionID, 100, 50, 20, 10, 0.042, 0, false, "claude-sonnet-4-6")
 	require.NoError(t, err)
 
 	// Append a message so we can verify CASCADE.
@@ -685,7 +691,7 @@ func TestDeleteSession_IdempotentDoubleDelete(t *testing.T) {
 		ID: sessionID, Title: "dbl", Status: chat.StatusCold,
 		CreatedAt: now, LastActive: now, CreatedBy: "human:test",
 	}))
-	_, _, _, _, _, _, err = store.IncrementSessionCost(ctx, sessionID, 10, 5, 0, 0, 0.01, 0, "claude-sonnet-4-6")
+	_, err = store.IncrementSessionCost(ctx, sessionID, 10, 5, 0, 0, 0.01, 0, false, "claude-sonnet-4-6")
 	require.NoError(t, err)
 
 	require.NoError(t, store.DeleteSession(ctx, sessionID))
@@ -741,7 +747,7 @@ func TestDeleteSession_ReinsertedIDPreservesArchive(t *testing.T) {
 		ID: id, Title: "reinsertion-test", Status: chat.StatusCold,
 		CreatedAt: now, LastActive: now, CreatedBy: "human:test",
 	}))
-	_, _, _, _, _, _, err = store.IncrementSessionCost(ctx, id, 200, 100, 0, 0, 99.99, 0, "claude-sonnet-4-6")
+	_, err = store.IncrementSessionCost(ctx, id, 200, 100, 0, 0, 99.99, 0, false, "claude-sonnet-4-6")
 	require.NoError(t, err)
 
 	// Step 3: DeleteSession - INSERT … SELECT finds the source row AND the id
@@ -803,8 +809,10 @@ func TestAggregateCost_IncludesArchivedSessions(t *testing.T) {
 	require.NoError(t, store.DeleteSession(ctx, idToDelete))
 	require.NoError(t, store.DeleteSession(ctx, idToDeletePrior))
 
-	last30d, prior30d, _, series30d, err := store.AggregateCost(ctx, since, until)
+	sum, err := store.AggregateCost(ctx, since, until)
 	require.NoError(t, err)
+
+	last30d, prior30d, series30d := sum.Last30d, sum.Prior30d, sum.Series30d
 
 	// last30d must include live ($1) + archived ($2) = $3.
 	assert.InDelta(t, 3.00, last30d, 1e-9, "last30d must include archived session")
@@ -1109,7 +1117,7 @@ func TestUpdateSessionSpend_RecordsAndOverwrites(t *testing.T) {
 	sess.Kind = chat.KindArchitect
 	require.NoError(t, s.CreateSession(ctx, sess))
 
-	_, _, _, _, _, _, err := s.IncrementSessionCost(ctx, "S1", 1, 1, 0, 0, 0.5, 0, "m")
+	_, err := s.IncrementSessionCost(ctx, "S1", 1, 1, 0, 0, 0.5, 0, false, "m")
 	require.NoError(t, err)
 
 	got, err := s.GetSession(ctx, "S1")
@@ -1247,10 +1255,10 @@ func TestAggregateCost_BlueprintCostIsRecordedSpend(t *testing.T) {
 	newTestBlueprintAtTime(t, store, at, 9.00, &spend)
 	newTestBlueprintAtTime(t, store, at, 7.00, nil)
 
-	last30d, _, _, series, err := store.AggregateCost(context.Background(), since, until)
+	sum, err := store.AggregateCost(context.Background(), since, until)
 	require.NoError(t, err)
-	assert.InDelta(t, 2.50, last30d, 1e-9)
-	assert.InDelta(t, 2.50, series[29], 1e-9)
+	assert.InDelta(t, 2.50, sum.Last30d, 1e-9)
+	assert.InDelta(t, 2.50, sum.Series30d[29], 1e-9)
 }
 
 func TestDeleteSession_ArchivesABlueprintsRecordedSpend(t *testing.T) {
@@ -1272,8 +1280,10 @@ func TestDeleteSession_ArchivesABlueprintsRecordedSpend(t *testing.T) {
 	require.NoError(t, store.DeleteSession(ctx, bp))
 	require.NoError(t, store.DeleteSession(ctx, c))
 
-	last30d, _, _, _, err := store.AggregateCost(ctx, since, until)
+	sum, err := store.AggregateCost(ctx, since, until)
 	require.NoError(t, err)
+
+	last30d := sum.Last30d
 	assert.InDelta(t, 2.50, last30d, 1e-9)
 
 	var archived float64
@@ -1433,20 +1443,157 @@ func TestIncrementSessionCost_SubscriptionCostAddsToBothColumns(t *testing.T) {
 	ctx := context.Background()
 	sessionID := newTestSession(t, store)
 
-	_, _, _, _, total, sub, err := store.IncrementSessionCost(ctx, sessionID, 1, 1, 0, 0, 0.5, 0, "m")
+	got, err := store.IncrementSessionCost(ctx, sessionID, 1, 1, 0, 0, 0.5, 0, false, "m")
 	require.NoError(t, err)
-	assert.InDelta(t, 0.5, total, 1e-9)
-	assert.Zero(t, sub)
+	assert.InDelta(t, 0.5, got.EstimatedCostUSD, 1e-9)
+	assert.Zero(t, got.SubscriptionCostUSD)
 
-	_, _, _, _, total, sub, err = store.IncrementSessionCost(ctx, sessionID, 1, 1, 0, 0, 0, 0.25, "m")
+	got, err = store.IncrementSessionCost(ctx, sessionID, 1, 1, 0, 0, 0, 0.25, false, "m")
 	require.NoError(t, err)
-	assert.InDelta(t, 0.75, total, 1e-9)
-	assert.InDelta(t, 0.25, sub, 1e-9)
+	assert.InDelta(t, 0.75, got.EstimatedCostUSD, 1e-9)
+	assert.InDelta(t, 0.25, got.SubscriptionCostUSD, 1e-9)
 
 	sess, err := store.GetSession(ctx, sessionID)
 	require.NoError(t, err)
 	assert.InDelta(t, 0.75, sess.EstimatedCostUSD, 1e-9)
 	assert.InDelta(t, 0.25, sess.SubscriptionCostUSD, 1e-9)
+}
+
+func TestIncrementSessionCost_UnpricedFlagIsSticky(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+	sessionID := newTestSession(t, store)
+
+	got, err := store.IncrementSessionCost(ctx, sessionID, 10, 5, 0, 0, 0.01, 0, false, "priced")
+	require.NoError(t, err)
+	assert.False(t, got.HasUnpriced, "a priced frame leaves the flag unset")
+
+	got, err = store.IncrementSessionCost(ctx, sessionID, 10, 5, 0, 0, 0, 0, true, "unpriced")
+	require.NoError(t, err)
+	assert.True(t, got.HasUnpriced)
+	assert.Equal(t, int64(20), got.PromptTokens, "an unpriced frame still adds its tokens")
+	assert.InDelta(t, 0.01, got.EstimatedCostUSD, 1e-9)
+
+	got, err = store.IncrementSessionCost(ctx, sessionID, 10, 5, 0, 0, 0.02, 0, false, "priced")
+	require.NoError(t, err)
+	assert.True(t, got.HasUnpriced, "a later priced frame never clears the flag")
+
+	sess, err := store.GetSession(ctx, sessionID)
+	require.NoError(t, err)
+	assert.True(t, sess.HasUnpriced)
+
+	other := newTestSession(t, store)
+
+	listed, err := store.ListSessions(ctx, chat.SessionFilter{})
+	require.NoError(t, err)
+
+	flags := map[string]bool{}
+	for _, s := range listed {
+		flags[s.ID] = s.HasUnpriced
+	}
+
+	assert.Equal(t, map[string]bool{sessionID: true, other: false}, flags)
+}
+
+func TestDeleteSession_ArchivesUnpricedFlag(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+
+	unpriced := newTestSession(t, store)
+	_, err := store.IncrementSessionCost(ctx, unpriced, 10, 5, 0, 0, 0, 0, true, "m")
+	require.NoError(t, err)
+
+	priced := newTestSession(t, store)
+	_, err = store.IncrementSessionCost(ctx, priced, 10, 5, 0, 0, 0.01, 0, false, "m")
+	require.NoError(t, err)
+
+	require.NoError(t, store.DeleteSession(ctx, unpriced))
+	require.NoError(t, store.DeleteSession(ctx, priced))
+
+	for id, want := range map[string]int{unpriced: 1, priced: 0} {
+		var got int
+		require.NoError(t, store.db.QueryRowContext(ctx,
+			`SELECT has_unpriced FROM chat_cost_archive WHERE id = ?`, id).Scan(&got))
+		assert.Equal(t, want, got, id)
+	}
+}
+
+func TestAggregateCost_HasUnpriced(t *testing.T) {
+	now := time.Date(2026, 5, 22, 14, 0, 0, 0, time.UTC)
+	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	until := todayStart.Add(24 * time.Hour)
+	since := todayStart.AddDate(0, 0, -29)
+	inWindow := now.Add(-2 * time.Hour)
+	priorWindow := todayStart.Add(-35 * 24 * time.Hour)
+
+	tests := []struct {
+		name       string
+		lastActive time.Time
+		unpriced   bool
+		archived   bool
+		want       bool
+	}{
+		{name: "unpriced session in the window", lastActive: inWindow, unpriced: true, want: true},
+		{name: "archived unpriced session in the window", lastActive: inWindow, unpriced: true, archived: true, want: true},
+		{name: "unpriced session before the window", lastActive: priorWindow, unpriced: true},
+		{name: "archived unpriced session before the window", lastActive: priorWindow, unpriced: true, archived: true},
+		{name: "priced session in the window", lastActive: inWindow},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := openTestStore(t)
+			ctx := context.Background()
+
+			newTestSessionAtTime(t, store, inWindow, 1.00)
+
+			id := newTestSessionAtTime(t, store, tt.lastActive, 0)
+			_, err := store.IncrementSessionCost(ctx, id, 10, 5, 0, 0, 0, 0, tt.unpriced, "m")
+			require.NoError(t, err)
+
+			if tt.archived {
+				require.NoError(t, store.DeleteSession(ctx, id))
+			}
+
+			sum, err := store.AggregateCost(ctx, since, until)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, sum.HasUnpriced)
+			assert.InDelta(t, 1.00, sum.Last30d, 1e-9, "unpriced usage adds nothing to the total")
+		})
+	}
+}
+
+// An older binary's inserts name no has_unpriced: on the grown tables they
+// still succeed and read back unflagged.
+func TestHasUnpriced_OlderInsertsReadUnflagged(t *testing.T) {
+	store := openTestStore(t)
+	ctx := context.Background()
+
+	_, err := store.db.ExecContext(ctx, `INSERT INTO chat_sessions
+		(id, title, project, status, created_at, last_active, created_by, container_id, workspace, model,
+		 kind, mode, cost_cap_usd, plain_language, unattended, origin_chat, origin_seq, llm_channel)
+		VALUES ('OLD', 'old', NULL, 'cold', 1, 1, 'human:web', NULL, '[]', 'm', 'chat', '', 0, 0, 0, '', 0, 'endpoint')`)
+	require.NoError(t, err)
+
+	sess, err := store.GetSession(ctx, "OLD")
+	require.NoError(t, err)
+	assert.False(t, sess.HasUnpriced)
+
+	_, err = store.db.ExecContext(ctx, `
+		INSERT INTO chat_cost_archive
+			(id, project, model, last_active,
+			 prompt_tokens, completion_tokens, cache_read_tokens,
+			 cache_creation_tokens, estimated_cost_usd, subscription_cost_usd, deleted_at)
+		SELECT id, project, model, last_active,
+			prompt_tokens, completion_tokens, cache_read_tokens,
+			cache_creation_tokens, `+sessionCostExpr+`, `+sessionSubscriptionCostExpr+`, ?
+		FROM chat_sessions WHERE id = ?`, 2, "OLD")
+	require.NoError(t, err)
+
+	var archived int
+	require.NoError(t, store.db.QueryRowContext(ctx,
+		`SELECT has_unpriced FROM chat_cost_archive WHERE id = 'OLD'`).Scan(&archived))
+	assert.Zero(t, archived)
 }
 
 func TestAggregateCost_SubscriptionPart(t *testing.T) {
@@ -1466,24 +1613,26 @@ func TestAggregateCost_SubscriptionPart(t *testing.T) {
 
 	// Subscription chat, deleted afterwards: its share must survive in the archive.
 	archived := newTestSessionAtTime(t, store, at, 0)
-	_, _, _, _, _, _, err = store.IncrementSessionCost(ctx, archived, 1, 1, 0, 0, 0, 0.75, "m")
+	_, err = store.IncrementSessionCost(ctx, archived, 1, 1, 0, 0, 0, 0.75, false, "m")
 	require.NoError(t, err)
 	require.NoError(t, store.DeleteSession(ctx, archived))
 
 	// Live subscription chat.
 	live := newTestSessionAtTime(t, store, at, 0)
-	_, _, _, _, _, _, err = store.IncrementSessionCost(ctx, live, 1, 1, 0, 0, 0, 0.25, "m")
+	_, err = store.IncrementSessionCost(ctx, live, 1, 1, 0, 0, 0, 0.25, false, "m")
 	require.NoError(t, err)
 
 	// Blueprint whose recorded spend is below CM's own subscription estimate:
 	// the subscription part is capped at the session total.
 	spend := 0.10
 	bp := newTestBlueprintAtTime(t, store, at, 0, &spend)
-	_, _, _, _, _, _, err = store.IncrementSessionCost(ctx, bp, 1, 1, 0, 0, 0, 0.40, "m")
+	_, err = store.IncrementSessionCost(ctx, bp, 1, 1, 0, 0, 0, 0.40, false, "m")
 	require.NoError(t, err)
 
-	last30d, _, sub30d, _, err := store.AggregateCost(ctx, since, until)
+	sum, err := store.AggregateCost(ctx, since, until)
 	require.NoError(t, err)
+
+	last30d, sub30d := sum.Last30d, sum.SubscriptionLast30d
 	assert.InDelta(t, 1.00+0.75+0.25+0.10, last30d, 1e-9, "totals still count everything")
 	assert.InDelta(t, 0.75+0.25+0.10, sub30d, 1e-9)
 }
@@ -1543,12 +1692,14 @@ func TestGetChatCostSummary_DeletePreservesCost(t *testing.T) {
 	}))
 
 	// Increment cost so estimated_cost_usd is non-zero.
-	_, _, _, _, _, _, err = realStore.IncrementSessionCost(ctx, sessID, 100, 50, 0, 0, 1.50, 0, "claude-sonnet-4-6")
+	_, err = realStore.IncrementSessionCost(ctx, sessID, 100, 50, 0, 0, 1.50, 0, false, "claude-sonnet-4-6")
 	require.NoError(t, err)
 
 	// Capture baseline: the cost must appear before deletion.
-	baseline, _, _, _, err := mgr.GetChatCostSummary(ctx)
+	sum, err := mgr.GetChatCostSummary(ctx)
 	require.NoError(t, err)
+
+	baseline := sum.Last30d
 	assert.InDelta(t, 1.50, baseline, 1e-9, "baseline last30d must include the seeded session cost")
 
 	// Delete the session - DeleteSession archives cost into chat_cost_archive.
@@ -1564,8 +1715,10 @@ func TestGetChatCostSummary_DeletePreservesCost(t *testing.T) {
 	})
 
 	// The cost must survive deletion via the UNION ALL over chat_cost_archive.
-	afterDelete, _, _, _, err := mgr2.GetChatCostSummary(ctx)
+	sum, err = mgr2.GetChatCostSummary(ctx)
 	require.NoError(t, err)
+
+	afterDelete := sum.Last30d
 	assert.InDelta(t, baseline, afterDelete, 1e-9,
 		"deleted session cost must persist via chat_cost_archive UNION branch")
 }

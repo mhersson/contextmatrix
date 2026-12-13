@@ -1,7 +1,20 @@
 import type { ChatUsageLimit, UsageBucket } from '../types';
 import { formatReset } from './llmChannel';
 
-export const SUBSCRIPTION_TOOLTIP = 'API-equivalent estimate at list price; billed by the Claude subscription';
+export const SUBSCRIPTION_TOOLTIP = 'API-equivalent cost, not billed: the Claude subscription covers this usage';
+
+/** Follows a total that leaves out usage with no price. */
+export const UNPRICED_MARK = '+';
+export const UNPRICED_TOOLTIP = 'Some usage had no price: it is left out of this total';
+
+/** The tooltip of an amount marked *. */
+export const ESTIMATE_TOOLTIP = 'includes costs estimated from a known price';
+
+/** The tooltip of "no price" standing in for an amount. */
+export const NO_PRICE_TOOLTIP = 'no price: includes usage with no provider cost and no known price';
+
+/** The tooltip of "no price" on a bucket whose usage had no price at all. */
+export const NO_PRICE_BUCKET_TOOLTIP = 'no price: no provider cost and no known price';
 
 // The total and the subscription part come from separate float sums; a gap
 // under a micro-dollar is rounding, not metered spend.
@@ -13,6 +26,17 @@ export function isSubscriptionBucket(b: UsageBucket): boolean {
   return b.cost_basis === 'subscription';
 }
 
+/** False for a bucket with neither tokens nor cost, which a shared-board merge can leave behind. */
+export function bucketHasUsage(b: UsageBucket): boolean {
+  const tokens = b.prompt_tokens + b.completion_tokens + (b.cache_read_tokens ?? 0) + (b.cache_creation_tokens ?? 0);
+  return tokens > 0 || b.cost_usd !== 0;
+}
+
+/** Metered usage CM could not price, held at $0. Mirrors the server's test. */
+export function isUnpricedBucket(b: UsageBucket): boolean {
+  return b.cost_basis === 'unpriced' && b.cost_usd === 0 && bucketHasUsage(b);
+}
+
 export function subscriptionUSD(buckets: readonly UsageBucket[]): number {
   return buckets.reduce((sum, b) => (isSubscriptionBucket(b) ? sum + b.cost_usd : sum), 0);
 }
@@ -21,11 +45,20 @@ function allSubscription(total: number, subscription: number): boolean {
   return total - subscription <= EPSILON;
 }
 
-/** A card total that holds a subscription estimate; null when it holds none. `mark` follows the total. */
-export function cardTotalText(total: number, subscription: number, fmt: Fmt, mark = ''): string | null {
-  if (subscription <= 0) return null;
+/**
+ * A card total that holds subscription usage, API-equivalent and not billed; null when it holds none.
+ * `mark` follows the total. `subscriptionOnly` keeps ≈ on a total whose usage is all subscription at $0.
+ */
+export function cardTotalText(
+  total: number,
+  subscription: number,
+  fmt: Fmt,
+  mark = '',
+  subscriptionOnly = false,
+): string | null {
+  if (subscription <= 0 && !subscriptionOnly) return null;
   if (allSubscription(total, subscription)) return `≈ ${fmt(total)} API-equivalent`;
-  return `${fmt(total)}${mark} total · ${fmt(subscription)} of it subscription estimate`;
+  return `${fmt(total)}${mark} total · ${fmt(subscription)} of it API-equivalent, not billed`;
 }
 
 /** The chat rule: "≈ $Y" when all of it is subscription, "$X (≈ $Y subscription)" when mixed. */
@@ -52,8 +85,9 @@ export function sessionSubscriptionUSD({ total, subscription, blueprint, channel
   return Math.min(Math.max(subscription ?? 0, 0), total);
 }
 
+/** The API-equivalent subscription part of a total. */
 export function subscriptionShareText(subscription: number, fmt: Fmt): string {
-  return `incl. ≈ ${fmt(subscription)} subscription estimate`;
+  return `incl. ≈ ${fmt(subscription)} API-equivalent`;
 }
 
 /** The tooltip of an amount marked ≈ that is only partly subscription: the shared sentence, then the share. */
@@ -61,9 +95,11 @@ export function subscriptionShareTitle(subscription: number, fmt: Fmt): string {
   return `${SUBSCRIPTION_TOOLTIP}\n${subscriptionShareText(subscription, fmt)}`;
 }
 
-/** The tooltip for an amount's mark: the shared sentence goes wherever ≈ shows. */
+/** The tooltip for an amount's mark: the shared sentence goes wherever ≈ or + shows. */
 export function markTitle(mark: string): string | undefined {
-  return mark === '≈' ? SUBSCRIPTION_TOOLTIP : undefined;
+  if (mark === '≈') return SUBSCRIPTION_TOOLTIP;
+  if (mark === UNPRICED_MARK) return UNPRICED_TOOLTIP;
+  return undefined;
 }
 
 /** The parked label for a run a usage limit stopped; null without a usable reset time. */

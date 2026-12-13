@@ -835,7 +835,7 @@ func TestReportUsageTool_Validation(t *testing.T) {
 		wantErr string
 	}{
 		{name: "bad basis", extra: map[string]any{"cost_basis": "bogus"}, wantErr: "cost_basis"},
-		{name: "basis with actual cost", extra: map[string]any{"cost_basis": "subscription", "actual_cost_usd": 1.0}, wantErr: "actual_cost_usd"},
+		{name: "unpriced basis", extra: map[string]any{"cost_basis": "unpriced"}, wantErr: "cost_basis"},
 		{name: "windows without basis", extra: map[string]any{"subscription_usage": []any{validWindow}}, wantErr: "subscription_usage"},
 		{name: "empty window", extra: map[string]any{"cost_basis": "subscription", "subscription_usage": []any{with(validWindow, "window", "")}}, wantErr: "window"},
 		{name: "negative utilization", extra: map[string]any{"cost_basis": "subscription", "subscription_usage": []any{with(validWindow, "utilization", -0.1)}}, wantErr: "utilization"},
@@ -887,7 +887,35 @@ func TestReportUsageTool_Validation(t *testing.T) {
 		unmarshalResult(t, getResult, &fetched)
 		require.Len(t, fetched.UsageBreakdown, 1)
 		assert.Equal(t, "subscription", fetched.UsageBreakdown[0].CostBasis)
-		assert.Equal(t, "estimated", fetched.UsageBreakdown[0].CostSource)
+		assert.Equal(t, "none", fetched.UsageBreakdown[0].CostSource)
+		assert.Zero(t, fetched.UsageBreakdown[0].CostUSD)
+	})
+
+	t.Run("basis with actual cost is accepted and stored", func(t *testing.T) {
+		rec := &recordedUsage{}
+		env := setupMCP(t, func(c *ServerConfig) { c.SubscriptionUsage = rec })
+		card := createTestCard(t, env, "subscription figure", "task", "medium")
+
+		result := callTool(t, env, "report_usage", map[string]any{
+			"project": "test-project", "card_id": card.ID, "agent_id": "agent-1",
+			"model": "claude-opus-5-5", "prompt_tokens": int64(100), "completion_tokens": int64(50),
+			"cost_basis":         "subscription",
+			"actual_cost_usd":    0.42,
+			"subscription_usage": []any{validWindow},
+		})
+		require.False(t, result.IsError)
+		require.Len(t, rec.got, 1)
+
+		getResult := callTool(t, env, "get_card", map[string]any{"project": "test-project", "card_id": card.ID})
+		require.False(t, getResult.IsError)
+
+		var fetched board.Card
+		unmarshalResult(t, getResult, &fetched)
+		require.Len(t, fetched.UsageBreakdown, 1)
+		assert.Equal(t, "subscription", fetched.UsageBreakdown[0].CostBasis)
+		assert.Equal(t, "actual", fetched.UsageBreakdown[0].CostSource)
+		assert.InDelta(t, 0.42, fetched.UsageBreakdown[0].CostUSD, 1e-9)
+		assert.InDelta(t, 0.42, fetched.TokenUsage.EstimatedCostUSD, 1e-9)
 	})
 
 	t.Run("zero resets_at is accepted and forwarded", func(t *testing.T) {

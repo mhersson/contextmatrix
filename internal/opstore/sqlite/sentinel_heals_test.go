@@ -206,7 +206,7 @@ func TestSaveHealRoundTripsEveryField(t *testing.T) {
 		Dropped:      []string{"introduces gen-tool"},
 		SentFindings: []int64{3, 4},
 		Allowed:      []string{"deploy.example.net"},
-		RelaunchedAt: &relaunched, CostBaseUSD: 1.25, SourceCard: "P-000",
+		RelaunchedAt: &relaunched, CostBaseUSD: 1.25, UnpricedBaseTokens: 320, SourceCard: "P-000",
 		CreatedAt: runT0, UpdatedAt: relaunched,
 	}
 	require.NoError(t, st.SaveHeal(ctx, &want))
@@ -338,9 +338,9 @@ func TestCardHealsNewestFirstWithSpend(t *testing.T) {
 	_, err := st.OpenHeal(ctx, state.Heal{Kind: state.HealKindHeal, Project: "p", CardID: "P-002", RunStarted: runT0})
 	require.NoError(t, err)
 
-	require.NoError(t, st.Charge(ctx, ids[0], "endpoint", 0.5, runT0))
-	require.NoError(t, st.Charge(ctx, ids[0], "claude_code", 0.25, runT0))
-	require.NoError(t, st.Charge(ctx, ids[1], "endpoint", 1, runT0))
+	require.NoError(t, st.Charge(ctx, ids[0], "endpoint", 0.5, false, runT0))
+	require.NoError(t, st.Charge(ctx, ids[0], "claude_code", 0.25, false, runT0))
+	require.NoError(t, st.Charge(ctx, ids[1], "endpoint", 1, false, runT0))
 
 	heals, err := st.CardHeals(ctx, "p", "P-001")
 	require.NoError(t, err)
@@ -602,9 +602,9 @@ func TestSpentSinceSumsOneMode(t *testing.T) {
 
 	id := openDispatchedHeal(t, st, "P-001", state.StageInvestigate, "endpoint")
 
-	require.NoError(t, st.Charge(ctx, id, "endpoint", 1.5, runT0))
-	require.NoError(t, st.Charge(ctx, id, "claude_code", 4, runT0))
-	require.NoError(t, st.Charge(ctx, id, "endpoint", 2, runT0.Add(-time.Nanosecond)))
+	require.NoError(t, st.Charge(ctx, id, "endpoint", 1.5, false, runT0))
+	require.NoError(t, st.Charge(ctx, id, "claude_code", 4, false, runT0))
+	require.NoError(t, st.Charge(ctx, id, "endpoint", 2, false, runT0.Add(-time.Nanosecond)))
 
 	spent, err := st.SpentSince(ctx, "endpoint", runT0)
 	require.NoError(t, err)
@@ -613,6 +613,151 @@ func TestSpentSinceSumsOneMode(t *testing.T) {
 	none, err := st.SpentSince(ctx, "endpoint", runT0.Add(time.Nanosecond))
 	require.NoError(t, err)
 	assert.Zero(t, none)
+}
+
+func TestRecordRunKindStatusStoresUnpricedOnTheRow(t *testing.T) {
+	st := openLadderStore(t)
+	ctx := context.Background()
+
+	unpriced := openDispatchedHeal(t, st, "P-001", state.StageInvestigate, "endpoint")
+	openDispatchedHeal(t, st, "P-002", state.StageInvestigate, "endpoint")
+
+	at := runT0.Add(time.Minute)
+	analysis := analysisRow("P-003", "r1", runT0)
+	analysis.Dispatch = state.Dispatch{Kind: protocol.RunKindAnalyse, Mode: "endpoint", CeilingUSD: 1, At: &at}
+	require.NoError(t, st.QueueAnalysis(ctx, analysis))
+
+	for _, r := range []state.RunKindReport{
+		{Project: "p", CardID: "P-001", Kind: protocol.RunKindInvestigate, RunID: "k1", SpendUSD: 0.1, Unpriced: true, At: at},
+		{Project: "p", CardID: "P-002", Kind: protocol.RunKindInvestigate, RunID: "k2", SpendUSD: 0.2, At: at},
+		{Project: "p", CardID: "P-003", Kind: protocol.RunKindAnalyse, RunID: "k3", Unpriced: true, At: at},
+	} {
+		_, recorded, err := st.RecordRunKindStatus(ctx, r)
+		require.NoError(t, err)
+		require.True(t, recorded, r.CardID)
+	}
+
+	// A later charge with a price leaves the heal unpriced.
+	require.NoError(t, st.Charge(ctx, unpriced, "endpoint", 0.5, false, at))
+
+	h := onlyHeal(t, st, "P-001")
+	assert.True(t, h.Unpriced)
+	assert.InDelta(t, 0.6, h.SpendUSD, 1e-9)
+	assert.False(t, onlyHeal(t, st, "P-002").Unpriced)
+
+	analyses, err := st.CardAnalyses(ctx, "p", "P-003")
+	require.NoError(t, err)
+	require.Len(t, analyses, 1)
+	assert.True(t, analyses[0].Unpriced)
+}
+
+func TestChargeStoresUnpriced(t *testing.T) {
+	st := openLadderStore(t)
+	ctx := context.Background()
+
+	rerun := openDispatchedHeal(t, st, "P-001", state.StageRerun, "endpoint")
+	ceiling := openDispatchedHeal(t, st, "P-002", state.StageParked, "endpoint")
+
+	require.NoError(t, st.Charge(ctx, rerun, "endpoint", 0.25, true, runT0))
+	require.NoError(t, st.Charge(ctx, ceiling, "endpoint", 1, false, runT0))
+
+	h := onlyHeal(t, st, "P-001")
+	assert.True(t, h.Unpriced)
+	assert.InDelta(t, 0.25, h.SpendUSD, 1e-9)
+	assert.False(t, onlyHeal(t, st, "P-002").Unpriced)
+
+	today, err := st.UnpricedSince(ctx, "endpoint", runT0)
+	require.NoError(t, err)
+	assert.True(t, today)
+}
+
+func TestUnpricedSinceReadsOneModeFromSince(t *testing.T) {
+	st := openLadderStore(t)
+	ctx := context.Background()
+
+	for i, row := range []struct {
+		mode     string
+		at       time.Time
+		unpriced bool
+	}{
+		{"endpoint", runT0.Add(-time.Nanosecond), true}, // before the window
+		{"claude_code", runT0, true},                    // on the other ledger
+		{"endpoint", runT0, false},
+	} {
+		cardID := fmt.Sprintf("P-00%d", i+1)
+		openDispatchedHeal(t, st, cardID, state.StageInvestigate, row.mode)
+
+		_, recorded, err := st.RecordRunKindStatus(ctx, state.RunKindReport{
+			Project: "p", CardID: cardID, Kind: protocol.RunKindInvestigate, RunID: "k" + cardID,
+			SpendUSD: 0.1, Unpriced: row.unpriced, At: row.at,
+		})
+		require.NoError(t, err)
+		require.True(t, recorded, cardID)
+	}
+
+	for _, tc := range []struct {
+		mode  string
+		since time.Time
+		want  bool
+	}{
+		{"endpoint", runT0, false},
+		{"endpoint", runT0.Add(-time.Nanosecond), true},
+		{"claude_code", runT0, true},
+		{"claude_code", runT0.Add(time.Nanosecond), false},
+	} {
+		got, err := st.UnpricedSince(ctx, tc.mode, tc.since)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, got, "%s since %s", tc.mode, tc.since)
+	}
+}
+
+// The column needs no schema bump: a database without it grows it and keeps
+// its version, and the ledger insert an older image runs, naming no unpriced,
+// reads back as priced.
+func TestSentinelSpendGrowsUnpricedWithoutABump(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ops.db")
+
+	s, err := Open(path)
+	require.NoError(t, err)
+	require.NoError(t, s.Close())
+
+	db, err := sql.Open("sqlite", sqliteutil.DSN(path, sqliteutil.WithForeignKeys()))
+	require.NoError(t, err)
+	_, err = db.Exec("ALTER TABLE sentinel_spend DROP COLUMN unpriced")
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	st, err := Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+
+	assert.True(t, columnExists(t, st.db, "sentinel_spend", "unpriced"))
+
+	var v int
+
+	require.NoError(t, st.db.QueryRow("PRAGMA user_version").Scan(&v))
+	assert.Equal(t, schemaVersion, v)
+
+	ctx := context.Background()
+	id := openDispatchedHeal(t, st, "P-001", state.StageInvestigate, "endpoint")
+
+	_, err = st.db.ExecContext(ctx,
+		`INSERT INTO sentinel_spend (heal_id, mode, usd, at, run_id) VALUES (?, ?, ?, ?, ?)`,
+		id, "endpoint", 0.4, runT0.UnixNano(), "k1")
+	require.NoError(t, err)
+
+	var unpriced int
+
+	require.NoError(t, st.db.QueryRowContext(ctx, `SELECT unpriced FROM sentinel_spend WHERE run_id = 'k1'`).Scan(&unpriced))
+	assert.Zero(t, unpriced)
+
+	h := onlyHeal(t, st, "P-001")
+	assert.InDelta(t, 0.4, h.SpendUSD, 1e-9)
+	assert.False(t, h.Unpriced)
+
+	today, err := st.UnpricedSince(ctx, "endpoint", runT0)
+	require.NoError(t, err)
+	assert.False(t, today)
 }
 
 func TestHealedSinceCountsCards(t *testing.T) {
@@ -1458,6 +1603,66 @@ func TestSentinelHealsGrowRevisionColumnsWithoutABump(t *testing.T) {
 	h := onlyHeal(t, st, "P-001")
 	assert.Nil(t, h.SentFindings)
 	assert.Nil(t, h.Allowed)
+}
+
+// The column needs no schema bump: a database without it grows it and keeps
+// its version, and the heal an older image writes and saves, naming no
+// unpriced_base_tokens, reads back with a base of 0.
+func TestSentinelHealsGrowUnpricedBaseWithoutABump(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ops.db")
+
+	s, err := Open(path)
+	require.NoError(t, err)
+	require.NoError(t, s.Close())
+
+	db, err := sql.Open("sqlite", sqliteutil.DSN(path, sqliteutil.WithForeignKeys()))
+	require.NoError(t, err)
+	_, err = db.Exec("ALTER TABLE sentinel_heals DROP COLUMN unpriced_base_tokens")
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	st, err := Open(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+
+	assert.True(t, columnExists(t, st.db, "sentinel_heals", "unpriced_base_tokens"))
+
+	var v int
+
+	require.NoError(t, st.db.QueryRow("PRAGMA user_version").Scan(&v))
+	assert.Equal(t, schemaVersion, v)
+
+	// OpenHeal's and SaveHeal's statements as the older image runs them, verbatim.
+	const olderColumns = `run_id, cause, response, stage, reason,
+	dispatch_kind, dispatch_mode, dispatch_ceiling_usd, dispatch_at, dispatch_answered_run_id, dispatch_failure,
+	investigation, check_result, sent_subtasks, sent_siblings, change, dropped,
+	relaunched_at, cost_base_usd, source_card, updated_at, sent_findings, allowed`
+
+	const olderParams = `?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?`
+
+	ctx := context.Background()
+	vals := []any{
+		"r1", "verify_parked", "investigate_fix", state.StageApply, "", "", "", 0.0, nil, "", "",
+		"null", "null", "null", "null", "null", "null", nil, 0.0, "", runT0.UnixNano(), "null", "null",
+	}
+
+	_, err = st.db.ExecContext(ctx,
+		`INSERT INTO sentinel_heals (kind, project, card_id, run_started, created_at, `+olderColumns+`)
+		 VALUES (?, ?, ?, ?, ?, `+olderParams+`)`,
+		append([]any{state.HealKindHeal, "p", "P-001", runT0.UnixNano(), runT0.UnixNano()}, vals...)...)
+	require.NoError(t, err)
+
+	relaunched := runT0.Add(time.Hour)
+	vals[3], vals[17], vals[18] = state.StageRerun, relaunched.UnixNano(), 1.25
+	_, err = st.db.ExecContext(ctx,
+		`UPDATE sentinel_heals SET (`+olderColumns+`) = (`+olderParams+`), version = version + 1 WHERE id = ? AND version = ?`,
+		append(vals, 1, 0)...)
+	require.NoError(t, err)
+
+	h := onlyHeal(t, st, "P-001")
+	assert.Equal(t, state.StageRerun, h.Stage)
+	assert.InDelta(t, 1.25, h.CostBaseUSD, 1e-9)
+	assert.Zero(t, h.UnpricedBaseTokens)
 }
 
 func ids(heals []state.Heal) []int64 {

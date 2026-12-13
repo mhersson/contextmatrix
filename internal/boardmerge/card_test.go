@@ -280,6 +280,7 @@ func TestMergeCards(t *testing.T) {
 				c.InPlaybooks = []string{"release"}
 				c.BlockedBy = []string{"X-1"}
 				c.SubtaskCostHasEstimates = true
+				c.SubtaskCostHasUnpriced = true
 			},
 			func(t *testing.T, got *board.Card, _ []Resolution) {
 				assert.Nil(t, got.DependenciesMet)
@@ -287,6 +288,7 @@ func TestMergeCards(t *testing.T) {
 				assert.Nil(t, got.InPlaybooks)
 				assert.Zero(t, got.SubtaskCostUSD)
 				assert.False(t, got.SubtaskCostHasEstimates)
+				assert.False(t, got.SubtaskCostHasUnpriced)
 			},
 		},
 		{
@@ -843,5 +845,85 @@ func TestMergeBuckets_KeepsBasis(t *testing.T) {
 
 		assert.Equal(t, int64(5), byBasis["subscription"].PromptTokens)
 		assert.Equal(t, int64(7), byBasis[""].PromptTokens)
+	})
+}
+
+func TestMergeBuckets_Unpriced(t *testing.T) {
+	unpriced := func(prompt int64) board.UsageBucket {
+		return board.UsageBucket{Agent: "x", Model: "m", PromptTokens: prompt, CostSource: board.CostSourceNone, CostBasis: board.CostBasisUnpriced}
+	}
+	metered := func(prompt int64, cost float64) board.UsageBucket {
+		return board.UsageBucket{Agent: "x", Model: "m", PromptTokens: prompt, CostUSD: cost, CostSource: board.CostSourceEstimated}
+	}
+	byBasis := func(bs []board.UsageBucket) map[string]board.UsageBucket {
+		m := map[string]board.UsageBucket{}
+		for _, b := range bs {
+			m[b.CostBasis] = b
+		}
+
+		return m
+	}
+
+	t.Run("unpriced and metered stay separate", func(t *testing.T) {
+		got := mergeBuckets(nil, []board.UsageBucket{unpriced(5)}, []board.UsageBucket{metered(7, 0.7)})
+
+		require.Len(t, got, 2)
+
+		m := byBasis(got)
+		assert.Equal(t, int64(5), m[board.CostBasisUnpriced].PromptTokens)
+		assert.Equal(t, int64(7), m[""].PromptTokens)
+	})
+
+	t.Run("both sides add to one unpriced bucket", func(t *testing.T) {
+		got := mergeBuckets(
+			[]board.UsageBucket{unpriced(10)},
+			[]board.UsageBucket{unpriced(15)},
+			[]board.UsageBucket{unpriced(12)},
+		)
+
+		require.Len(t, got, 1)
+		assert.Equal(t, board.CostBasisUnpriced, got[0].CostBasis)
+		assert.Equal(t, board.CostSourceNone, got[0].CostSource)
+		assert.Equal(t, int64(17), got[0].PromptTokens)
+		assert.Zero(t, got[0].CostUSD)
+	})
+
+	// Ours priced the unpriced bucket into the metered one; theirs reported
+	// more unpriced usage meanwhile.
+	t.Run("a move against an append keeps the appended delta unpriced", func(t *testing.T) {
+		got := mergeBuckets(
+			[]board.UsageBucket{metered(100, 1), unpriced(10)},
+			[]board.UsageBucket{metered(110, 1.1)},
+			[]board.UsageBucket{metered(100, 1), unpriced(15)},
+		)
+
+		require.Len(t, got, 2)
+
+		m := byBasis(got)
+		assert.Equal(t, int64(110), m[""].PromptTokens)
+		assert.InDelta(t, 1.1, m[""].CostUSD, 1e-9)
+		assert.Equal(t, int64(5), m[board.CostBasisUnpriced].PromptTokens)
+		assert.Zero(t, m[board.CostBasisUnpriced].CostUSD)
+	})
+
+	t.Run("a move against an untouched side leaves a zero bucket", func(t *testing.T) {
+		got := mergeBuckets(
+			[]board.UsageBucket{metered(100, 1), unpriced(10)},
+			[]board.UsageBucket{metered(110, 1.1)},
+			[]board.UsageBucket{metered(100, 1), unpriced(10)},
+		)
+
+		require.Len(t, got, 2)
+
+		m := byBasis(got)
+		assert.Equal(t, int64(110), m[""].PromptTokens)
+		assert.InDelta(t, 1.1, m[""].CostUSD, 1e-9)
+
+		zero := m[board.CostBasisUnpriced]
+		assert.Zero(t, zero.PromptTokens)
+		assert.Zero(t, zero.CompletionTokens)
+		assert.Zero(t, zero.CacheReadTokens)
+		assert.Zero(t, zero.CacheCreationTokens)
+		assert.Zero(t, zero.CostUSD)
 	})
 }

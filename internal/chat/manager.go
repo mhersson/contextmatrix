@@ -188,7 +188,8 @@ type Config struct {
 	DefaultModel string
 
 	// Pricer is used to compute token costs for chat sessions. Optional:
-	// nil means cost computation is skipped.
+	// nil skips cost computation and flags metered frames without a gateway
+	// cost as unpriced.
 	Pricer Pricer
 	// UsageRecorder receives the subscription windows of subscription usage
 	// frames. Optional: nil skips them.
@@ -758,17 +759,22 @@ func (m *Manager) handleUsageEntry(ctx context.Context, sessionID, project, fall
 		cost = 0
 	}
 
-	if cost == 0 && m.pricer != nil {
+	priced := cost > 0
+
+	if !priced && m.pricer != nil {
 		c, known := m.pricer.PriceTokens(model, prompt, cacheRead, cacheCreate, completion)
 		if !known {
-			m.logger.Warn("chat: handleUsageEntry: unknown model, cost recorded as $0",
+			m.logger.Warn("chat: handleUsageEntry: no gateway cost and no price for the model",
 				"session_id", sessionID, "model", model)
 			metrics.ChatUsageUnknownModelTotal.WithLabelValues(model).Inc()
-			// cost stays 0; token counters still advance.
 		} else {
-			cost = c
+			cost, priced = c, true
 		}
 	}
+
+	// Metered tokens with neither a gateway cost nor a price add $0 to the
+	// session's cost, so the session is flagged instead.
+	unpriced := !subscription && !priced && prompt+completion+cacheRead+cacheCreate > 0
 
 	// A blueprint's model is fixed once its first open persists it: it is the
 	// next reopen's start model and price key, so a frame from a persona
@@ -786,7 +792,7 @@ func (m *Manager) handleUsageEntry(ctx context.Context, sessionID, project, fall
 		subscriptionCost, cost = cost, 0
 	}
 
-	newPrompt, newCompletion, newCacheRead, newCacheCreation, newCost, newSubscriptionCost, err := m.store.IncrementSessionCost(ctx, sessionID, prompt, completion, cacheRead, cacheCreate, cost, subscriptionCost, rowModel)
+	totals, err := m.store.IncrementSessionCost(ctx, sessionID, prompt, completion, cacheRead, cacheCreate, cost, subscriptionCost, unpriced, rowModel)
 	if err != nil {
 		m.logger.Debug("chat: handleUsageEntry: increment session cost failed",
 			"session_id", sessionID, "error", err)
@@ -826,12 +832,13 @@ func (m *Manager) handleUsageEntry(ctx context.Context, sessionID, project, fall
 			ContextTokens:          tokens,
 			ContextTokensUpdatedAt: updatedAt,
 			Model:                  model,
-			EstimatedCostUSD:       newCost,
-			SubscriptionCostUSD:    newSubscriptionCost,
-			PromptTokens:           newPrompt,
-			CompletionTokens:       newCompletion,
-			CacheReadTokens:        newCacheRead,
-			CacheCreationTokens:    newCacheCreation,
+			EstimatedCostUSD:       totals.EstimatedCostUSD,
+			SubscriptionCostUSD:    totals.SubscriptionCostUSD,
+			HasUnpriced:            totals.HasUnpriced,
+			PromptTokens:           totals.PromptTokens,
+			CompletionTokens:       totals.CompletionTokens,
+			CacheReadTokens:        totals.CacheReadTokens,
+			CacheCreationTokens:    totals.CacheCreationTokens,
 		})
 	}
 }
@@ -3214,13 +3221,10 @@ func (m *Manager) ListMessagesBefore(ctx context.Context, sessionID string, befo
 // amplify a single server-wide computation N× on every poll cycle.
 const chatCostCacheTTL = 30 * time.Second
 
-// chatCostCache holds the most-recently computed chat cost summary values so
+// chatCostCache holds the most-recently computed chat cost summary so
 // GetChatCostSummary can serve cache hits without a SQL round-trip.
 type chatCostCache struct {
-	last30d    float64
-	prior30d   float64
-	subLast30d float64
-	series30d  []float64
+	summary    CostSummary
 	computedAt time.Time
 }
 
@@ -3229,44 +3233,39 @@ type chatCostCache struct {
 // amplification when multiple projects fan out concurrent dashboard requests.
 //
 // Errors are not cached: a transient store error causes the next caller to
-// retry immediately. The returned values are zero on error; callers should
+// retry immediately. The returned summary is zero on error; callers should
 // log the error and emit a metric but continue rendering the dashboard.
-func (m *Manager) GetChatCostSummary(ctx context.Context) (last30d, prior30d, subscriptionLast30d float64, series30d []float64, err error) {
+func (m *Manager) GetChatCostSummary(ctx context.Context) (CostSummary, error) {
 	now := m.clk.Now().UTC()
 	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	until := todayStart.Add(24 * time.Hour)
 	since := todayStart.AddDate(0, 0, -29)
 
-	// Check cache under lock.
 	m.mu.Lock()
 	cached := m.costCache
 	m.mu.Unlock()
 
 	if !cached.computedAt.IsZero() && now.Sub(cached.computedAt) < chatCostCacheTTL {
-		// Return a defensive copy so the caller cannot mutate the cached backing
-		// array. The cache entry itself is never exposed - copy-on-read.
-		return cached.last30d, cached.prior30d, cached.subLast30d, append([]float64(nil), cached.series30d...), nil
+		// Copy-on-read: the caller must not share the cached series' backing array.
+		return cached.summary.withSeriesCopy(), nil
 	}
 
-	// Cache miss or expiry: re-compute.
-	last30d, prior30d, subscriptionLast30d, series30d, err = m.store.AggregateCost(ctx, since, until)
+	summary, err := m.store.AggregateCost(ctx, since, until)
 	if err != nil {
 		// Do NOT cache errors: next caller should retry immediately.
-		return 0, 0, 0, nil, fmt.Errorf("chat: GetChatCostSummary: %w", err)
+		return CostSummary{}, fmt.Errorf("chat: GetChatCostSummary: %w", err)
 	}
 
 	m.mu.Lock()
-	m.costCache = chatCostCache{
-		last30d:    last30d,
-		prior30d:   prior30d,
-		subLast30d: subscriptionLast30d,
-		series30d:  series30d,
-		computedAt: now,
-	}
+	m.costCache = chatCostCache{summary: summary, computedAt: now}
 	m.mu.Unlock()
 
-	// Return a defensive copy here too: the value returned to this first caller
-	// must not share backing array with the freshly-cached entry. Copy-on-read
-	// is the chosen invariant - the cache entry is always private to the cache.
-	return last30d, prior30d, subscriptionLast30d, append([]float64(nil), series30d...), nil
+	// The first caller gets a copy too: the cache entry stays private to the cache.
+	return summary.withSeriesCopy(), nil
+}
+
+func (s CostSummary) withSeriesCopy() CostSummary {
+	s.Series30d = append([]float64(nil), s.Series30d...)
+
+	return s
 }

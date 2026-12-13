@@ -263,14 +263,20 @@ func ensureSchema(ctx context.Context, db *sql.DB) error {
 		{"subscription_cost_usd", "REAL NOT NULL DEFAULT 0"},
 		{"waiting_kind", "TEXT NOT NULL DEFAULT ''"},
 		{"waiting_since", "INTEGER"},
+		{"has_unpriced", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		if err := addColumnIfMissing(ctx, db, "chat_sessions", col.name, col.decl); err != nil {
 			return err
 		}
 	}
 
-	if err := addColumnIfMissing(ctx, db, "chat_cost_archive", "subscription_cost_usd", "REAL NOT NULL DEFAULT 0"); err != nil {
-		return err
+	for _, col := range []struct{ name, decl string }{
+		{"subscription_cost_usd", "REAL NOT NULL DEFAULT 0"},
+		{"has_unpriced", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		if err := addColumnIfMissing(ctx, db, "chat_cost_archive", col.name, col.decl); err != nil {
+			return err
+		}
 	}
 
 	for _, col := range []struct{ name, decl string }{
@@ -325,6 +331,14 @@ func ensureSchema(ctx context.Context, db *sql.DB) error {
 		if err := addColumnIfMissing(ctx, db, "sentinel_heals", col, "TEXT NOT NULL DEFAULT 'null'"); err != nil {
 			return err
 		}
+	}
+
+	if err := addColumnIfMissing(ctx, db, "sentinel_spend", "unpriced", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+
+	if err := addColumnIfMissing(ctx, db, "sentinel_heals", "unpriced_base_tokens", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
 	}
 
 	// After the column loop: an upgraded database has the columns only now.

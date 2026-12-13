@@ -23,7 +23,7 @@ const sessionColumns = `id, title, project, status, created_at, last_active, cre
     rehydration_started_at, prompt_tokens, completion_tokens, cache_read_tokens,
     cache_creation_tokens, estimated_cost_usd, kind, mode, cost_cap_usd, plain_language, unattended,
     origin_chat, origin_seq, pinned, spent_usd, llm_channel, subscription_cost_usd, waiting_kind,
-    waiting_since`
+    waiting_since, has_unpriced`
 
 func (s *Store) CreateSession(ctx context.Context, sess chat.Session) error {
 	workspaceJSON, err := json.Marshal(sess.Workspace)
@@ -441,10 +441,10 @@ func (s *Store) DeleteSession(ctx context.Context, id string) error {
 		INSERT INTO chat_cost_archive
 			(id, project, model, last_active,
 			 prompt_tokens, completion_tokens, cache_read_tokens,
-			 cache_creation_tokens, estimated_cost_usd, subscription_cost_usd, deleted_at)
+			 cache_creation_tokens, estimated_cost_usd, subscription_cost_usd, has_unpriced, deleted_at)
 		SELECT id, project, model, last_active,
 			prompt_tokens, completion_tokens, cache_read_tokens,
-			cache_creation_tokens, `+sessionCostExpr+`, `+sessionSubscriptionCostExpr+`, ?
+			cache_creation_tokens, `+sessionCostExpr+`, `+sessionSubscriptionCostExpr+`, has_unpriced, ?
 		FROM chat_sessions WHERE id = ?
 		ON CONFLICT(id) DO NOTHING`,
 		time.Now().UTC().Unix(), id,
@@ -689,6 +689,7 @@ func scanSession(sc scanner) (chat.Session, error) {
 		spentUSD                    sql.NullFloat64
 		subscriptionCostUSD         float64
 		waitingSince                sql.NullInt64
+		hasUnpriced                 int
 	)
 
 	if err := sc.Scan(
@@ -699,7 +700,7 @@ func scanSession(sc scanner) (chat.Session, error) {
 		&promptTokens, &completionTokens, &cacheReadTokens, &cacheCreationTokens,
 		&estimatedCostUSD, &kind, &mode, &costCapUSD, &plainLanguage, &unattended,
 		&s.OriginChat, &s.OriginSeq, &pinned, &spentUSD, &llmChannel, &subscriptionCostUSD,
-		&s.WaitingKind, &waitingSince,
+		&s.WaitingKind, &waitingSince, &hasUnpriced,
 	); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return chat.Session{}, chat.ErrSessionNotFound
@@ -751,6 +752,7 @@ func scanSession(sc scanner) (chat.Session, error) {
 	s.CacheCreationTokens = cacheCreationTokens
 	s.EstimatedCostUSD = estimatedCostUSD
 	s.SubscriptionCostUSD = subscriptionCostUSD
+	s.HasUnpriced = hasUnpriced != 0
 
 	if workspaceJSON.Valid && workspaceJSON.String != "" && workspaceJSON.String != "null" {
 		if err := json.Unmarshal([]byte(workspaceJSON.String), &s.Workspace); err != nil {
@@ -771,53 +773,53 @@ const sessionCostExpr = "CASE WHEN kind = 'architect' THEN COALESCE(spent_usd, 0
 const sessionSubscriptionCostExpr = "MIN(COALESCE(subscription_cost_usd, 0), " + sessionCostExpr + ")"
 
 // costRowsSubquery is a UNION ALL over live and archived sessions that exposes
-// the session cost AS cost, its subscription part AS sub_cost and last_active
-// for a half-open time window [?, ?). It accepts four bind parameters: since,
-// until, since, until.
-const costRowsSubquery = `SELECT ` + sessionCostExpr + ` AS cost, ` + sessionSubscriptionCostExpr + ` AS sub_cost, last_active FROM chat_sessions     WHERE last_active >= ? AND last_active < ?
+// the session cost AS cost, its subscription part AS sub_cost, has_unpriced and
+// last_active for a half-open time window [?, ?). It accepts four bind
+// parameters: since, until, since, until.
+const costRowsSubquery = `SELECT ` + sessionCostExpr + ` AS cost, ` + sessionSubscriptionCostExpr + ` AS sub_cost, has_unpriced, last_active FROM chat_sessions     WHERE last_active >= ? AND last_active < ?
                           UNION ALL
-                          SELECT estimated_cost_usd AS cost, subscription_cost_usd AS sub_cost, last_active FROM chat_cost_archive WHERE last_active >= ? AND last_active < ?`
+                          SELECT estimated_cost_usd AS cost, subscription_cost_usd AS sub_cost, has_unpriced, last_active FROM chat_cost_archive WHERE last_active >= ? AND last_active < ?`
 
 // AggregateCost returns cost aggregates over the 30-day window [since, until)
-// and the equal-width prior window [since-30d, since). series30d is a
-// length-30 daily slice; index 0 = since, index 29 = the day before until.
-// Days with no sessions are filled with 0.0. subscriptionLast30d is the part of
-// last30d that is a subscription estimate. Both live sessions and archived
-// (deleted) sessions contribute via UNION ALL over chat_sessions and
-// chat_cost_archive.
-func (s *Store) AggregateCost(ctx context.Context, since, until time.Time) (last30d, prior30d, subscriptionLast30d float64, series30d []float64, err error) {
+// and the equal-width prior window [since-30d, since). Series30d has 30 daily
+// entries; index 0 = since, index 29 = the day before until. Both live
+// sessions and archived (deleted) sessions contribute via UNION ALL over
+// chat_sessions and chat_cost_archive.
+func (s *Store) AggregateCost(ctx context.Context, since, until time.Time) (chat.CostSummary, error) {
 	const numDays = 30
 
-	series30d = make([]float64, numDays)
+	out := chat.CostSummary{Series30d: make([]float64, numDays)}
 
-	// last30d: sum of cost in [since, until) across live + archived sessions.
+	var hasUnpriced int
+
 	row := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(cost), 0.0), COALESCE(SUM(sub_cost), 0.0) FROM (`+costRowsSubquery+`)`,
+		`SELECT COALESCE(SUM(cost), 0.0), COALESCE(SUM(sub_cost), 0.0), COALESCE(MAX(has_unpriced), 0) FROM (`+costRowsSubquery+`)`,
 		since.Unix(), until.Unix(), since.Unix(), until.Unix(),
 	)
-	if err = row.Scan(&last30d, &subscriptionLast30d); err != nil {
-		return 0, 0, 0, nil, fmt.Errorf("chat: aggregate cost last30d: %w", err)
+	if err := row.Scan(&out.Last30d, &out.SubscriptionLast30d, &hasUnpriced); err != nil {
+		return chat.CostSummary{}, fmt.Errorf("chat: aggregate cost last30d: %w", err)
 	}
 
-	// prior30d: sum of cost in the equal-width window before since.
+	out.HasUnpriced = hasUnpriced != 0
+
 	priorStart := since.Add(-30 * 24 * time.Hour)
 
 	row = s.db.QueryRowContext(ctx,
 		`SELECT COALESCE(SUM(cost), 0.0) FROM (`+costRowsSubquery+`)`,
 		priorStart.Unix(), since.Unix(), priorStart.Unix(), since.Unix(),
 	)
-	if err = row.Scan(&prior30d); err != nil {
-		return 0, 0, 0, nil, fmt.Errorf("chat: aggregate cost prior30d: %w", err)
+	if err := row.Scan(&out.Prior30d); err != nil {
+		return chat.CostSummary{}, fmt.Errorf("chat: aggregate cost prior30d: %w", err)
 	}
 
-	// series30d: per-day sums bucketed by date(last_active, 'unixepoch').
-	// Returns only rows with data; the Go fill-loop zeroes the rest.
+	// Per-day sums bucketed by date(last_active, 'unixepoch'). Returns only
+	// rows with data; the series is pre-zeroed.
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT date(last_active, 'unixepoch') AS day, SUM(cost) AS day_cost FROM (`+costRowsSubquery+`) GROUP BY day ORDER BY day ASC`,
 		since.Unix(), until.Unix(), since.Unix(), until.Unix(),
 	)
 	if err != nil {
-		return 0, 0, 0, nil, fmt.Errorf("chat: aggregate cost series: %w", err)
+		return chat.CostSummary{}, fmt.Errorf("chat: aggregate cost series: %w", err)
 	}
 	defer rows.Close()
 
@@ -830,8 +832,8 @@ func (s *Store) AggregateCost(ctx context.Context, since, until time.Time) (last
 			dayCost float64
 		)
 
-		if err = rows.Scan(&dayStr, &dayCost); err != nil {
-			return 0, 0, 0, nil, fmt.Errorf("chat: aggregate cost series scan: %w", err)
+		if err := rows.Scan(&dayStr, &dayCost); err != nil {
+			return chat.CostSummary{}, fmt.Errorf("chat: aggregate cost series scan: %w", err)
 		}
 
 		// Parse the day string (SQLite date() returns "YYYY-MM-DD").
@@ -845,29 +847,36 @@ func (s *Store) AggregateCost(ctx context.Context, since, until time.Time) (last
 		idx := int(tDay.Sub(sinceDay).Hours() / 24)
 
 		if idx >= 0 && idx < numDays {
-			series30d[idx] += dayCost
+			out.Series30d[idx] += dayCost
 		}
 	}
 
-	if err = rows.Err(); err != nil {
-		return 0, 0, 0, nil, fmt.Errorf("chat: aggregate cost series rows: %w", err)
+	if err := rows.Err(); err != nil {
+		return chat.CostSummary{}, fmt.Errorf("chat: aggregate cost series rows: %w", err)
 	}
 
-	return last30d, prior30d, subscriptionLast30d, series30d, nil
+	return out, nil
 }
 
 // IncrementSessionCost atomically adds token deltas and cost to the session row
 // using a single UPDATE … RETURNING statement. Race-free: the DB performs the
 // arithmetic so concurrent increments cannot interleave. dSubscriptionCost
-// lands in both estimated_cost_usd and subscription_cost_usd. Returns
-// ErrSessionNotFound when no matching row exists.
+// lands in both estimated_cost_usd and subscription_cost_usd. unpriced sets
+// has_unpriced, which nothing here clears. Returns ErrSessionNotFound when no
+// matching row exists.
 func (s *Store) IncrementSessionCost(
 	ctx context.Context,
 	sessionID string,
 	dPrompt, dCompletion, dCacheRead, dCacheCreation int64,
 	dCost, dSubscriptionCost float64,
+	unpriced bool,
 	model string,
-) (newPrompt, newCompletion, newCacheRead, newCacheCreation int64, newCost, newSubscriptionCost float64, err error) {
+) (chat.SessionCost, error) {
+	var setUnpriced, hasUnpriced int
+	if unpriced {
+		setUnpriced = 1
+	}
+
 	row := s.db.QueryRowContext(ctx, `
 		UPDATE chat_sessions SET
 			prompt_tokens       = prompt_tokens       + ?,
@@ -876,20 +885,27 @@ func (s *Store) IncrementSessionCost(
 			cache_creation_tokens = cache_creation_tokens + ?,
 			estimated_cost_usd  = estimated_cost_usd  + ? + ?,
 			subscription_cost_usd = subscription_cost_usd + ?,
+			has_unpriced        = MAX(has_unpriced, ?),
 			model               = COALESCE(NULLIF(?, ''), model)
 		WHERE id = ?
 		RETURNING prompt_tokens, completion_tokens, cache_read_tokens,
-		          cache_creation_tokens, estimated_cost_usd, subscription_cost_usd`,
-		dPrompt, dCompletion, dCacheRead, dCacheCreation, dCost, dSubscriptionCost, dSubscriptionCost, model, sessionID,
+		          cache_creation_tokens, estimated_cost_usd, subscription_cost_usd, has_unpriced`,
+		dPrompt, dCompletion, dCacheRead, dCacheCreation, dCost, dSubscriptionCost, dSubscriptionCost,
+		setUnpriced, model, sessionID,
 	)
 
-	if err := row.Scan(&newPrompt, &newCompletion, &newCacheRead, &newCacheCreation, &newCost, &newSubscriptionCost); err != nil {
+	var out chat.SessionCost
+
+	if err := row.Scan(&out.PromptTokens, &out.CompletionTokens, &out.CacheReadTokens, &out.CacheCreationTokens,
+		&out.EstimatedCostUSD, &out.SubscriptionCostUSD, &hasUnpriced); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return 0, 0, 0, 0, 0, 0, chat.ErrSessionNotFound
+			return chat.SessionCost{}, chat.ErrSessionNotFound
 		}
 
-		return 0, 0, 0, 0, 0, 0, fmt.Errorf("chat: increment session cost: %w", err)
+		return chat.SessionCost{}, fmt.Errorf("chat: increment session cost: %w", err)
 	}
 
-	return newPrompt, newCompletion, newCacheRead, newCacheCreation, newCost, newSubscriptionCost, nil
+	out.HasUnpriced = hasUnpriced != 0
+
+	return out, nil
 }

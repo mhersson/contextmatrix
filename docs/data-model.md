@@ -376,6 +376,7 @@ type Card struct {
     UsageBreakdown          []UsageBucket     `yaml:"usage_breakdown,omitempty"       json:"usage_breakdown,omitempty"`
     SubtaskCostUSD          float64           `yaml:"-"                               json:"subtask_cost_usd,omitempty"`
     SubtaskCostHasEstimates bool              `yaml:"-"                               json:"subtask_cost_has_estimates,omitempty"`
+    SubtaskCostHasUnpriced  bool              `yaml:"-"                               json:"subtask_cost_has_unpriced,omitempty"`
     SubtaskUsage            []SubtaskUsage    `yaml:"-"                               json:"subtask_usage,omitempty"`
     ParkResetsAt            *time.Time        `yaml:"-"                               json:"park_resets_at,omitempty"`
     InPlaybooks             []string          `yaml:"-"                             json:"in_playbooks,omitempty"`
@@ -462,18 +463,39 @@ merging every `report_usage` call for that tuple. It attributes cost after relea
 (when `assigned_agent` is cleared) and across several agents or models on
 one card. Empty-agent buckets roll up to the dashboard's `unassigned` label.
 
-- `cost_source` is `actual` when the cost came from the provider
-  (`actual_cost_usd` on `report_usage`) or `estimated` when priced from the
-  rate table. Actual is authoritative: `RecalculateCosts` re-prices only
+- `cost_source` is `actual` when the cost was reported (`actual_cost_usd` on
+  `report_usage`: the gateway's cost, or Claude Code's figure on a
+  subscription report), `estimated` when priced from a known price (a
+  published price of 0 prices at `$0`), and `none` when nothing priced it.
+  Actual is authoritative: `RecalculateCosts` re-prices only metered
   `estimated` buckets, and a bucket that ever received an actual cost stays
   `actual`.
 - `cost_basis` is `subscription` for usage served by a flat-rate Claude Code
-  subscription and empty for metered usage. A subscription bucket is always
-  `estimated`, priced from the rate table (see
-  [Claude Code cost](remote-execution.md#cost)), and is not billed spend: MCP
-  rejects an `actual_cost_usd` with it and the service ignores one. It counts
-  on `contextmatrix_llm_subscription_cost_usd_total`, never on
+  subscription, `unpriced` for metered usage with neither a gateway cost nor
+  a known price, and empty for priced metered usage. CM sets `unpriced`
+  itself; `report_usage` refuses it as input.
+- `report_usage` never prices a subscription report from a rate table. Its
+  bucket holds Claude Code's own figure (`cost_source: actual`), API-equivalent, not billed (see
+  [Claude Code cost](remote-execution.md#cost)). A report without a figure
+  adds its tokens at `$0` and opens its bucket with `cost_source: none`; an
+  existing bucket keeps its source. `RecalculateCosts` leaves subscription
+  buckets as stored, whatever their `cost_source`. Subscription cost counts on
+  `contextmatrix_llm_subscription_cost_usd_total`, never on
   `contextmatrix_llm_cost_usd_total`.
+- An `unpriced` bucket holds its tokens at `$0` with `cost_source: none`, so
+  the card's cost total leaves that usage out; the
+  [dashboard](api-reference.md#get-apiprojectsprojectdashboard)'s unpriced
+  flags and a parent's `subtask_cost_has_unpriced` say so. It
+  adds nothing to `contextmatrix_llm_cost_usd_total`, and each report with
+  tokens that names a model counts on
+  `contextmatrix_report_usage_unknown_model_total`. Priced and unpriced usage
+  of one model are two buckets. Once the model has a price,
+  `RecalculateCosts` prices the bucket and moves it into the metered bucket of
+  the same agent, model and role (the sticky source rules apply), or turns it
+  into one with `cost_source: estimated`; it drops an `unpriced` bucket with
+  no tokens, which a shared-board merge can leave behind.
+- A report with four zero token counts and no positive cost opens no bucket;
+  it still adds to a matching bucket that exists.
 - Token counts are caller-reported in every mode; CM never measures tokens.
   `counts_source` is `collector` when the counts came from a backend reading
   the gateway's measured usage (`source: "collector"`, which
@@ -497,8 +519,8 @@ one card. Empty-agent buckets roll up to the dashboard's `unassigned` label.
   call, sorted; `main` and unknown words are not recorded. On a shared board,
   a pre-role server merges buckets on `(agent, model)` and drops `role` and
   `steps` when it writes, and a server older than `cost_basis` drops that
-  field, turning subscription buckets into metered ones, so upgrade every
-  instance that writes the board together.
+  field, turning subscription and unpriced buckets into metered ones, so
+  upgrade every instance that writes the board together.
 - The cumulative `TokenUsage` stays equal to the bucket sum: each report
   increments both. Cards with no buckets fall back to `assigned_agent` for
   their rollup.
@@ -598,8 +620,8 @@ entries winning per tier. `json:"-"`: no REST path writes it; hand-edit
 `last_heartbeat`, `claimed_via`, `claimed_at`, `claim_epoch`, `activity_log`,
 `worker_status`, `review_attempts`, `token_usage`,
 `usage_breakdown`, `dependencies_met`, `blocked_by`, `subtask_cost_usd`,
-`subtask_cost_has_estimates`, `subtask_usage`, `in_playbooks`, `playbook_lock`,
-`sentinel`.
+`subtask_cost_has_estimates`, `subtask_cost_has_unpriced`, `subtask_usage`,
+`in_playbooks`, `playbook_lock`, `sentinel`.
 
 `branch_name` is predicted by CM at create as `<lowercase-id>/<title-slug>`
 (a Jira import keeps its key uppercase: `<lowercase-id>/<KEY>-<slug of the rest of the title>`)
@@ -610,10 +632,10 @@ parent's branch and carry no `branch_name`; `report_push` on a subtask never
 adds one (see [`create_pr` semantics](#create_pr-semantics)).
 
 `dependencies_met`, `blocked_by`, `subtask_cost_usd`,
-`subtask_cost_has_estimates`, `in_playbooks`, `playbook_lock` and `sentinel` are
-computed on read and never written to frontmatter. `blocked_by` is the subset of
-`depends_on` that is not `done`, in `depends_on` order; absent when every
-dependency is met.
+`subtask_cost_has_estimates`, `subtask_cost_has_unpriced`, `in_playbooks`,
+`playbook_lock` and `sentinel` are computed on read and never written to
+frontmatter. `blocked_by` is the subset of `depends_on` that is not `done`, in
+`depends_on` order; absent when every dependency is met.
 
 `sentinel` is `{action, label, working}`: the mark of a card Sentinel touched,
 from the card's latest heal. `action` is `healing` (investigating, checking or
@@ -629,6 +651,9 @@ and get reads carry it; a failure reading it leaves the cards unmarked.
 `subtask_cost_usd` sums the `estimated_cost_usd` of direct subtasks
 (single-card GET only; omitted when zero) and `subtask_cost_has_estimates`
 reports whether any of those costs include rate-table-estimated buckets.
+`subtask_cost_has_unpriced` reports whether any direct subtask holds an
+`unpriced` bucket with tokens: usage with no price, which `subtask_cost_usd`
+leaves out. Both flags are omitted when false.
 `in_playbooks` lists the playbooks holding a card entry for the card (GET and
 list); omitted when empty and best-effort, so a playbook-store failure leaves
 it empty rather than failing the read.
@@ -1329,6 +1354,7 @@ and a unique index on `(session_id, seq)`.
 | `llm_channel`               | TEXT    | `endpoint` | The LLM channel mode the session starts in, `endpoint` or `claude_code`: the current mode at creation and at every cold open, kept until the session goes cold. |
 | `waiting_kind`              | TEXT    | `''`    | A blueprint's open prompt kind while the architect waits on the operator (`other` without one); empty otherwise. |
 | `waiting_since`             | INTEGER | NULL    | Unix epoch when that wait began; NULL while `waiting_kind` is empty. |
+| `has_unpriced`              | INTEGER | `0`     | `1` once a metered usage frame with tokens had no gateway cost and no price: the session's cost (`estimated_cost_usd`, `spent_usd` for a blueprint) leaves that usage out. Never cleared. |
 
 A partial unique index on `(origin_chat, origin_seq) WHERE origin_chat != ''`
 allows one blueprint per hand-off; deleting the blueprint frees the hand-off.
@@ -1351,6 +1377,7 @@ blueprint's `spent_usd` (0 until recorded). Rows are retained indefinitely; ther
 | `cache_creation_tokens` | INTEGER | `0`     | Cumulative cache-creation tokens.          |
 | `estimated_cost_usd`    | REAL    | `0`     | The session's cost at delete time (a blueprint's `spent_usd`, else the estimate); rows archived earlier keep the estimate. |
 | `subscription_cost_usd` | REAL    | `0`     | The part of `estimated_cost_usd` that is an API-equivalent subscription estimate, capped at the session's cost at delete time. |
+| `has_unpriced`          | INTEGER | `0`     | The session's `has_unpriced` at delete time. |
 | `deleted_at`            | INTEGER | -       | Unix epoch of deletion.                    |
 
 `estimated_cost_usd` is a SQLite `REAL` (IEEE 754 double); rounding drift

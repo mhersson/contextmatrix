@@ -324,19 +324,28 @@ Workers call `report_usage` with prompt, completion and cache tokens, the
 model, an optional provider-reported cost, and a `source`. The agent backend
 is the only collector: its calls carry measured counts. Skills and interactive
 callers report estimates and omit `source`. Rates come from `token_costs` or the
-endpoint catalog. Where it shows:
+endpoint catalog; metered usage with neither a provider-reported cost nor a
+known price is stored unpriced (`cost_basis: unpriced`) at `$0`, outside
+the card's cost total. Where it shows:
 
 - Card **Info** tab, "Models used": a total that includes subtasks, a cost
   bar and legend split by role, this card's models grouped under each role,
-  and one block per subtask, with a marker when any bucket is estimated.
-- Dashboard: "Cost by model" and "Top cards" over 30 days.
+  and one block per subtask, with `*` on amounts that include costs estimated
+  from a known price. Unpriced usage reads "no price" in place of an
+  amount, and a note under the total says that some usage is left out of the
+  total and of any cost cap.
+- Dashboard: "Cost by model" and "Top cards" over 30 days. An amount that
+  leaves unpriced usage out carries `+`; one at $0 with unpriced usage reads
+  "no price".
 - `recalculate_costs` (MCP) or `POST .../recalculate-costs` re-prices
-  estimated buckets after a rate change; actual costs are never touched.
+  estimated buckets after a rate change and prices unpriced usage once its
+  model has a price; actual costs are never re-priced and subscription
+  buckets are never modified.
 
-A Claude Code run reports with `cost_basis: subscription`. Its cost is an
-API-equivalent estimate priced from the rate table (see
-[Claude Code cost](remote-execution.md#cost)), kept in buckets of its own and
-never billed spend; the UI marks it `≈` wherever it shows (see
+A Claude Code run reports with `cost_basis: subscription`. Its reported cost
+is Claude Code's own figure, API-equivalent and not billed; CM never prices
+the report from a rate table (see [Claude Code cost](remote-execution.md#cost)); it is kept in
+buckets of its own and the UI marks it `≈` wherever it shows (see
 [web UI](web-ui.md#board-view)). No card budget is enforced on it: a Claude
 Code run has no per-card cost ceiling.
 

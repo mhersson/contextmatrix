@@ -149,6 +149,7 @@ export function AllProjectsDashboard({ onNewProject }: AllProjectsDashboardProps
           costPrior30dUsd={aggregated.total_cost_usd_prior_30d ?? 0}
           costSeries30d={aggregated.cost_series_30d}
           costHasEstimates={aggregated.total_cost_has_estimates_last_30d}
+          costHasUnpriced={aggregated.total_cost_has_unpriced_last_30d}
           costSubscriptionUsd={subscriptionCost30d(aggregated.card_costs_30d ?? [])}
           stateCountsParents={aggregated.state_counts_parents}
           doneTodayParents={aggregated.cards_completed_today_parents}
@@ -156,6 +157,7 @@ export function AllProjectsDashboard({ onNewProject }: AllProjectsDashboardProps
           chatCostPrior30dUsd={aggregated.chat_cost_usd_prior_30d ?? 0}
           chatCostSeries30d={aggregated.chat_cost_series_30d}
           chatCostSubscriptionUsd={aggregated.chat_subscription_cost_usd}
+          chatCostHasUnpriced={aggregated.chat_cost_has_unpriced_last_30d}
         />
         <div className="apd-deck">
           <ProjectsTable projects={projects} summaries={summaries} boardsRepos={appConfig?.boards_repos ?? []} />

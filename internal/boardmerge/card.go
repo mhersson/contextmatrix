@@ -225,7 +225,7 @@ func mergeCards(base, ours, theirs *board.Card, project string, c Context) (*boa
 
 	// Computed on read, never persisted: recomputed by whoever loads the card.
 	out.DependenciesMet, out.BlockedBy, out.InPlaybooks = nil, nil, nil
-	out.SubtaskCostUSD, out.SubtaskCostHasEstimates, out.SubtaskUsage = 0, false, nil
+	out.SubtaskCostUSD, out.SubtaskCostHasEstimates, out.SubtaskCostHasUnpriced, out.SubtaskUsage = 0, false, false, nil
 
 	body, bodyRes, bodyAudit := mergeBody(base, ours, theirs, path, oursLater, c)
 	out.Body = body
@@ -523,7 +523,7 @@ func mergeBuckets(b, o, t []board.UsageBucket) []board.UsageBucket {
 // cost measured by the provider and counts read by the collector stay that way
 // however the other side labelled its own delta.
 func copyBucketExtras(dst *board.UsageBucket, ours, theirs board.UsageBucket) {
-	dst.CostSource = stickiest(ours.CostSource, theirs.CostSource, "actual")
+	dst.CostSource = stickiest(ours.CostSource, theirs.CostSource, board.CostSourceActual)
 	dst.CountsSource = stickiest(ours.CountsSource, theirs.CountsSource, "collector")
 }
 

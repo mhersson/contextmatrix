@@ -928,6 +928,18 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* "no price" stands in for an amount; never a warning tone, the usage still ran. */
+.bf-usage-noprice {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-style: italic;
+  color: var(--blueprint-quiet-strong);
+}
+.bf-usage-note {
+  font-size: 11.5px;
+  color: var(--blueprint-quiet-strong);
+  margin: 2px 0 4px;
+}
 
 /* Chip color variants - bg/fg derived from the mock palette. All built on
    `.chip-pill` for shape/typography. */
@@ -1999,6 +2011,10 @@ textarea {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
+}
+/* "no price" stays at the header's cost size, never louder than an amount. */
+.chat-pane-cost .bf-usage-noprice {
+  font-size: inherit;
 }
 /* A cost labelled with its subscription share can be wide: it yields with an
    ellipsis, and the title keeps a share of the header. */
@@ -3747,7 +3763,7 @@ textarea {
   width: 26%;
 }
 .apd-projects-table th:nth-child(4) {
-  width: 62px;
+  width: 96px;
 }
 .apd-projects-table th {
   text-align: left;
@@ -3830,7 +3846,7 @@ textarea {
 
 .apd-cost-row {
   display: grid;
-  grid-template-columns: minmax(0, 140px) 1fr 64px 36px;
+  grid-template-columns: minmax(0, 140px) 1fr 72px 36px;
   gap: 10px;
   align-items: center;
   padding: 7px 0;
@@ -10361,6 +10377,23 @@ button.bp-rv-head {
 .snt-park {
   font-size: 12px;
   color: var(--wait-yellow);
+}
+/* The cost cap could not count usage with no price: a quiet note, never a warning
+   or wait tone, in the sans font even under a mono cell, wrapping in a one-line cell. */
+.snt-cap-note {
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: normal;
+  color: var(--blueprint-quiet-strong);
+}
+/* In the Sentinel popover the note belongs to the daily line above it. */
+.llm-pop > .snt-cap-note {
+  margin-top: -4px;
+}
+.snt-clip {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .snt-evidence {
   margin-top: 6px;

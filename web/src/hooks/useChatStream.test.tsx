@@ -399,6 +399,32 @@ describe('useChatStream', () => {
     await waitFor(() => expect(result.current.sessionUpdate?.subscription_cost_usd).toBe(0.6));
   });
 
+  it('carries has_unpriced from session_updated events and keeps it across later updates', async () => {
+    const { result } = renderHook(() => useChatStream('S1'));
+    await waitFor(() => expect(result.current.connected).toBe(true));
+    const es = instances[0] as unknown as MockES;
+
+    act(() => es.emit('session_updated', { estimated_cost_usd: 0.2 }));
+    await waitFor(() => expect(result.current.sessionUpdate?.estimated_cost_usd).toBe(0.2));
+    expect(result.current.sessionUpdate?.has_unpriced).toBeUndefined();
+
+    act(() => es.emit('session_updated', { prompt_tokens: 10, has_unpriced: true }));
+    await waitFor(() => expect(result.current.sessionUpdate?.has_unpriced).toBe(true));
+
+    // The server omits the flag when false; a later update without it keeps it set.
+    act(() => es.emit('session_updated', { prompt_tokens: 20 }));
+    await waitFor(() => expect(result.current.sessionUpdate?.prompt_tokens).toBe(20));
+    expect(result.current.sessionUpdate?.has_unpriced).toBe(true);
+  });
+
+  it('ignores a has_unpriced that is not a boolean', async () => {
+    const { result } = renderHook(() => useChatStream('S1'));
+    await waitFor(() => expect(result.current.connected).toBe(true));
+    act(() => (instances[0] as unknown as MockES).emit('session_updated', { prompt_tokens: 5, has_unpriced: 'yes' }));
+    await waitFor(() => expect(result.current.sessionUpdate?.prompt_tokens).toBe(5));
+    expect(result.current.sessionUpdate?.has_unpriced).toBeUndefined();
+  });
+
   describe('usage limit', () => {
     const LIMIT = { window: 'five_hour', resets_at: '2026-11-12T13:00:00Z' };
     let seq = 0;

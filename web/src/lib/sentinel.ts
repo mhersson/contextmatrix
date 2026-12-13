@@ -47,6 +47,14 @@ export function spendLine(s: SentinelStatus): string {
   return `$${s.spent_today_usd.toFixed(2)} of $${s.daily_cap_usd.toFixed(2)} today`;
 }
 
+/** Said where Sentinel's cost cap could not count usage that had no price. */
+export const CAP_NOTE = 'cost cap not applied: no price';
+
+/** Endpoint channel: the note under today's spend when some of it had no price; null otherwise. */
+export function spendNote(s: SentinelStatus): string | null {
+  return s.unpriced_today ? CAP_NOTE : null;
+}
+
 /** Claude Code channel: one line per window against the headroom threshold. */
 export function windowLines(s: SentinelStatus): string[] {
   return (s.windows ?? []).map(
@@ -226,6 +234,11 @@ export function cardStatus(view: SentinelCardView): CardStatus {
 export function sentinelSpend(view: SentinelCardView): number {
   const sum = (rows: { spend_usd: number }[]) => rows.reduce((n, r) => n + r.spend_usd, 0);
   return sum(view.heals) + sum(view.analyses);
+}
+
+/** Whether sentinelSpend leaves out usage that had no price. */
+export function sentinelUnpriced(view: SentinelCardView): boolean {
+  return view.heals.some((h) => h.unpriced === true) || view.analyses.some((a) => a.unpriced === true);
 }
 
 const FRICTION_KINDS: SentinelFindingKind[] = ['guidance', 'code', 'ecosystem'];

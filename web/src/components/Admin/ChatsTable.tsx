@@ -1,6 +1,6 @@
 import type { ChatSession } from '../../types';
-import { sessionCostLabel, sessionCostUSD, sessionSubscriptionCostUSD } from '../../lib/sessions';
-import { SUBSCRIPTION_TOOLTIP } from '../../lib/subscription';
+import { sessionCostLabel, sessionCostTitle, sessionCostUSD, sessionNoPrice } from '../../lib/sessions';
+import { NoPrice } from '../NoPrice';
 
 interface ChatsTableProps {
   chats: ChatSession[];
@@ -15,11 +15,17 @@ function fmtCost(v?: number): string {
 }
 
 function SessionCostCell({ chat }: { chat: ChatSession }) {
+  if (sessionNoPrice(chat)) {
+    return (
+      <td className="px-4 py-2" title={sessionCostTitle(chat)}>
+        <NoPrice />
+      </td>
+    );
+  }
   const v = sessionCostUSD(chat);
   if (v == null || v <= 0) return <td className="px-4 py-2">{fmtCost(v)}</td>;
-  const subscription = sessionSubscriptionCostUSD(chat) > 0;
   return (
-    <td className="px-4 py-2" title={subscription ? SUBSCRIPTION_TOOLTIP : undefined}>
+    <td className="px-4 py-2" title={sessionCostTitle(chat)}>
       {sessionCostLabel(chat, fmtCost)}
     </td>
   );

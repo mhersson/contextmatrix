@@ -1,9 +1,8 @@
 import type { ReactNode } from 'react';
 import type { SentinelCardView } from '../../../../types';
-import { cardStatus, sentinelSpend } from '../../../../lib/sentinel';
-import { formatCost } from '../../../../lib/format';
+import { cardStatus, sentinelSpend, sentinelUnpriced } from '../../../../lib/sentinel';
 import { ShieldCheckIcon } from '../../../ShieldCheckIcon';
-import { Pill } from './SentinelParts';
+import { Pill, Spend } from './SentinelParts';
 
 function Stat({ label, mono, children }: { label: string; mono?: boolean; children: ReactNode }) {
   return (
@@ -26,7 +25,7 @@ export function SentinelSummary({ view, findings }: { view: SentinelCardView; fi
       </Stat>
       <Stat label="Attempts">{view.run ? `${view.run.attempts} of ${view.run.max_attempts}` : '-'}</Stat>
       <Stat label="Spend" mono>
-        {formatCost(sentinelSpend(view))}
+        <Spend usd={sentinelSpend(view)} unpriced={sentinelUnpriced(view)} />
       </Stat>
       <Stat label="Findings">{findings}</Stat>
     </div>

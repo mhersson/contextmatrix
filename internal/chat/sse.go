@@ -62,6 +62,7 @@ type SessionUpdate struct {
 	// IncrementSessionCost call. Zero means "no cost update in this event".
 	EstimatedCostUSD    float64 `json:"estimated_cost_usd,omitempty"`
 	SubscriptionCostUSD float64 `json:"subscription_cost_usd,omitempty"`
+	HasUnpriced         bool    `json:"has_unpriced,omitempty"`
 	PromptTokens        int64   `json:"prompt_tokens,omitempty"`
 	CompletionTokens    int64   `json:"completion_tokens,omitempty"`
 	CacheReadTokens     int64   `json:"cache_read_tokens,omitempty"`

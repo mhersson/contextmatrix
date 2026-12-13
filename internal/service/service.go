@@ -129,7 +129,7 @@ type CardService struct {
 	validateStalledCardFn func(cfg *board.ProjectConfig, card *board.Card) error
 
 	// chatCostSummarizer is optional. When non-nil, GetDashboard calls
-	// GetChatCostSummary and populates the three chat-cost fields on the
+	// GetChatCostSummary and populates the chat-cost fields on the
 	// DashboardData response. Wired via SetChatCostSummarizer after both the
 	// CardService and chat.Manager have been constructed.
 	//

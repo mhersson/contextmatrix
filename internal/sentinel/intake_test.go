@@ -28,6 +28,13 @@ func (f flatPricer) PriceTokens(string, int64, int64, int64, int64) (float64, bo
 	return float64(f), true
 }
 
+// noPrice knows no model's price.
+type noPrice struct{}
+
+func (noPrice) PriceTokens(string, int64, int64, int64, int64) (float64, bool) {
+	return 0, false
+}
+
 type intake struct {
 	ctl *sentinel.Controller
 	ops *opsqlite.Store
@@ -35,6 +42,12 @@ type intake struct {
 }
 
 func newIntake(t *testing.T) *intake {
+	t.Helper()
+
+	return newIntakePricedBy(t, flatPricer(0.02))
+}
+
+func newIntakePricedBy(t *testing.T, pricer sentinel.Pricer) *intake {
 	t.Helper()
 
 	ops, err := opsqlite.Open(filepath.Join(t.TempDir(), "ops.db"))
@@ -45,7 +58,7 @@ func newIntake(t *testing.T) *intake {
 	channel, err := llmchannel.New(context.Background(), llmchannel.Config{}, ops, bus)
 	require.NoError(t, err)
 
-	ctl := sentinel.New(sentinel.Config{Store: ops, Channel: channel, Bus: bus, Clock: clock.Fake(now), Pricer: flatPricer(0.02)})
+	ctl := sentinel.New(sentinel.Config{Store: ops, Channel: channel, Bus: bus, Clock: clock.Fake(now), Pricer: pricer})
 
 	return &intake{ctl: ctl, ops: ops, bus: bus}
 }
@@ -251,6 +264,47 @@ func TestRunKindStatusFailedWithoutUsageChargesCeiling(t *testing.T) {
 			assert.Nil(t, h.Investigation)
 			assert.Nil(t, h.Check)
 			assert.InDelta(t, tt.wantUSD, h.SpendUSD, 1e-9)
+		})
+	}
+}
+
+func TestRunKindStatusRecordsUsageWithoutAPriceAsUnpriced(t *testing.T) {
+	tokens := protocol.LogTokenUsage{InputTokens: 41210, OutputTokens: 2210}
+	gateway := tokens
+	gateway.CostUSD = 0.15
+	subscription := tokens
+	subscription.CostBasis = protocol.CostBasisSubscription
+
+	tests := []struct {
+		name         string
+		usage        []protocol.RunUsage
+		wantUSD      float64
+		wantUnpriced bool
+	}{
+		{"tokens without a cost or a price", []protocol.RunUsage{{Model: "vendor/unknown", LogTokenUsage: tokens}}, 0, true},
+		{"a gateway cost", []protocol.RunUsage{{Model: "vendor/unknown", LogTokenUsage: gateway}}, 0.15, false},
+		{"a subscription row without a figure", []protocol.RunUsage{{Model: "claude-sonnet-5-5", LogTokenUsage: subscription}}, 0, false},
+		{"no usage is charged its ceiling", nil, 2, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			in := newIntakePricedBy(t, noPrice{})
+			in.dispatch(t, state.StageInvestigate, protocol.RunKindInvestigate)
+
+			p := investigated()
+			p.Usage = tt.usage
+
+			require.NoError(t, in.ctl.RunKindStatus(ctx, p))
+
+			h := in.heal(t)
+			assert.InDelta(t, tt.wantUSD, h.SpendUSD, 1e-9)
+			assert.Equal(t, tt.wantUnpriced, h.Unpriced)
+
+			today, err := in.ops.UnpricedSince(ctx, "endpoint", now.Add(-time.Hour))
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantUnpriced, today)
 		})
 	}
 }

@@ -90,6 +90,10 @@ func TestRelaunchSavesRerunBeforeLaunching(t *testing.T) {
 	e, h, card, run := applyEnv(t, protocol.DiagnosisModel, nil)
 	card.TokenUsage = &board.TokenUsage{EstimatedCostUSD: 1.25}
 	card.SubtaskCostUSD = 0.5
+	card.UsageBreakdown = []board.UsageBucket{{Model: "vendor/unknown", CostBasis: board.CostBasisUnpriced, PromptTokens: 300}}
+	card.SubtaskUsage = []board.SubtaskUsage{{CardID: "ALPHA-002", Buckets: []board.UsageBucket{
+		{Model: "vendor/unknown", CostBasis: board.CostBasisUnpriced, CompletionTokens: 20},
+	}}}
 
 	var (
 		atLaunch        state.Heal
@@ -109,6 +113,7 @@ func TestRelaunchSavesRerunBeforeLaunching(t *testing.T) {
 	require.NotNil(t, atLaunch.RelaunchedAt)
 	assert.Equal(t, epoch, *atLaunch.RelaunchedAt)
 	assert.InDelta(t, 1.75, atLaunch.CostBaseUSD, 1e-9)
+	assert.Equal(t, int64(320), atLaunch.UnpricedBaseTokens)
 	assert.Equal(t, run.Attempts+1, attempts)
 	assert.Zero(t, atLaunchEntries, "the rerun's entry waits until the rerun is launched")
 

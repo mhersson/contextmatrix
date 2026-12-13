@@ -1,8 +1,8 @@
 import type { MouseEvent } from 'react';
 import type { AttentionItem, ChatSession } from '../../types';
-import { formatSessionCost, sessionProjects, sessionSubscriptionCostUSD, statusDotColor } from '../../lib/sessions';
-import { SUBSCRIPTION_TOOLTIP } from '../../lib/subscription';
+import { formatSessionCost, sessionCostTitle, sessionNoPrice, sessionProjects, statusDotColor } from '../../lib/sessions';
 import { formatExactTime, formatRelativeTime } from '../../lib/format';
+import { NoPrice } from '../NoPrice';
 import { PinIcon } from '../SessionIcons';
 import { WaitBadge } from '../WaitBadge';
 
@@ -76,8 +76,8 @@ export function SessionRow({ session: s, showMode, ticked, onToggle, onPin, onOp
       {showMode && (
         <td>{s.mode ? <span className={`ssn-tag${modeTone(s.mode)}`}>{s.mode}</span> : '-'}</td>
       )}
-      <td className="ssn-mono" title={sessionSubscriptionCostUSD(s) > 0 ? SUBSCRIPTION_TOOLTIP : undefined}>
-        {formatSessionCost(s)}
+      <td className="ssn-mono" title={sessionCostTitle(s)}>
+        {sessionNoPrice(s) ? <NoPrice /> : formatSessionCost(s)}
       </td>
       <td className="ssn-muted" title={formatExactTime(s.last_active)}>{formatRelativeTime(s.last_active)}</td>
     </tr>

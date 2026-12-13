@@ -322,7 +322,9 @@ type recalculateCostsResponse struct {
 	TotalCostRecalculated float64 `json:"total_cost_recalculated"`
 }
 
-// recalculateCosts handles POST /api/projects/{project}/recalculate-costs.
+// recalculateCosts handles POST /api/projects/{project}/recalculate-costs: it
+// re-prices metered estimates and prices unpriced usage whose model now has a
+// price; actual costs are never re-priced, subscription buckets never change.
 func (h *projectHandlers) recalculateCosts(w http.ResponseWriter, r *http.Request) {
 	if h.authEnabled {
 		if requireAdmin(w, r) == nil {

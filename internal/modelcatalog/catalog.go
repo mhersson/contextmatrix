@@ -288,7 +288,8 @@ type ModelPrice struct {
 
 // Rate returns the per-token price set for slug from the most recent raw
 // catalog (every served model, refreshing if stale). ok is false when the
-// slug is not served, or names two served models at once. Unlike
+// slug is not served, names two served models at once, or names a served
+// model without a published price; a model published at 0 is ok at 0. Unlike
 // Candidates, this is not filtered to
 // AA-rated/floor-clearing models, so picker-only and below-floor models are
 // still priced. slug may be the name the gateway echoed in a completion
@@ -305,7 +306,7 @@ func (b *Builder) Rate(ctx context.Context, slug string) (ModelPrice, bool) {
 	b.refreshIfStaleLocked(ctx)
 
 	e, found := b.entryFor(slug)
-	if !found {
+	if !found || !e.Priced {
 		return ModelPrice{}, false
 	}
 
@@ -900,7 +901,8 @@ type aaExclusion struct {
 // entry not tagged token_costs is the gateway's, so an untagged catalog (a
 // test fixture) still ranks correctly. applyAAListPrices then copies an AA
 // price onto the catalog entry, so Rate() and card costs follow the same
-// order. row is nil on the model_priors path.
+// order, except that a model the gateway published at 0 keeps its $0 card
+// price. row is nil on the model_priors path.
 func candidatePrice(e orEntry, row *aaModel) (prompt, completion float64, source priceSource) {
 	entryPriced := e.PromptPrice != 0 || e.CompletionPrice != 0
 

@@ -9,6 +9,7 @@ import type {
   SentinelStatus,
 } from '../types';
 import {
+  CAP_NOTE,
   cardStatus,
   chipText,
   findingLabel,
@@ -18,7 +19,9 @@ import {
   noteLabel,
   pillTone,
   sentinelSpend,
+  sentinelUnpriced,
   spendLine,
+  spendNote,
   splitFindings,
   verifyLines,
   stripText,
@@ -71,6 +74,14 @@ describe('stripTone', () => {
 describe('spendLine', () => {
   it('formats spend against the cap', () => {
     expect(spendLine(status({ spent_today_usd: 1.2, daily_cap_usd: 20 }))).toBe('$1.20 of $20.00 today');
+  });
+});
+
+describe('spendNote', () => {
+  it('notes the cap exactly when some of today\'s spend had no price', () => {
+    expect(spendNote(status({ unpriced_today: true }))).toBe(CAP_NOTE);
+    expect(spendNote(status({ unpriced_today: false }))).toBeNull();
+    expect(spendNote(status())).toBeNull();
   });
 });
 
@@ -328,6 +339,18 @@ describe('sentinelSpend', () => {
 
   it('is zero with nothing spent', () => {
     expect(sentinelSpend(view())).toBe(0);
+  });
+});
+
+describe('sentinelUnpriced', () => {
+  it('is true when any heal or analysis had usage with no price', () => {
+    expect(sentinelUnpriced(view({ heals: [heal(), heal({ id: 3, unpriced: true })] }))).toBe(true);
+    expect(sentinelUnpriced(view({ analyses: [{ ...analysis('analysed'), unpriced: true }] }))).toBe(true);
+  });
+
+  it('is false when none did', () => {
+    expect(sentinelUnpriced(view({ heals: [heal()], analyses: [analysis('analysed', 0.3)] }))).toBe(false);
+    expect(sentinelUnpriced(view())).toBe(false);
   });
 });
 

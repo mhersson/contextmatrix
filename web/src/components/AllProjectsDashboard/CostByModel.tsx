@@ -1,11 +1,21 @@
 import { useMemo } from 'react';
 import type { ModelCost } from '../../types';
 import { chipTint } from '../../lib/chip';
-import { SUBSCRIPTION_TOOLTIP } from '../../lib/subscription';
+import {
+  ESTIMATE_TOOLTIP,
+  NO_PRICE_TOOLTIP,
+  SUBSCRIPTION_TOOLTIP,
+  UNPRICED_MARK,
+  UNPRICED_TOOLTIP,
+} from '../../lib/subscription';
+import { NoPrice } from '../NoPrice';
 import { DeckPanel } from './DeckPanel';
+import { joinTitles } from './utils';
 
 const ATTRIBUTION_NOTE =
-  'Each card is attributed to its most-recently-used model. Cards that used multiple models show under the last one.';
+  'A card counts under every model it used, so one card can appear in several rows and the card counts can add up to more than the number of cards.';
+
+const MIN_BAR_PCT = 2;
 
 export function CostByModel({ modelCosts }: { modelCosts: ModelCost[] }) {
   const sorted = useMemo(
@@ -48,7 +58,12 @@ export function CostByModel({ modelCosts }: { modelCosts: ModelCost[] }) {
       ) : (
         <div className="apd-panel-body" style={{ padding: '0 14px 10px' }}>
           {sorted.map((mc) => {
-            const pct = max > 0 ? Math.max(2, (mc.estimated_cost_usd / max) * 100) : 0;
+            const noPrice = Boolean(mc.has_unpriced) && mc.estimated_cost_usd === 0;
+            const pct = noPrice
+              ? MIN_BAR_PCT
+              : max > 0
+                ? Math.max(MIN_BAR_PCT, (mc.estimated_cost_usd / max) * 100)
+                : 0;
             return (
               <div
                 key={mc.model}
@@ -79,17 +94,26 @@ export function CostByModel({ modelCosts }: { modelCosts: ModelCost[] }) {
                     color: 'var(--yellow)',
                     fontVariantNumeric: 'tabular-nums',
                     letterSpacing: '-0.01em',
+                    whiteSpace: 'nowrap',
                   }}
                   title={
-                    mc.subscription
-                      ? SUBSCRIPTION_TOOLTIP
-                      : mc.has_estimates
-                        ? 'includes costs estimated from the rate table'
-                        : undefined
+                    noPrice
+                      ? NO_PRICE_TOOLTIP
+                      : joinTitles(
+                          mc.subscription ? SUBSCRIPTION_TOOLTIP : mc.has_estimates && ESTIMATE_TOOLTIP,
+                          mc.has_unpriced && UNPRICED_TOOLTIP,
+                        )
                   }
                 >
-                  ${mc.estimated_cost_usd.toFixed(2)}
-                  {mc.subscription ? '≈' : mc.has_estimates ? '*' : ''}
+                  {noPrice ? (
+                    <NoPrice />
+                  ) : (
+                    <>
+                      ${mc.estimated_cost_usd.toFixed(2)}
+                      {mc.subscription ? '≈' : mc.has_estimates ? '*' : ''}
+                      {mc.has_unpriced ? UNPRICED_MARK : ''}
+                    </>
+                  )}
                 </span>
                 <span
                   style={{

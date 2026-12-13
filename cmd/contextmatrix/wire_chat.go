@@ -203,7 +203,7 @@ func wireChat(
 
 	// Wire the chat cost summarizer so GetDashboard can populate the
 	// "Chat cost · 30d" tile. Done after both chatMgr and svc are constructed.
-	svc.SetChatCostSummarizer(chatMgr)
+	svc.SetChatCostSummarizer(chatCostSummarizer{mgr: chatMgr})
 
 	// Resume worker-log consumers for sessions that survived a CM restart.
 	// Without this, active/warm-idle sessions stay marked alive in the DB
@@ -272,12 +272,13 @@ type rateResolver interface {
 }
 
 // architectPriceFor builds chat.Config.ArchitectPrice over the card service's
-// resolved rates. An unpriceable rate reports no price: sent as zero, a
-// capped blueprint would run under a cap that can never bind.
+// resolved rates. A model without a known price reports no price: sent as
+// zero, a capped blueprint would run under a cap that can never bind. A free
+// model is priced at zero.
 func architectPriceFor(rates rateResolver) func(model string) (protocol.ModelPrice, bool) {
 	return func(model string) (protocol.ModelPrice, bool) {
 		rate, ok := rates.ResolvedRate(model)
-		if !ok || !priceable(rate) {
+		if !ok {
 			return protocol.ModelPrice{}, false
 		}
 
@@ -293,12 +294,6 @@ func modelPricedFor(price func(model string) (protocol.ModelPrice, bool)) func(m
 
 		return ok
 	}
-}
-
-// priceable reports whether a rate prices prompt or completion tokens; a
-// catalog entry without pricing resolves to an all-zero rate.
-func priceable(rate service.ModelRate) bool {
-	return rate.Prompt > 0 || rate.Completion > 0
 }
 
 // modelPriceFromRate converts a rate in USD per token to the wire's USD per
@@ -322,4 +317,14 @@ func architectResearch(entry *config.ArchitectBackendConfig) *protocol.ResearchS
 	}
 
 	return &protocol.ResearchStart{Provider: entry.ResearchProviderName(), APIKey: entry.ResearchAPIKey}
+}
+
+// chatCostSummarizer hands the chat manager's cost summary to the dashboard,
+// which does not import the chat package.
+type chatCostSummarizer struct{ mgr *chat.Manager }
+
+func (c chatCostSummarizer) GetChatCostSummary(ctx context.Context) (service.ChatCostSummary, error) {
+	s, err := c.mgr.GetChatCostSummary(ctx)
+
+	return service.ChatCostSummary(s), err
 }

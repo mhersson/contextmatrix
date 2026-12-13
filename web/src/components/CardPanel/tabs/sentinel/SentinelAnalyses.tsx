@@ -1,6 +1,7 @@
 import type { SentinelAnalysisView } from '../../../../types';
-import { formatAge, formatCost, formatExactTime } from '../../../../lib/format';
-import { Empty, Pill, Table } from './SentinelParts';
+import { formatAge, formatExactTime } from '../../../../lib/format';
+import { CapNote } from '../../../CapNote';
+import { Empty, Pill, Spend, Table } from './SentinelParts';
 
 // The column names the analysis, so its stages read as bare results.
 const RESULTS: Record<string, string> = {
@@ -34,9 +35,12 @@ export function SentinelAnalyses({ analyses }: { analyses: SentinelAnalysisView[
               <Pill state={a.stage}>{RESULTS[a.stage]}</Pill>
             </td>
             <td className="snt-muted" title={a.reason || undefined}>
-              {a.reason}
+              <div className="snt-clip">{a.reason}</div>
+              {a.unpriced && <CapNote />}
             </td>
-            <td className="snt-num snt-right">{formatCost(a.spend_usd)}</td>
+            <td className="snt-num snt-right">
+              <Spend usd={a.spend_usd} unpriced={a.unpriced} />
+            </td>
           </tr>
         ))}
       </tbody>

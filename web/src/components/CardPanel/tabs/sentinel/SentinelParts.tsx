@@ -1,11 +1,29 @@
 import { useState, type ReactNode } from 'react';
 import { pillTone, stateWord } from '../../../../lib/sentinel';
+import { formatCost } from '../../../../lib/format';
+import { NO_PRICE_TOOLTIP, UNPRICED_MARK, UNPRICED_TOOLTIP } from '../../../../lib/subscription';
+import { NoPrice } from '../../../NoPrice';
 
 /** A state as a pill in its tone; the word defaults to the state's. */
 export function Pill({ state, children }: { state: string; children?: ReactNode }) {
   const tone = pillTone(state);
   return (
     <span className={`snt-pill${tone === 'neutral' ? '' : ` snt-pill--${tone}`}`}>{children ?? stateWord(state)}</span>
+  );
+}
+
+/** A spend: "no price" in place of a $0 that left usage with no price out, else the amount, marked + when it left some out. */
+export function Spend({ usd, unpriced }: { usd: number; unpriced?: boolean }) {
+  if (!unpriced) return <>{formatCost(usd)}</>;
+  if (usd === 0) {
+    return (
+      <span title={NO_PRICE_TOOLTIP}>
+        <NoPrice />
+      </span>
+    );
+  }
+  return (
+    <span title={UNPRICED_TOOLTIP}>{`${formatCost(usd)}${UNPRICED_MARK}`}</span>
   );
 }
 

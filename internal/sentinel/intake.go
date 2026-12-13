@@ -53,10 +53,10 @@ func (c *Controller) RunKindStatus(ctx context.Context, p protocol.StatusCallbac
 func runKindReport(p protocol.StatusCallbackPayload, pricer Pricer, at time.Time) (state.RunKindReport, error) {
 	r := state.RunKindReport{
 		Project: p.Project, CardID: p.CardID, Kind: p.Kind, RunID: p.RunID,
-		SpendUSD:      priceUsage(p.Usage, pricer),
 		ChargeCeiling: usesModel(p.Kind) && len(p.Usage) == 0,
 		At:            at,
 	}
+	r.SpendUSD, r.Unpriced = priceUsage(p.Usage, pricer)
 
 	result := kindResult(p)
 	if result == nil {

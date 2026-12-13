@@ -453,7 +453,8 @@ heartbeat timeout checker lives here rather than in `lock` because it
 coordinates store, git and events; it also reaps abandoned parents (see
 [data model](data-model.md)). `CardService` satisfies `chat.Pricer`
 (`PriceTokens`), so chat usage frames without a gateway-reported cost use the
-same cache-tier formula as card-scoped `report_usage`, and holds a
+same cache-tier formula as card-scoped `report_usage`; a metered frame with
+tokens it cannot price flags its session `has_unpriced`. It also holds a
 `chatCostSummarizer` (`SetChatCostSummarizer`) that `GetDashboard` calls to
 append server-wide chat-cost aggregates.
 
@@ -498,13 +499,16 @@ order matches seq order.
   (one `message.usage` block per assistant turn, not cumulative totals).
   `handleUsageEntry` takes the frame's gateway-reported `cost_usd` when it is
   above 0 and prices through `chat.Pricer` only otherwise; existing figures
-  are not recomputed. It persists via `Store.IncrementSessionCost`, a single
-  atomic `UPDATE ... RETURNING`. On success a `session_updated` event carries
-  the running totals (`prompt_tokens`, `completion_tokens`,
-  `cache_read_tokens`, `cache_creation_tokens`, `estimated_cost_usd`); on
-  persist error nothing is published. `GetChatCostSummary` aggregates a 30-day
-  UTC window and caches it for 30 seconds (`chatCostCacheTTL`) so the All
-  Projects view's per-project dashboard fan-out does not amplify SQL.
+  are not recomputed. A metered frame with tokens that neither prices sets
+  the session's sticky `has_unpriced`. It persists via
+  `Store.IncrementSessionCost`, a single atomic `UPDATE ... RETURNING`. On
+  success a `session_updated` event carries the running totals
+  (`prompt_tokens`, `completion_tokens`, `cache_read_tokens`,
+  `cache_creation_tokens`, `estimated_cost_usd`, `subscription_cost_usd`)
+  and `has_unpriced`; on persist error nothing is published.
+  `GetChatCostSummary` aggregates a 30-day UTC window and caches it for 30
+  seconds (`chatCostCacheTTL`) so the All Projects view's per-project
+  dashboard fan-out does not amplify SQL.
 - **Blueprint spend.** A blueprint's cost is the architect's
   `cost.spent_usd`, stored in `spent_usd`. The blueprint view proxy records it
   on every read, and an architect `idle` status frame makes CM re-read the
@@ -518,7 +522,8 @@ order matches seq order.
   drops the hub. Two event kinds: `message` (a
   transcript row) and `session_updated` (metadata: `context_tokens`,
   `rehydration_active`, model, `status` as a pointer so `omitempty` separates
-  "no change" from a transition, and the five cost fields).
+  "no change" from a transition, the token and cost totals, and
+  `has_unpriced`).
   `publishSessionUpdate` fans out in a goroutine so lock holders cannot
   deadlock. `status` is emitted by `OpenSession` (cold or warm-idle ->
   active), the `OnSubscribe` callback (warm-idle -> active), `MarkWarmIdle`
@@ -529,7 +534,9 @@ order matches seq order.
   cache. `DeleteSession` archives cost columns to `chat_cost_archive` before
   the hard delete, and `AggregateCost` unions both tables. Both use one cost
   per session: a chat's cost (gateway-reported per frame, else the rate-table
-  estimate), a blueprint's recorded `spent_usd` (0 until recorded).
+  estimate), a blueprint's recorded `spent_usd` (0 until recorded). The
+  archive keeps `has_unpriced`, and the summary reports whether any session
+  in the 30-day window has it.
 - **IdleReaper.** Periodically ends `warm-idle` chat sessions older than the idle
   TTL (blueprints are exempt) and sweeps sessions stuck in rehydration past the
   rehydration timeout.
@@ -599,10 +606,12 @@ metrics; unmatched routes collapse to `path="unmatched"`, and SSE endpoints
 are excluded from the latency histogram. Alert-worthy counters:
 `contextmatrix_rollback_failures_total`,
 `contextmatrix_parent_autotransition_errors_total`,
-`contextmatrix_report_usage_unknown_model_total` (labeled by model; a
-`report_usage` for a model absent from the rate table),
-`contextmatrix_chat_usage_unknown_model_total` (frames priced from the rate
-table only), and
+`contextmatrix_report_usage_unknown_model_total` (labeled by model; metered
+`report_usage` tokens with no gateway cost and no known price, stored
+unpriced),
+`contextmatrix_chat_usage_unknown_model_total` (labeled by model; chat usage
+frames with no gateway cost and no price, a metered one flagging its session
+`has_unpriced`), and
 `contextmatrix_chat_cost_summary_errors_total`.
 
 ## Git repository scope

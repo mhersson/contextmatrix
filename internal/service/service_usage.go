@@ -127,10 +127,11 @@ type ReportUsageInput struct {
 	CompletionTokens    int64
 	CacheReadTokens     int64
 	CacheCreationTokens int64
-	// ActualCostUSD is the authoritative provider-reported cost for this delta.
-	// When set it bypasses the rate-table estimate for this call. The bucket
-	// records cost_source "actual"; EstimatedCostUSD is incremented by this
-	// value rather than the rate-table result.
+	// ActualCostUSD is the provider-reported cost for this delta, or Claude
+	// Code's API-equivalent figure on a subscription report. When set it
+	// bypasses the rate-table estimate for this call. The bucket records
+	// cost_source "actual"; EstimatedCostUSD is incremented by this value
+	// rather than the rate-table result.
 	ActualCostUSD *float64
 	// Source is who produced the token counts: "" or "self" (agent-estimated,
 	// the default) or "collector" (measured from real usage frames). Sets
@@ -146,9 +147,8 @@ type ReportUsageInput struct {
 	Step       string
 	DurationMS int64
 	// CostBasis is "" (metered) or protocol.CostBasisSubscription. A
-	// subscription report never carries an actual cost: it is always an
-	// API-equivalent estimate priced from the rate table and lands in its own
-	// bucket.
+	// subscription report is never priced from a rate table: it carries
+	// Claude Code's figure or counts at $0, and lands in its own bucket.
 	CostBasis string
 }
 
@@ -168,7 +168,7 @@ type ProjectUsage struct {
 // RecalculateCostsResult summarises the outcome of a cost recalculation pass.
 //
 // TotalCostRecalculated accumulates each updated card's full new cost: for
-// breakdown cards that is the complete bucket sum (including untouched actual
+// breakdown cards that is the complete bucket sum (including actual
 // buckets), not the re-pricing delta - consistent with the legacy whole-card
 // semantics. Cards that were not written contribute nothing.
 type RecalculateCostsResult struct {
@@ -178,10 +178,10 @@ type RecalculateCostsResult struct {
 
 // ReportUsage increments token usage counters on a card and recalculates cost.
 //
-// Zero-token calls (PromptTokens=0 and CompletionTokens=0) are intentionally
-// written and emit an event. This makes a heartbeat+report_usage pair at idle
-// a useful health signal even when no new tokens are consumed - removing this
-// write would silently drop that observability.
+// Zero-token calls are intentionally written and emit an event, but open no
+// usage bucket. This makes a heartbeat+report_usage pair at idle a useful
+// health signal even when no new tokens are consumed - removing this write
+// would silently drop that observability.
 //
 // Multiple calls with different model names cause the stored TokenUsage.Model
 // to be overwritten with the most recently reported model. Cost arithmetic is
@@ -192,9 +192,7 @@ type RecalculateCostsResult struct {
 func (s *CardService) ReportUsage(ctx context.Context, project, id string, input ReportUsageInput) (*board.Card, error) {
 	id = strings.ToUpper(id)
 
-	if input.CostBasis == protocol.CostBasisSubscription {
-		input.ActualCostUSD = nil
-	}
+	subscription := input.CostBasis == protocol.CostBasisSubscription
 
 	// Resolve the model rate BEFORE taking writeMu: the catalog fallback can
 	// block on network I/O (stale-cache refresh), and holding the global card
@@ -206,7 +204,7 @@ func (s *CardService) ReportUsage(ctx context.Context, project, id string, input
 		rateOK bool
 	)
 
-	if input.ActualCostUSD == nil && input.Model != "" {
+	if !subscription && input.ActualCostUSD == nil && input.Model != "" {
 		rate, rateOK = s.rateFor(input.Model)
 	}
 
@@ -267,7 +265,7 @@ func (s *CardService) ReportUsage(ctx context.Context, project, id string, input
 			CacheReadTokens:     card.TokenUsage.CacheReadTokens,
 			CacheCreationTokens: card.TokenUsage.CacheCreationTokens,
 			CostUSD:             card.TokenUsage.EstimatedCostUSD,
-			CostSource:          "estimated",
+			CostSource:          board.CostSourceEstimated,
 		})
 	}
 
@@ -281,34 +279,38 @@ func (s *CardService) ReportUsage(ctx context.Context, project, id string, input
 	card.TokenUsage.CacheReadTokens += input.CacheReadTokens
 	card.TokenUsage.CacheCreationTokens += input.CacheCreationTokens
 
-	// Calculate cost delta for this report and add to running total.
-	// When ActualCostUSD is set it takes precedence over the rate-table estimate.
-	// Warn when a model name is provided, no actual cost is given, and the model
-	// is not in the rate table.
+	// A reported cost (a gateway's, or Claude Code's figure on a subscription
+	// report) wins; else metered usage is priced from a known rate; else it
+	// is recorded under the unpriced basis at $0.
 	var deltaCost float64
 
-	costSource := "estimated"
+	costSource := board.CostSourceEstimated
+	basis := input.CostBasis
 
-	if input.ActualCostUSD != nil {
+	switch {
+	case input.ActualCostUSD != nil:
 		deltaCost = *input.ActualCostUSD
-		costSource = "actual"
-	} else if input.Model != "" {
-		if rateOK {
-			deltaCost = PriceTokens(rate, input.PromptTokens, input.CacheReadTokens, input.CacheCreationTokens, input.CompletionTokens)
-		} else {
-			ctxlog.Logger(ctx).Warn("unknown model in cost map, cost not calculated",
+		costSource = board.CostSourceActual
+	case subscription:
+		costSource = board.CostSourceNone
+	case rateOK:
+		deltaCost = PriceTokens(rate, input.PromptTokens, input.CacheReadTokens, input.CacheCreationTokens, input.CompletionTokens)
+	default:
+		basis = board.CostBasisUnpriced
+		costSource = board.CostSourceNone
+
+		if input.Model != "" && reportHasTokens(input) {
+			ctxlog.Logger(ctx).Warn("no gateway cost and no known price, cost not calculated",
 				"model", input.Model,
 				"card_id", id,
 			)
-			// Bump the observability counter so ops can alert on unknown models
-			// via Prometheus (e.g. contextmatrix_report_usage_unknown_model_total).
 			metrics.ReportUsageUnknownModelTotal.WithLabelValues(input.Model).Inc()
 		}
 	}
 
 	card.TokenUsage.EstimatedCostUSD += deltaCost
 
-	upsertUsageBucket(card, input, deltaCost, costSource)
+	upsertUsageBucket(card, input, basis, deltaCost, costSource)
 
 	card.Updated = s.clk.Now()
 
@@ -404,14 +406,20 @@ func (s *CardService) AggregateUsage(ctx context.Context, project string) (*Proj
 
 // RecalculateCosts recomputes estimated costs for cards.
 //
-// Cards with UsageBreakdown: every bucket with CostSource "estimated" is
-// re-priced from the current rate table - including buckets that already have
-// a non-zero cost (stale prices are corrected). Actual-cost buckets are never
-// modified; that is what the cost_source flag exists for. The model fallback
-// chain per bucket is bucket model → card's stored model → defaultModel; a
-// bucket whose model resolves to no rate is left unchanged. EstimatedCostUSD
-// is set to the bucket sum. The card is written only when at least one bucket
-// price actually changed.
+// Cards with UsageBreakdown, each bucket priced through the model fallback
+// chain bucket model → card's stored model → defaultModel:
+//   - Subscription buckets are left as stored, whatever their cost_source.
+//   - An unpriced bucket whose model now has a price is priced and moves into
+//     the metered bucket of the same agent, model and role, which keeps its
+//     sticky cost_source; with no such bucket it becomes one, cost_source
+//     "estimated". It stays while its model has no price; one with no tokens
+//     is dropped.
+//   - Every metered "estimated" bucket is re-priced from its tokens (stale
+//     prices are corrected); one whose model has no rate is left unchanged.
+//     Actual costs are never re-priced.
+//
+// The moves run first, so a moved bucket is priced once. EstimatedCostUSD is
+// set to the bucket sum, and the card is written only when a bucket changed.
 //
 // Legacy cards (no breakdown): fill-missing-only, verbatim pre-breakdown
 // behavior - only cards with non-zero tokens and a zero EstimatedCostUSD are
@@ -455,11 +463,9 @@ func (s *CardService) RecalculateCosts(ctx context.Context, project, defaultMode
 
 		if len(card.UsageBreakdown) > 0 {
 			for _, b := range card.UsageBreakdown {
-				if b.CostSource != "estimated" {
-					continue
+				if repriceable(b) || b.CostBasis == board.CostBasisUnpriced {
+					resolveRate(usageModel(b.Model, card.TokenUsage.Model, defaultModel))
 				}
-
-				resolveRate(usageModel(b.Model, card.TokenUsage.Model, defaultModel))
 			}
 
 			continue
@@ -490,51 +496,20 @@ func (s *CardService) RecalculateCosts(ctx context.Context, project, defaultMode
 			continue
 		}
 
-		var (
-			cost    float64
-			changed bool
-		)
+		var cost float64
 
 		if len(card.UsageBreakdown) > 0 {
-			// Breakdown path: re-price every estimated bucket from the
-			// current rate table; never touch actual buckets.
-			var bucketSum float64
+			moved := moveUnpricedBuckets(card, defaultModel, resolveRate)
+			repriced := repriceEstimatedBuckets(ctx, card, defaultModel, resolveRate)
 
-			for i := range card.UsageBreakdown {
-				b := &card.UsageBreakdown[i]
-				bucketSum += b.CostUSD
-
-				if b.CostSource != "estimated" {
-					continue
-				}
-
-				// Fallback chain mirrors the legacy path: bucket model →
-				// card's stored model → defaultModel parameter.
-				model := usageModel(b.Model, card.TokenUsage.Model, defaultModel)
-
-				rate, ok := resolveRate(model)
-				if !ok {
-					ctxlog.Logger(ctx).Warn("recalculate_costs: model not in cost map, skipping bucket",
-						"model", model,
-						"card_id", card.ID,
-					)
-
-					continue
-				}
-
-				repriced := PriceTokens(rate, b.PromptTokens, b.CacheReadTokens, b.CacheCreationTokens, b.CompletionTokens)
-				if repriced != b.CostUSD {
-					bucketSum += repriced - b.CostUSD
-					b.CostUSD = repriced
-					changed = true
-				}
-			}
-
-			if !changed {
+			if !moved && !repriced {
 				continue
 			}
 
-			cost = bucketSum
+			for _, b := range card.UsageBreakdown {
+				cost += b.CostUSD
+			}
+
 			card.TokenUsage.EstimatedCostUSD = cost
 		} else {
 			// Legacy path: only process cards with tokens but no cost yet.
@@ -563,7 +538,6 @@ func (s *CardService) RecalculateCosts(ctx context.Context, project, defaultMode
 
 			cost = PriceTokens(rate, card.TokenUsage.PromptTokens, card.TokenUsage.CacheReadTokens, card.TokenUsage.CacheCreationTokens, card.TokenUsage.CompletionTokens)
 			card.TokenUsage.EstimatedCostUSD = cost
-			changed = true
 		}
 
 		// Persist the effective model name so future recalculations are idempotent.
@@ -630,6 +604,123 @@ func (s *CardService) RecalculateCosts(ctx context.Context, project, defaultMode
 	return result, nil
 }
 
+// repriceable reports whether recalculation re-prices the bucket: metered
+// estimates only, never a subscription or actual cost.
+func repriceable(b board.UsageBucket) bool {
+	return b.CostBasis == "" && b.CostSource == board.CostSourceEstimated
+}
+
+// moveUnpricedBuckets prices every unpriced bucket whose model now has a rate
+// and drops the ones with no tokens. A priced bucket merges into the metered
+// bucket of the same agent, model and role, as report_usage would have
+// booked it, or becomes that bucket when there is none. Reports whether the
+// breakdown changed.
+func moveUnpricedBuckets(card *board.Card, defaultModel string, resolveRate func(string) (ModelRate, bool)) bool {
+	buckets := card.UsageBreakdown
+	drop := make([]bool, len(buckets))
+	changed := false
+
+	for i := range buckets {
+		u := &buckets[i]
+		if u.CostBasis != board.CostBasisUnpriced {
+			continue
+		}
+
+		// Merges of a shared boards repo can leave an emptied bucket behind.
+		if u.PromptTokens == 0 && u.CompletionTokens == 0 && u.CacheReadTokens == 0 && u.CacheCreationTokens == 0 {
+			drop[i], changed = true, true
+
+			continue
+		}
+
+		rate, ok := resolveRate(usageModel(u.Model, card.TokenUsage.Model, defaultModel))
+		if !ok {
+			continue
+		}
+
+		changed = true
+		cost := PriceTokens(rate, u.PromptTokens, u.CacheReadTokens, u.CacheCreationTokens, u.CompletionTokens)
+
+		j := slices.IndexFunc(buckets, func(b board.UsageBucket) bool {
+			return b.CostBasis == "" && b.Agent == u.Agent && b.Model == u.Model && b.Role == u.Role
+		})
+		if j < 0 {
+			u.CostBasis = ""
+			u.CostSource = board.CostSourceEstimated
+			u.CostUSD = cost
+
+			continue
+		}
+
+		target := &buckets[j]
+		target.PromptTokens += u.PromptTokens
+		target.CompletionTokens += u.CompletionTokens
+		target.CacheReadTokens += u.CacheReadTokens
+		target.CacheCreationTokens += u.CacheCreationTokens
+		target.CostUSD += cost
+
+		for _, step := range u.Steps {
+			target.Steps = addStep(target.Steps, step)
+		}
+
+		if u.CountsSource == "collector" {
+			target.CountsSource = "collector"
+		}
+
+		drop[i] = true
+	}
+
+	if !changed {
+		return false
+	}
+
+	kept := make([]board.UsageBucket, 0, len(buckets))
+
+	for i, b := range buckets {
+		if !drop[i] {
+			kept = append(kept, b)
+		}
+	}
+
+	card.UsageBreakdown = kept
+
+	return true
+}
+
+// repriceEstimatedBuckets re-prices every metered estimated bucket from its
+// tokens. A bucket whose model has no rate keeps its stored cost. Reports
+// whether any price changed.
+func repriceEstimatedBuckets(ctx context.Context, card *board.Card, defaultModel string, resolveRate func(string) (ModelRate, bool)) bool {
+	changed := false
+
+	for i := range card.UsageBreakdown {
+		b := &card.UsageBreakdown[i]
+		if !repriceable(*b) {
+			continue
+		}
+
+		model := usageModel(b.Model, card.TokenUsage.Model, defaultModel)
+
+		rate, ok := resolveRate(model)
+		if !ok {
+			ctxlog.Logger(ctx).Warn("recalculate_costs: model not in cost map, skipping bucket",
+				"model", model,
+				"card_id", card.ID,
+			)
+
+			continue
+		}
+
+		repriced := PriceTokens(rate, b.PromptTokens, b.CacheReadTokens, b.CacheCreationTokens, b.CompletionTokens)
+		if repriced != b.CostUSD {
+			b.CostUSD = repriced
+			changed = true
+		}
+	}
+
+	return changed
+}
+
 // usageModel resolves the cost-recalculation model fallback chain:
 // bucket model → card's stored model → defaultModel.
 func usageModel(bucketModel, cardModel, defaultModel string) string {
@@ -645,7 +736,8 @@ func usageModel(bucketModel, cardModel, defaultModel string) string {
 }
 
 // upsertUsageBucket merges one report into the card's (agent, model, role,
-// cost_basis) bucket, so subscription usage never merges into a metered one.
+// cost_basis) bucket, so subscription and unpriced usage never merge into a
+// priced metered one. basis is the report's effective basis.
 // The role comes from the report's phase, else the card's phase.
 // The bucket identity is in.OnBehalfOf when non-empty, else in.AgentID -
 // authorization was already checked against AgentID by the caller, so this
@@ -654,7 +746,8 @@ func usageModel(bucketModel, cardModel, defaultModel string) string {
 // received a collector-sourced report stays "collector" - mixed-source sums
 // are still real spend/counts, and the flags' job is to protect the bucket
 // from rate-table recalculation and from being mistaken for an estimate.
-func upsertUsageBucket(card *board.Card, in ReportUsageInput, cost float64, source string) {
+// A report with no tokens and no positive cost opens no bucket.
+func upsertUsageBucket(card *board.Card, in ReportUsageInput, basis string, cost float64, source string) {
 	bucketAgent := in.AgentID
 	if in.OnBehalfOf != "" {
 		bucketAgent = in.OnBehalfOf
@@ -675,7 +768,7 @@ func upsertUsageBucket(card *board.Card, in ReportUsageInput, cost float64, sour
 
 	for i := range card.UsageBreakdown {
 		b := &card.UsageBreakdown[i]
-		if b.Agent == bucketAgent && b.Model == in.Model && b.Role == role && b.CostBasis == in.CostBasis {
+		if b.Agent == bucketAgent && b.Model == in.Model && b.Role == role && b.CostBasis == basis {
 			b.PromptTokens += in.PromptTokens
 			b.CompletionTokens += in.CompletionTokens
 			b.CacheReadTokens += in.CacheReadTokens
@@ -683,8 +776,8 @@ func upsertUsageBucket(card *board.Card, in ReportUsageInput, cost float64, sour
 			b.CostUSD += cost
 			b.Steps = addStep(b.Steps, step)
 
-			if source == "actual" {
-				b.CostSource = "actual"
+			if source == board.CostSourceActual {
+				b.CostSource = board.CostSourceActual
 			}
 
 			if countsSource == "collector" {
@@ -693,6 +786,10 @@ func upsertUsageBucket(card *board.Card, in ReportUsageInput, cost float64, sour
 
 			return
 		}
+	}
+
+	if !reportHasTokens(in) && cost <= 0 {
+		return
 	}
 
 	card.UsageBreakdown = append(card.UsageBreakdown, board.UsageBucket{
@@ -707,8 +804,12 @@ func upsertUsageBucket(card *board.Card, in ReportUsageInput, cost float64, sour
 		CostUSD:             cost,
 		CostSource:          source,
 		CountsSource:        countsSource,
-		CostBasis:           in.CostBasis,
+		CostBasis:           basis,
 	})
+}
+
+func reportHasTokens(in ReportUsageInput) bool {
+	return in.PromptTokens > 0 || in.CompletionTokens > 0 || in.CacheReadTokens > 0 || in.CacheCreationTokens > 0
 }
 
 // usageRoles maps a phase to the bucket role it is billed under. pr_gates
@@ -743,7 +844,8 @@ func addStep(steps []string, step string) []string {
 // emitUsageMetrics records the Prometheus side of a usage report. Called
 // after the commit landed so failed reports emit nothing. Model-less reports
 // (heartbeat health pattern) are skipped entirely - there is no spend or
-// model call to attribute.
+// model call to attribute. Metered usage with no cost source adds no cost
+// series; its tokens and calls still count.
 func (s *CardService) emitUsageMetrics(ctx context.Context, project string, card *board.Card, input ReportUsageInput, deltaCost float64, costSource string) {
 	if input.Model == "" {
 		return
@@ -757,9 +859,10 @@ func (s *CardService) emitUsageMetrics(ctx context.Context, project string, card
 	phase = metrics.NormalizePhase(phase)
 	mode := s.runModeLabel(ctx, project, card)
 
-	if input.CostBasis == protocol.CostBasisSubscription {
+	switch {
+	case input.CostBasis == protocol.CostBasisSubscription:
 		metrics.LLMSubscriptionCostUSDTotal.WithLabelValues(project, input.Model, phase, mode).Add(deltaCost)
-	} else {
+	case costSource != board.CostSourceNone:
 		metrics.LLMCostUSDTotal.WithLabelValues(project, input.Model, phase, mode, costSource).Add(deltaCost)
 	}
 
@@ -839,6 +942,7 @@ func (s *CardService) enrichSubtaskCost(ctx context.Context, card *board.Card) {
 	var sum float64
 
 	card.SubtaskCostHasEstimates = false
+	card.SubtaskCostHasUnpriced = false
 	card.SubtaskUsage = nil
 
 	for _, sub := range subs {
@@ -847,6 +951,7 @@ func (s *CardService) enrichSubtaskCost(ctx context.Context, card *board.Card) {
 		}
 
 		card.SubtaskCostHasEstimates = card.SubtaskCostHasEstimates || costHasEstimates(sub)
+		card.SubtaskCostHasUnpriced = card.SubtaskCostHasUnpriced || costHasUnpriced(sub)
 
 		if buckets := subtaskBuckets(sub); len(buckets) > 0 {
 			card.SubtaskUsage = append(card.SubtaskUsage, board.SubtaskUsage{CardID: sub.ID, Buckets: buckets})
@@ -875,6 +980,6 @@ func subtaskBuckets(sub *board.Card) []board.UsageBucket {
 		CacheReadTokens:     sub.TokenUsage.CacheReadTokens,
 		CacheCreationTokens: sub.TokenUsage.CacheCreationTokens,
 		CostUSD:             sub.TokenUsage.EstimatedCostUSD,
-		CostSource:          "estimated",
+		CostSource:          board.CostSourceEstimated,
 	}}
 }

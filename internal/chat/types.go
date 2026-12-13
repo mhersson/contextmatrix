@@ -115,6 +115,9 @@ type Session struct {
 	// SubscriptionCostUSD is the part of EstimatedCostUSD priced at the list
 	// rate for subscription usage, which is not billed spend.
 	SubscriptionCostUSD float64 `json:"subscription_cost_usd,omitempty"`
+	// HasUnpriced is true once a metered usage frame had no gateway cost and
+	// no price: the session's cost (SpentUSD for a blueprint) leaves that usage out.
+	HasUnpriced bool `json:"has_unpriced,omitempty"`
 
 	// AssistantWorking reports whether a turn is currently in flight for
 	// this session. In-memory only - populated by Manager.GetSession and

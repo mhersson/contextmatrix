@@ -3,8 +3,15 @@ import { Link, useSearchParams } from 'react-router';
 import type { CardCost, ProjectConfig } from '../../types';
 import { filterCardCosts } from '../../utils/costTableUtils';
 import { DeckPanel } from './DeckPanel';
-import { subscriptionShareTitle } from '../../lib/subscription';
-import { formatUsd, projectForCardId } from './utils';
+import {
+  ESTIMATE_TOOLTIP,
+  NO_PRICE_TOOLTIP,
+  UNPRICED_MARK,
+  UNPRICED_TOOLTIP,
+  subscriptionShareTitle,
+} from '../../lib/subscription';
+import { NoPrice } from '../NoPrice';
+import { formatUsd, joinTitles, projectForCardId } from './utils';
 
 interface TopCardsPanelProps {
   cardCosts: CardCost[];
@@ -156,13 +163,17 @@ export function TopCardsPanel({ cardCosts, prefixMap, projects }: TopCardsPanelP
           top.map((c) => {
             const project = projectForCardId(c.card_id, prefixMap);
             const subscription = c.subscription_cost_usd ?? 0;
-            const cost = `${formatUsd(c.estimated_cost_usd)}${subscription > 0 ? '≈' : c.has_estimates ? '*' : ''}`;
-            const costTitle =
-              subscription > 0
-                ? subscriptionShareTitle(subscription, formatUsd)
-                : c.has_estimates
-                  ? 'includes costs estimated from the rate table'
-                  : undefined;
+            const noPrice = Boolean(c.has_unpriced) && c.estimated_cost_usd === 0;
+            const mark = subscription > 0 ? '≈' : c.has_estimates ? '*' : '';
+            const cost = `${formatUsd(c.estimated_cost_usd)}${mark}${c.has_unpriced ? UNPRICED_MARK : ''}`;
+            const costTitle = noPrice
+              ? NO_PRICE_TOOLTIP
+              : joinTitles(
+                  subscription > 0
+                    ? subscriptionShareTitle(subscription, formatUsd)
+                    : c.has_estimates && ESTIMATE_TOOLTIP,
+                  c.has_unpriced && UNPRICED_TOOLTIP,
+                );
             const idCell = (
               <span
                 style={{
@@ -202,7 +213,7 @@ export function TopCardsPanel({ cardCosts, prefixMap, projects }: TopCardsPanelP
                 }}
                 title={costTitle}
               >
-                {cost}
+                {noPrice ? <NoPrice /> : cost}
               </span>
             );
             return project ? (

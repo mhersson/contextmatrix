@@ -126,24 +126,23 @@ var (
 		Help: "Card-mutation rollback failures after a commit failure (cache + disk left inconsistent).",
 	})
 
-	// ReportUsageUnknownModelTotal counts report_usage calls where the model
-	// name is not in the configured token_costs map. Each increment means an
-	// agent reported tokens for a model we cannot price, so cost will be $0
-	// for that delta. The model label lets operators alert per-model.
+	// ReportUsageUnknownModelTotal counts metered report_usage calls carrying
+	// tokens for a named model with no gateway cost and no known price.
+	// That usage is stored unpriced, outside the card's cost total. The model
+	// label lets operators alert per-model.
 	ReportUsageUnknownModelTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "contextmatrix_report_usage_unknown_model_total",
-		Help: "report_usage calls where the model is not in the token_costs map (cost not calculated).",
+		Help: "Metered report_usage calls with tokens and no gateway cost and no known price (usage stored unpriced).",
 	}, []string{"model"})
 
-	// ChatUsageUnknownModelTotal counts handleUsageEntry calls priced from the
-	// rate table (no gateway cost on the frame) where the resolved model name
-	// is not in the configured token_costs map. Cost is persisted as $0 for
-	// that frame; tokens still accumulate.
+	// ChatUsageUnknownModelTotal counts chat usage frames with no gateway cost
+	// whose model has no price. The frame adds $0 and its tokens still
+	// accumulate; a metered frame with tokens flags its session has_unpriced.
 	// The model label lets operators detect deprecated or misconfigured model
 	// names in active chat sessions.
 	ChatUsageUnknownModelTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "contextmatrix_chat_usage_unknown_model_total",
-		Help: "chat usage frames without a gateway cost where the model is not in the token_costs map (cost recorded as $0).",
+		Help: "Chat usage frames with no gateway cost and no price for the model (metered usage flags its session has_unpriced).",
 	}, []string{"model"})
 
 	// GitHubPagesTruncatedTotal counts FetchOpenIssues / FetchBranches calls
@@ -175,7 +174,7 @@ var (
 
 	LLMSubscriptionCostUSDTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "contextmatrix_llm_subscription_cost_usd_total",
-		Help: "API-equivalent estimate in USD, priced from the rate table, of subscription-served LLM usage reported via report_usage; not billed spend.",
+		Help: "Claude Code's API-equivalent figure in USD for subscription-served LLM usage reported via report_usage, not billed.",
 	}, []string{"project", "model", "phase", "run_mode"})
 
 	LLMTokensTotal = prometheus.NewCounterVec(prometheus.CounterOpts{

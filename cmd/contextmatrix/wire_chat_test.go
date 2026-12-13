@@ -1,13 +1,19 @@
 package main
 
 import (
+	"context"
+	"path/filepath"
 	"testing"
+	"time"
 
 	protocol "github.com/mhersson/contextmatrix-protocol"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/mhersson/contextmatrix/internal/board"
+	"github.com/mhersson/contextmatrix/internal/chat"
 	"github.com/mhersson/contextmatrix/internal/config"
+	opsqlite "github.com/mhersson/contextmatrix/internal/opstore/sqlite"
 	"github.com/mhersson/contextmatrix/internal/service"
 )
 
@@ -50,8 +56,8 @@ func (f fakeRates) ResolvedRate(model string) (service.ModelRate, bool) {
 
 func TestArchitectPriceFor(t *testing.T) {
 	price := architectPriceFor(fakeRates{
-		"priced":   service.ModelRate{Prompt: 3e-6, Completion: 15e-6}.Resolved(),
-		"unpriced": {},
+		"priced":            service.ModelRate{Prompt: 3e-6, Completion: 15e-6}.Resolved(),
+		"vendor/model:free": {},
 	})
 
 	tests := []struct {
@@ -61,7 +67,7 @@ func TestArchitectPriceFor(t *testing.T) {
 		want   protocol.ModelPrice
 	}{
 		{name: "unknown model", model: "missing"},
-		{name: "all-zero rate is no price", model: "unpriced"},
+		{name: "free model is priced at zero", model: "vendor/model:free", wantOK: true},
 		{
 			name:   "priced model",
 			model:  "priced",
@@ -84,26 +90,6 @@ func TestArchitectPriceFor(t *testing.T) {
 			assert.InDelta(t, tt.want.CompletionUSDPerMTok, got.CompletionUSDPerMTok, 1e-9)
 			assert.InDelta(t, tt.want.CacheReadUSDPerMTok, got.CacheReadUSDPerMTok, 1e-9)
 			assert.InDelta(t, tt.want.CacheWriteUSDPerMTok, got.CacheWriteUSDPerMTok, 1e-9)
-		})
-	}
-}
-
-func TestPriceable(t *testing.T) {
-	tests := []struct {
-		name string
-		rate service.ModelRate
-		want bool
-	}{
-		{name: "zero prompt and completion", rate: service.ModelRate{CacheRead: 1e-6, CacheWrite: 1e-6}},
-		{name: "prompt only", rate: service.ModelRate{Prompt: 1e-6}, want: true},
-		{name: "completion only", rate: service.ModelRate{Completion: 1e-6}, want: true},
-		// OpenRouter reports -1 for dynamically priced routers such as openrouter/auto.
-		{name: "negative sentinel", rate: service.ModelRate{Prompt: -1, Completion: -1}},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, priceable(tt.rate))
 		})
 	}
 }
@@ -150,4 +136,27 @@ func TestArchitectResearch(t *testing.T) {
 	assert.Nil(t, architectResearch(&config.ArchitectBackendConfig{Research: config.ResearchOff, ResearchAPIKey: "k"}))
 	assert.Equal(t, &protocol.ResearchStart{Provider: "brave", APIKey: "k"},
 		architectResearch(&config.ArchitectBackendConfig{Research: config.ResearchSearch, ResearchAPIKey: "k"}))
+}
+
+func TestChatCostSummarizer_CarriesUnpricedFlag(t *testing.T) {
+	store, err := opsqlite.Open(filepath.Join(t.TempDir(), "ops.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	sessID := chat.NewID()
+	require.NoError(t, store.CreateSession(ctx, chat.Session{
+		ID: sessID, Title: "t", Status: chat.StatusCold, CreatedAt: now, LastActive: now, CreatedBy: "human:test",
+	}))
+	_, err = store.IncrementSessionCost(ctx, sessID, 100, 50, 0, 0, 0.5, 0, true, "m")
+	require.NoError(t, err)
+
+	mgr := chat.NewManager(chat.Config{Store: store, Backend: chatBackendDisabled{}, IdleTTL: time.Hour})
+
+	got, err := chatCostSummarizer{mgr: mgr}.GetChatCostSummary(ctx)
+	require.NoError(t, err)
+	assert.True(t, got.HasUnpriced)
+	assert.InDelta(t, 0.5, got.Last30d, 1e-9)
 }

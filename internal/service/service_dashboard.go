@@ -16,9 +16,22 @@ import (
 
 // ChatCostSummarizer is the consumer-defined interface for retrieving server-wide
 // chat session cost aggregates. Defined here (not in the chat package) to avoid a
-// service → chat import edge. *chat.Manager satisfies it without modification.
+// service → chat import edge; main adapts *chat.Manager to it.
 type ChatCostSummarizer interface {
-	GetChatCostSummary(ctx context.Context) (last30d, prior30d, subscriptionLast30d float64, series30d []float64, err error)
+	GetChatCostSummary(ctx context.Context) (ChatCostSummary, error)
+}
+
+// ChatCostSummary is the server-wide chat cost over the last 30 days and the
+// 30 days before. Its fields mirror chat.CostSummary so main converts one to
+// the other.
+type ChatCostSummary struct {
+	Last30d             float64
+	Prior30d            float64
+	SubscriptionLast30d float64
+	Series30d           []float64
+	// HasUnpriced is true when a session in the last 30 days used a model with
+	// no gateway cost and no price, which Last30d leaves out.
+	HasUnpriced bool
 }
 
 // ActiveAgent describes an agent currently working on a card.
@@ -45,6 +58,9 @@ type ModelCost struct {
 	// actual-cost buckets; on the legacy fallback path (no breakdown) it is
 	// card-level via costHasEstimates.
 	HasEstimates bool `json:"has_estimates,omitempty"`
+	// HasUnpriced is true when any of this model's own buckets holds usage
+	// with no price: its tokens count here, its cost is left out.
+	HasUnpriced bool `json:"has_unpriced,omitempty"`
 	// Subscription is true when EstimatedCostUSD includes any API-equivalent
 	// estimate of flat-rate subscription usage; that part was not billed.
 	Subscription bool `json:"subscription,omitempty"`
@@ -61,6 +77,9 @@ type CardCost struct {
 	// HasEstimates is true when this card - or any subtask folded into it -
 	// carries a rate-table-estimated cost. See costHasEstimates.
 	HasEstimates bool `json:"has_estimates,omitempty"`
+	// HasUnpriced is true when this card - or any subtask folded into it -
+	// holds usage EstimatedCostUSD leaves out. See costHasUnpriced.
+	HasUnpriced bool `json:"has_unpriced,omitempty"`
 	// SubscriptionCostUSD is the part of EstimatedCostUSD that is an
 	// API-equivalent estimate of flat-rate subscription usage.
 	SubscriptionCostUSD float64 `json:"subscription_cost_usd,omitempty"`
@@ -103,14 +122,20 @@ type DashboardData struct {
 	TotalSubscriptionCostUSD float64 `json:"total_subscription_cost_usd,omitempty"`
 	// TotalCostHasEstimates is true when any card contributing to
 	// TotalCostUSD carries a rate-table-estimated cost. See costHasEstimates.
-	TotalCostHasEstimates bool    `json:"total_cost_has_estimates,omitempty"`
-	TotalCostUSDLast30d   float64 `json:"total_cost_usd_last_30d"`
+	TotalCostHasEstimates bool `json:"total_cost_has_estimates,omitempty"`
+	// TotalCostHasUnpriced is true when any card counted in TotalCostUSD
+	// holds usage the total leaves out. See costHasUnpriced.
+	TotalCostHasUnpriced bool    `json:"total_cost_has_unpriced,omitempty"`
+	TotalCostUSDLast30d  float64 `json:"total_cost_usd_last_30d"`
 	// TotalCostHasEstimatesLast30d is true when any card contributing to
 	// TotalCostUSDLast30d (the same last-30d window bucketCostSeries walks)
 	// carries a rate-table-estimated cost. Scoped separately from
 	// TotalCostHasEstimates so a legacy estimated card outside the 30d
 	// window does not permanently mark a fully-measured 30d figure.
-	TotalCostHasEstimatesLast30d bool         `json:"total_cost_has_estimates_last_30d,omitempty"`
+	TotalCostHasEstimatesLast30d bool `json:"total_cost_has_estimates_last_30d,omitempty"`
+	// TotalCostHasUnpricedLast30d is TotalCostHasUnpriced over the cards
+	// counted in TotalCostUSDLast30d.
+	TotalCostHasUnpricedLast30d  bool         `json:"total_cost_has_unpriced_last_30d,omitempty"`
 	TotalCostUSDPrior30d         float64      `json:"total_cost_usd_prior_30d"`
 	CostSeries30d                []float64    `json:"cost_series_30d"`
 	CardsCompletedToday          int          `json:"cards_completed_today"`
@@ -136,6 +161,9 @@ type DashboardData struct {
 	// ChatSubscriptionCostUSD is the part of ChatCostUSDLast30d that is a
 	// subscription estimate.
 	ChatSubscriptionCostUSD float64 `json:"chat_subscription_cost_usd,omitempty"`
+	// ChatCostHasUnpricedLast30d is true when ChatCostUSDLast30d leaves out the usage
+	// of a session with no gateway cost and no price.
+	ChatCostHasUnpricedLast30d bool `json:"chat_cost_has_unpriced_last_30d,omitempty"`
 }
 
 // GetDashboard computes aggregated dashboard data for a project.
@@ -180,44 +208,35 @@ func (s *CardService) GetDashboard(ctx context.Context, project string) (*Dashbo
 	modelCosts30d, cardCosts30d, _, _ := aggregateCostsWithParentIndex(cards30d, byID)
 
 	// Every card that contributes to totalCostUSD folds its costHasEstimates
-	// flag into exactly one CardCost row (its own, or its parent's via
-	// subtask folding) - so OR-ing across cardCosts recovers the grand-total
-	// flag without needing a separate accumulator threaded through the
-	// aggregate function's signature.
-	var totalCostHasEstimates bool
+	// and costHasUnpriced flags into exactly one CardCost row (its own, or its
+	// parent's via subtask folding) - so OR-ing across cardCosts recovers the
+	// grand-total flags without needing a separate accumulator threaded
+	// through the aggregate function's signature.
+	var totalCostHasEstimates, totalCostHasUnpriced bool
 
 	for _, cc := range cardCosts {
-		if cc.HasEstimates {
-			totalCostHasEstimates = true
-
-			break
-		}
+		totalCostHasEstimates = totalCostHasEstimates || cc.HasEstimates
+		totalCostHasUnpriced = totalCostHasUnpriced || cc.HasUnpriced
 	}
 
 	completions := bucketCompletions(cards, now, tz)
 	sparkline := bucketSparkline(cards, now, tz)
 	activeAgents := buildAgentList(cards, now)
-	costLast30d, costPrior30d, costSeries30d, totalCostHasEstimatesLast30d := bucketCostSeries(cards, now, tz)
+	costs30d := bucketCostSeries(cards, now, tz)
 
 	// Server-wide chat cost summary. Errors here are non-fatal: the rest of
 	// the dashboard still renders with zero values for the chat-cost fields.
-	var (
-		chatLast30d, chatPrior30d, chatSubscription float64
-		chatSeries30d                               []float64
-	)
+	var chatCost ChatCostSummary
 
 	if cs := s.chatCostSummarizerOrNil(); cs != nil {
 		var chatErr error
 
-		chatLast30d, chatPrior30d, chatSubscription, chatSeries30d, chatErr = cs.GetChatCostSummary(ctx)
+		chatCost, chatErr = cs.GetChatCostSummary(ctx)
 		if chatErr != nil {
 			ctxlog.Logger(ctx).Warn("chat cost summary failed", "error", chatErr)
 			metrics.ChatCostSummaryErrorsTotal.Inc()
-			// Zero-value fallback: chatLast30d, chatPrior30d stay 0, chatSeries30d stays nil.
-			chatLast30d = 0
-			chatPrior30d = 0
-			chatSubscription = 0
-			chatSeries30d = nil
+
+			chatCost = ChatCostSummary{}
 		}
 	}
 
@@ -228,10 +247,12 @@ func (s *CardService) GetDashboard(ctx context.Context, project string) (*Dashbo
 		TotalCostUSD:                 totalCostUSD,
 		TotalSubscriptionCostUSD:     totalSubscriptionCostUSD,
 		TotalCostHasEstimates:        totalCostHasEstimates,
-		TotalCostHasEstimatesLast30d: totalCostHasEstimatesLast30d,
-		TotalCostUSDLast30d:          costLast30d,
-		TotalCostUSDPrior30d:         costPrior30d,
-		CostSeries30d:                costSeries30d,
+		TotalCostHasUnpriced:         totalCostHasUnpriced,
+		TotalCostHasEstimatesLast30d: costs30d.hasEstimatesLast30d,
+		TotalCostHasUnpricedLast30d:  costs30d.hasUnpricedLast30d,
+		TotalCostUSDLast30d:          costs30d.last30d,
+		TotalCostUSDPrior30d:         costs30d.prior30d,
+		CostSeries30d:                costs30d.series30d,
 		CardsCompletedToday:          completions.today,
 		CardsCompletedTodayParents:   completions.todayParents,
 		CardsCompletedLast7d:         completions.last7d,
@@ -241,10 +262,11 @@ func (s *CardService) GetDashboard(ctx context.Context, project string) (*Dashbo
 		MetricSeries:                 sparkline,
 		ModelCosts30d:                modelCosts30d,
 		CardCosts30d:                 cardCosts30d,
-		ChatCostUSDLast30d:           chatLast30d,
-		ChatCostUSDPrior30d:          chatPrior30d,
-		ChatCostSeries30d:            chatSeries30d,
-		ChatSubscriptionCostUSD:      chatSubscription,
+		ChatCostUSDLast30d:           chatCost.Last30d,
+		ChatCostUSDPrior30d:          chatCost.Prior30d,
+		ChatCostSeries30d:            chatCost.Series30d,
+		ChatSubscriptionCostUSD:      chatCost.SubscriptionLast30d,
+		ChatCostHasUnpricedLast30d:   chatCost.HasUnpriced,
 	}, nil
 }
 
@@ -419,13 +441,32 @@ func bucketSparkline(cards []*board.Card, now time.Time, tz *time.Location) Metr
 // breakdown at all (predates cost_source and was rate-table priced).
 func costHasEstimates(c *board.Card) bool {
 	for _, b := range c.UsageBreakdown {
-		if b.CostSource == "estimated" {
+		if b.CostSource == board.CostSourceEstimated {
 			return true
 		}
 	}
 
 	return len(c.UsageBreakdown) == 0 &&
 		c.TokenUsage != nil && c.TokenUsage.EstimatedCostUSD != 0
+}
+
+// costHasUnpriced reports whether the card holds metered usage with no price,
+// which its cost total leaves out. Legacy cards with no breakdown never do.
+func costHasUnpriced(c *board.Card) bool {
+	for _, b := range c.UsageBreakdown {
+		if bucketUnpriced(b) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// bucketUnpriced reports whether b is an unpriced bucket holding tokens and no
+// cost. A shared-board merge can leave one with no tokens, which does not count.
+func bucketUnpriced(b board.UsageBucket) bool {
+	return b.CostBasis == board.CostBasisUnpriced && b.CostUSD == 0 &&
+		b.PromptTokens+b.CompletionTokens+b.CacheReadTokens+b.CacheCreationTokens > 0
 }
 
 // subscriptionCost sums the card's subscription-basis buckets: the part of its
@@ -489,6 +530,7 @@ func aggregateCostsWithParentIndex(cards []*board.Card, byID map[string]*board.C
 		totalSubscriptionCostUSD += cardSubscription
 
 		est := costHasEstimates(card)
+		unpriced := costHasUnpriced(card)
 
 		// Orphan subtasks (parent not in this project) keep their own row so
 		// no spend disappears from the table.
@@ -504,6 +546,7 @@ func aggregateCostsWithParentIndex(cards []*board.Card, byID map[string]*board.C
 		row.CompletionTokens += card.TokenUsage.CompletionTokens
 		row.EstimatedCostUSD += card.TokenUsage.EstimatedCostUSD
 		row.HasEstimates = row.HasEstimates || est
+		row.HasUnpriced = row.HasUnpriced || unpriced
 		row.SubscriptionCostUSD += cardSubscription
 
 		if len(card.UsageBreakdown) > 0 {
@@ -514,8 +557,9 @@ func aggregateCostsWithParentIndex(cards []*board.Card, byID map[string]*board.C
 			modelAccounted := make(map[string]bool) // model → counted
 
 			for _, b := range card.UsageBreakdown {
-				// Skip zero-usage buckets from the model rollup.
-				if b.PromptTokens == 0 && b.CompletionTokens == 0 && b.CostUSD == 0 {
+				// Skip zero-usage buckets from the model rollup; a cache-only
+				// unpriced bucket still flags its model.
+				if b.PromptTokens == 0 && b.CompletionTokens == 0 && b.CostUSD == 0 && !bucketUnpriced(b) {
 					continue
 				}
 
@@ -533,7 +577,8 @@ func aggregateCostsWithParentIndex(cards []*board.Card, byID map[string]*board.C
 				mc.PromptTokens += b.PromptTokens
 				mc.CompletionTokens += b.CompletionTokens
 				mc.EstimatedCostUSD += b.CostUSD
-				mc.HasEstimates = mc.HasEstimates || b.CostSource == "estimated"
+				mc.HasEstimates = mc.HasEstimates || b.CostSource == board.CostSourceEstimated
+				mc.HasUnpriced = mc.HasUnpriced || bucketUnpriced(b)
 				mc.Subscription = mc.Subscription || b.CostBasis == protocol.CostBasisSubscription
 
 				if !modelAccounted[model] {
@@ -598,23 +643,32 @@ func costWindowStart(now time.Time, tz *time.Location) time.Time {
 	return todayStart.Add(-29 * 24 * time.Hour)
 }
 
-// bucketCostSeries computes cost aggregates over a 30-day sliding window.
-// It returns:
-//   - last30d: sum of EstimatedCostUSD for cards whose Updated is within the
-//     last 30 days (>= dayStarts[0]).
-//   - prior30d: sum for cards whose Updated falls in the prior 30-day window
-//     (dayStarts[0]-30*24h <= Updated < dayStarts[0]).
-//   - series30d: 30-element daily bucket slice (index 0 = oldest day, 29 = today).
-//   - hasEstimatesLast30d: true when any card in the last30d window (the same
-//     card set that contributes to last30d) carries a rate-table-estimated
-//     cost per costHasEstimates.
-//
-// Cards with nil TokenUsage are skipped entirely. Cards older than 60 days from
-// dayStarts[0] are excluded from all four accumulators.
-func bucketCostSeries(cards []*board.Card, now time.Time, tz *time.Location) (last30d, prior30d float64, series30d []float64, hasEstimatesLast30d bool) {
+// costSeries holds the cost aggregates bucketCostSeries computes over a
+// 30-day sliding window.
+type costSeries struct {
+	// last30d sums EstimatedCostUSD for cards whose Updated is within the
+	// last 30 days (>= dayStarts[0]).
+	last30d float64
+	// prior30d sums cards whose Updated falls in the prior 30-day window
+	// (dayStarts[0]-30*24h <= Updated < dayStarts[0]).
+	prior30d float64
+	// series30d is the 30-element daily bucket slice (index 0 = oldest day,
+	// 29 = today).
+	series30d []float64
+	// hasEstimatesLast30d and hasUnpricedLast30d are true when any card in
+	// the last30d window (the same card set that contributes to last30d)
+	// matches costHasEstimates or costHasUnpriced.
+	hasEstimatesLast30d bool
+	hasUnpricedLast30d  bool
+}
+
+// bucketCostSeries computes the 30-day cost aggregates. Cards with nil
+// TokenUsage are skipped entirely. Cards older than 60 days from dayStarts[0]
+// are excluded from every accumulator.
+func bucketCostSeries(cards []*board.Card, now time.Time, tz *time.Location) costSeries {
 	const numDays = 30
 
-	series30d = make([]float64, numDays)
+	out := costSeries{series30d: make([]float64, numDays)}
 
 	// Window boundaries.
 	// "Last 30 days" = the 30 daily buckets ending at the next tz midnight
@@ -649,27 +703,25 @@ func bucketCostSeries(cards []*board.Card, now time.Time, tz *time.Location) (la
 
 		if !updated.Before(windowStart) {
 			// Within the last 30 days.
-			last30d += cost
-
-			if costHasEstimates(card) {
-				hasEstimatesLast30d = true
-			}
+			out.last30d += cost
+			out.hasEstimatesLast30d = out.hasEstimatesLast30d || costHasEstimates(card)
+			out.hasUnpricedLast30d = out.hasUnpricedLast30d || costHasUnpriced(card)
 
 			// Find the matching day bucket via linear scan.
 			for i := range numDays {
 				if !updated.Before(dayStarts[i]) && updated.Before(dayEnds[i]) {
-					series30d[i] += cost
+					out.series30d[i] += cost
 
 					break
 				}
 			}
 		} else {
 			// Prior 30-day window: priorStart <= updated < windowStart.
-			prior30d += cost
+			out.prior30d += cost
 		}
 	}
 
-	return last30d, prior30d, series30d, hasEstimatesLast30d
+	return out
 }
 
 // ActivityFeedEntry is one row in the cross-card activity feed. Mirrors a

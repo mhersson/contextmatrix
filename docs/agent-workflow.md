@@ -759,12 +759,17 @@ Rules for `report_usage`:
 - `prompt_tokens`, `completion_tokens`, `cache_read_tokens` and
   `cache_creation_tokens` are deltas since the last report; negative values
   are rejected. `actual_cost_usd` records provider-reported cost. A
-  subscription run sends `cost_basis: "subscription"` (without
-  `actual_cost_usd`) and its last-seen windows in `subscription_usage`
-  (`window`, `utilization`, `status`, RFC 3339 `resets_at`).
+  subscription run sends `cost_basis: "subscription"`, Claude Code's own
+  figure in `actual_cost_usd` when Claude Code reported one, and its
+  last-seen windows in `subscription_usage` (`window`, `utilization`,
+  `status`, RFC 3339 `resets_at`). CM never prices a subscription report from
+  a rate table: without a figure it records the tokens at `$0`.
+- Metered usage with no `actual_cost_usd` and no known price for the
+  model lands in a `cost_basis: unpriced` bucket at `$0`, outside the card's
+  cost total.
 - `source` (`"self"` default, `"collector"`) is stored as the bucket's sticky
-  `counts_source`; `cost_source` marks cost that came from the provider
-  rather than the rate table.
+  `counts_source`; `cost_source` is `actual` for a reported cost, `estimated`
+  for one priced from a known price, and `none` when nothing priced it.
 - `on_behalf_of` keys the bucket while `agent_id` still satisfies the claim
   check. Any step reporting under another identity's `agent_id`
   (`plan-draft`, `debug-investigator`, the review specialists) passes its own
@@ -775,9 +780,10 @@ Rules for `report_usage`:
   any `agent_id` is accepted, the post-release final-report path.
 
 `recalculate_costs` reprices from the current rate table: cards with a usage
-breakdown get every estimated bucket re-priced while provider-reported costs
-are untouched; cards without a breakdown gain a cost only where tokens are
-non-zero and the stored cost is zero.
+breakdown get every metered estimated bucket re-priced and their unpriced usage
+priced once its model has a price, while reported costs are never re-priced
+and subscription buckets are never modified; cards without a breakdown gain a
+cost only where tokens are non-zero and the stored cost is zero.
 
 ### Reporting measured usage (collector protocol)
 
