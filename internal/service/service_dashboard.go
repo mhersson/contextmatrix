@@ -62,7 +62,7 @@ type ModelCost struct {
 	// with no price: its tokens count here, its cost is left out.
 	HasUnpriced bool `json:"has_unpriced,omitempty"`
 	// Subscription is true when EstimatedCostUSD includes any API-equivalent
-	// estimate of flat-rate subscription usage; that part was not billed.
+	// cost of flat-rate subscription usage; that part was not billed.
 	Subscription bool `json:"subscription,omitempty"`
 }
 
@@ -80,8 +80,8 @@ type CardCost struct {
 	// HasUnpriced is true when this card - or any subtask folded into it -
 	// holds usage EstimatedCostUSD leaves out. See costHasUnpriced.
 	HasUnpriced bool `json:"has_unpriced,omitempty"`
-	// SubscriptionCostUSD is the part of EstimatedCostUSD that is an
-	// API-equivalent estimate of flat-rate subscription usage.
+	// SubscriptionCostUSD is the part of EstimatedCostUSD that is
+	// API-equivalent cost of flat-rate subscription usage, not billed.
 	SubscriptionCostUSD float64 `json:"subscription_cost_usd,omitempty"`
 }
 
@@ -117,8 +117,8 @@ type DashboardData struct {
 	StateCountsParents map[string]int `json:"state_counts_parents"`
 	ActiveAgents       []ActiveAgent  `json:"active_agents"`
 	TotalCostUSD       float64        `json:"total_cost_usd"`
-	// TotalSubscriptionCostUSD is the part of TotalCostUSD that is an
-	// API-equivalent estimate of flat-rate subscription usage, not billed spend.
+	// TotalSubscriptionCostUSD is the part of TotalCostUSD that is
+	// API-equivalent cost of flat-rate subscription usage, not billed spend.
 	TotalSubscriptionCostUSD float64 `json:"total_subscription_cost_usd,omitempty"`
 	// TotalCostHasEstimates is true when any card contributing to
 	// TotalCostUSD carries a CM-estimated cost. See costHasEstimates.
@@ -470,7 +470,7 @@ func bucketUnpriced(b board.UsageBucket) bool {
 }
 
 // subscriptionCost sums the card's subscription-basis buckets: the part of its
-// cost that is an API-equivalent estimate, not billed spend.
+// cost that is API-equivalent, not billed spend.
 func subscriptionCost(c *board.Card) float64 {
 	var sum float64
 

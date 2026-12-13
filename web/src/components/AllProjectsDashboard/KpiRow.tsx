@@ -10,7 +10,7 @@ interface KpiRowProps {
   costHasEstimates?: boolean;
   /** costLast30dUsd leaves out usage with no price. */
   costHasUnpriced?: boolean;
-  /** The part of costLast30dUsd that is a subscription estimate. */
+  /** The part of costLast30dUsd that is API-equivalent subscription cost, not billed. */
   costSubscriptionUsd?: number;
   stateCountsParents: Record<string, number>;
   doneTodayParents: number;

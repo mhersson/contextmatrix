@@ -287,9 +287,9 @@ then 0.
 entry behind `Rate()`, and so does every other cost path (recalculation,
 chat, blueprint and Sentinel pricing): the AA list price never prices usage.
 A served model the gateway left unpriced has usage without a gateway-reported
-cost stored unpriced, even when the selector ranks it on the list price, and a model the gateway
-publishes at 0 bills at $0. A usage report names the model the way the
-gateway echoed it in the completion, which on
+cost stored unpriced, even when the selector ranks it on the list price, and
+a model the gateway publishes at 0 bills at $0. A usage report names the
+model the way the gateway echoed it in the completion, which on
 a gateway serving vendor-prefixed ids is the bare name (`claude-opus-5`)
 or a dated snapshot (`gpt-5.4-2026-03-05`) or a Bedrock model id (`anthropic.claude-haiku-4-5-20251001-v1:0`); `Rate()` resolves such a name
 to the served id through the vendor-stripped id or a gateway alias, else
@@ -318,8 +318,9 @@ tripwire for a gateway changing its pricing schema.
 The catalog is cached in memory for 6 hours and refreshed lazily: the first
 consumer call after the TTL performs the fetch synchronously. A failed refresh
 keeps serving the last good candidates, and `Rate()` the last gateway list
-that loaded, and backs off for 60 seconds before the next attempt; an AA response with zero models counts as a failure (schema
-drift lands in the last-good path instead of emptying the candidate set).
+that loaded, and backs off for 60 seconds before the next attempt; an AA
+response with zero models counts as a failure (schema drift lands in the
+last-good path instead of emptying the candidate set).
 There is no background refresh loop, and the TTL and cooldown are not
 configurable. A restart forces a fresh fetch.
 

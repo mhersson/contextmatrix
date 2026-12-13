@@ -507,8 +507,8 @@ order matches seq order.
   tokens sets `context_tokens` and a chat's model. A closing frame (a
   subscription frame with a `cost_usd`), whose tokens are the ones Claude Code
   did not stream, and a frame whose four token counts are all zero leave
-  both, and their `session_updated` event carries neither. It persists via `Store.IncrementSessionCost`, a single atomic
-  `UPDATE ... RETURNING`. On
+  both, and their `session_updated` event carries neither. It persists via
+  `Store.IncrementSessionCost`, a single atomic `UPDATE ... RETURNING`. On
   success a `session_updated` event carries the running totals
   (`prompt_tokens`, `completion_tokens`, `cache_read_tokens`,
   `cache_creation_tokens`, `estimated_cost_usd`, `subscription_cost_usd`)

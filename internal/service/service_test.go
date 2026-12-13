@@ -1440,7 +1440,7 @@ func TestReportUsageWarnsUnknownModel(t *testing.T) {
 	assert.Equal(t, int64(1000), updated.TokenUsage.PromptTokens)
 	assert.Equal(t, int64(500), updated.TokenUsage.CompletionTokens)
 
-	// Cost remains zero because model is not in the cost map
+	// Cost remains zero because the catalog does not price the model
 	assert.InDelta(t, 0.0, updated.TokenUsage.EstimatedCostUSD, 0.0001)
 
 	// A Warn log entry should have been emitted
@@ -3502,7 +3502,7 @@ func TestReportUsageMultipleModels(t *testing.T) {
 
 // TestReportUsageUnknownModelMetric verifies that the Prometheus counter
 // contextmatrix_report_usage_unknown_model_total is incremented when a model
-// is not found in the cost map, and that it carries the model label.
+// has no catalog price, and that it carries the model label.
 func TestReportUsageUnknownModelMetric(t *testing.T) {
 	svc, _, cleanup := setupTestWithCosts(t)
 	defer cleanup()

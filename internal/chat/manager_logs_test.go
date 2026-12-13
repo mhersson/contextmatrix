@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,6 +46,23 @@ func debugLogger() (*slog.Logger, *lockedBuffer) {
 
 	return slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})), buf
 }
+
+// warnCounter is a slog.Handler that counts records at WARN or above.
+type warnCounter struct{ n atomic.Int64 }
+
+func (w *warnCounter) Enabled(_ context.Context, l slog.Level) bool { return l >= slog.LevelWarn }
+
+func (w *warnCounter) Handle(context.Context, slog.Record) error {
+	w.n.Add(1)
+
+	return nil
+}
+
+func (w *warnCounter) WithAttrs([]slog.Attr) slog.Handler { return w }
+
+func (w *warnCounter) WithGroup(string) slog.Handler { return w }
+
+func (w *warnCounter) count() int64 { return w.n.Load() }
 
 func canaryChannel(t *testing.T, supported ...string) *llmchannel.Holder {
 	t.Helper()

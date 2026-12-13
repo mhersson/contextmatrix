@@ -384,7 +384,7 @@ export interface ModelCost {
   has_estimates?: boolean;
   /** True when the row includes usage with no price: its tokens count, its cost is 0. */
   has_unpriced?: boolean;
-  /** True when the row includes subscription usage (an API-equivalent estimate); a row can mix both bases. */
+  /** True when the row includes subscription usage (API-equivalent cost, not billed); a row can mix both bases. */
   subscription?: boolean;
 }
 
@@ -399,7 +399,7 @@ export interface CardCost {
   has_estimates?: boolean;
   /** True when this card, or any subtask folded into it, has usage with no price, which estimated_cost_usd leaves out. */
   has_unpriced?: boolean;
-  /** The part of estimated_cost_usd that is a subscription estimate. */
+  /** The part of estimated_cost_usd that is API-equivalent subscription cost, not billed. */
   subscription_cost_usd?: number;
 }
 
@@ -418,7 +418,7 @@ export interface DashboardData {
   state_counts_parents: Record<string, number>;
   active_agents: ActiveAgent[];
   total_cost_usd: number;
-  /** The part of total_cost_usd that is a subscription estimate, not billed spend. */
+  /** The part of total_cost_usd that is API-equivalent subscription cost, not billed. */
   total_subscription_cost_usd?: number;
   /** True when any card contributing to total_cost_usd carries a cost estimated from a known price. */
   total_cost_has_estimates?: boolean;

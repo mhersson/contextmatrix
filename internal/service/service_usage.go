@@ -154,8 +154,8 @@ type ProjectUsage struct {
 	CacheReadTokens     int64   `json:"cache_read_tokens"`
 	CacheCreationTokens int64   `json:"cache_creation_tokens"`
 	EstimatedCostUSD    float64 `json:"estimated_cost_usd"`
-	// SubscriptionCostUSD is the part of EstimatedCostUSD that is an
-	// API-equivalent estimate of flat-rate subscription usage.
+	// SubscriptionCostUSD is the part of EstimatedCostUSD that is
+	// API-equivalent cost of flat-rate subscription usage, not billed.
 	SubscriptionCostUSD float64 `json:"subscription_cost_usd,omitempty"`
 	CardCount           int     `json:"card_count"`
 }

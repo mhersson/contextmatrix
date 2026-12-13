@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -4902,23 +4903,43 @@ func TestManager_ArchitectStartCarriesResearchOnlyWhenOn(t *testing.T) {
 	assert.Nil(t, plainArch.lastOpts.Architect.Research)
 }
 
+// An unpriced model still starts, without a price; the start warns only when
+// the blueprint has a cap the missing price weakens.
 func TestManager_OpenSession_ArchitectStartOmitsUnknownPrice(t *testing.T) {
-	mgr, _, archStub := newManagerWithArchitectStub(t, func(c *chat.Config) {
-		c.ArchitectPrice = func(string) (protocol.ModelPrice, bool) { return protocol.ModelPrice{}, false }
-	})
-	ctx := context.Background()
+	tests := []struct {
+		name     string
+		capUSD   float64
+		wantWarn bool
+	}{
+		{"no cap", 0, false},
+		{"a cap", 4, true},
+	}
 
-	bp, err := mgr.CreateSession(ctx, chat.CreateInput{Kind: chat.KindArchitect, Projects: []string{"alpha"}, CreatedBy: "human:web"})
-	require.NoError(t, err)
-	_, err = mgr.OpenSession(ctx, bp.ID)
-	require.NoError(t, err, "an unpriced model still starts")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			warns := &warnCounter{}
+			mgr, _, archStub := newManagerWithArchitectStub(t, func(c *chat.Config) {
+				c.ArchitectPrice = func(string) (protocol.ModelPrice, bool) { return protocol.ModelPrice{}, false }
+				c.Logger = slog.New(warns)
+			})
+			ctx := context.Background()
 
-	archStub.mu.Lock()
-	got := archStub.lastOpts
-	archStub.mu.Unlock()
+			bp, err := mgr.CreateSession(ctx, chat.CreateInput{
+				Kind: chat.KindArchitect, Projects: []string{"alpha"}, CostCapUSD: tt.capUSD, CreatedBy: "human:web",
+			})
+			require.NoError(t, err)
+			_, err = mgr.OpenSession(ctx, bp.ID)
+			require.NoError(t, err, "an unpriced model still starts")
 
-	require.NotNil(t, got.Architect)
-	assert.Nil(t, got.Architect.Price)
+			archStub.mu.Lock()
+			got := archStub.lastOpts
+			archStub.mu.Unlock()
+
+			require.NotNil(t, got.Architect)
+			assert.Nil(t, got.Architect.Price)
+			assert.Equal(t, tt.wantWarn, warns.count() > 0)
+		})
+	}
 }
 
 func TestManager_OpenSession_ArchitectIgnoresFullChatSlots(t *testing.T) {
@@ -8298,6 +8319,19 @@ func runUsageFrames(t *testing.T, kind chat.SessionKind, pricer chat.Pricer, rec
 	return updates, got
 }
 
+// updateWire returns u's JSON keys as a client merging it sees them.
+func updateWire(t *testing.T, u chat.SessionUpdate) map[string]any {
+	t.Helper()
+
+	raw, err := json.Marshal(u)
+	require.NoError(t, err)
+
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(raw, &m))
+
+	return m
+}
+
 // TestHandleUsage_SubscriptionCostIsTheFrameFigure: a subscription frame books
 // its own cost_usd as the subscription share and is never priced, even when
 // the pricer knows the model.
@@ -8407,24 +8441,14 @@ func TestHandleUsage_SubscriptionTurnTotalsTheFigure(t *testing.T) {
 			assert.Equal(t, int64(1320), got.ContextTokens)
 			assert.True(t, got.ContextTokensUpdatedAt.Equal(at.Add(time.Second)), "updated at %v", got.ContextTokensUpdatedAt)
 
-			wire := func(u chat.SessionUpdate) map[string]any {
-				raw, err := json.Marshal(u)
-				require.NoError(t, err)
-
-				var m map[string]any
-				require.NoError(t, json.Unmarshal(raw, &m))
-
-				return m
-			}
-
-			perCall := wire(updates[1])
+			perCall := updateWire(t, updates[1])
 			assert.InDelta(t, 1320, perCall["context_tokens"], 1e-9)
 			assert.Contains(t, perCall, "context_tokens_updated_at")
 			assert.Equal(t, model, perCall["model"])
 
 			// A client merging the closing updates keeps its gauge and the main model.
 			for _, u := range updates[2:] {
-				closing := wire(u)
+				closing := updateWire(t, u)
 				assert.NotContains(t, closing, "context_tokens")
 				assert.NotContains(t, closing, "context_tokens_updated_at")
 				assert.NotContains(t, closing, "model")
@@ -8432,6 +8456,64 @@ func TestHandleUsage_SubscriptionTurnTotalsTheFigure(t *testing.T) {
 
 			assert.InDelta(t, 0.875, updates[4].SubscriptionCostUSD, 1e-9)
 		})
+	}
+}
+
+// TestHandleUsage_ZeroTokenFrameKeepsGauge: a frame whose four token counts are
+// all zero, from another model and with no subscription figure, leaves the
+// context gauge, its timestamp and the row and live model as the last per-call
+// frame set them; its cost still counts.
+func TestHandleUsage_ZeroTokenFrameKeepsGauge(t *testing.T) {
+	at := time.Date(2026, 1, 2, 8, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name        string
+		first, zero chat.TokenUsage
+		wantCost    float64
+	}{
+		{
+			name:     "metered frame with a gateway cost",
+			first:    chat.TokenUsage{InputTokens: 100, OutputTokens: 5, CacheReadTokens: 900, CostUSD: 0.01},
+			zero:     chat.TokenUsage{CostUSD: 0.02},
+			wantCost: 0.03,
+		},
+		{
+			name:  "subscription frame with no figure",
+			first: chat.TokenUsage{InputTokens: 100, OutputTokens: 5, CacheReadTokens: 900, CostBasis: protocol.CostBasisSubscription},
+			zero:  chat.TokenUsage{CostBasis: protocol.CostBasisSubscription},
+		},
+	}
+
+	for _, kind := range usageKinds {
+		for i, tt := range tests {
+			t.Run(fmt.Sprintf("%s/%s", kind, tt.name), func(t *testing.T) {
+				model := fmt.Sprintf("zero-gauge-%s-%d", kind, i)
+				side := fmt.Sprintf("zero-gauge-side-%s-%d", kind, i)
+				first, zero := tt.first, tt.zero
+				frames := []chat.LogEntry{
+					{Type: "usage", Model: model, Timestamp: at, Usage: &first},
+					{Type: "usage", Model: side, Timestamp: at.Add(time.Second), Usage: &zero},
+				}
+
+				updates, got := runUsageFrames(t, kind, newStubPricer(map[string]float64{model: 0.02, side: 0.02}), nil, model, frames...)
+
+				// The gauge keeps the per-call frame: 100 + 900 + 0.
+				assert.Equal(t, int64(1000), got.ContextTokens)
+				assert.True(t, got.ContextTokensUpdatedAt.Equal(at), "updated at %v", got.ContextTokensUpdatedAt)
+				assert.InDelta(t, tt.wantCost, got.EstimatedCostUSD, 1e-9)
+
+				if kind == chat.KindChat {
+					assert.Equal(t, model, got.Model, "a zero-token frame must not move the chat's model")
+				} else {
+					assert.NotEqual(t, side, got.Model)
+				}
+
+				zeroWire := updateWire(t, updates[1])
+				assert.NotContains(t, zeroWire, "context_tokens")
+				assert.NotContains(t, zeroWire, "context_tokens_updated_at")
+				assert.NotContains(t, zeroWire, "model")
+			})
+		}
 	}
 }
 

@@ -2031,7 +2031,7 @@ func TestReportUsageActualCost_MCP(t *testing.T) {
 	})
 	require.False(t, claimResult.IsError)
 
-	// Report with actual_cost_usd for a model not in the cost map.
+	// Report with actual_cost_usd for a model the catalog does not price.
 	result := callTool(t, env, "report_usage", map[string]any{
 		"project":           "test-project",
 		"card_id":           card.ID,

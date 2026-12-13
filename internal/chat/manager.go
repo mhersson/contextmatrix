@@ -2043,9 +2043,9 @@ func (m *Manager) coldPrep(ctx context.Context, sess Session, mode llmchannel.Mo
 		if m.architectPrice != nil && mode != llmchannel.ModeClaudeCode {
 			if price, ok := m.architectPrice(model); ok {
 				start.Architect.Price = &price
-			} else {
-				m.logger.Warn("chat: blueprint model has no price, the architect cannot bind its cost cap",
-					"session_id", sess.ID, "model", model)
+			} else if sess.CostCapUSD > 0 {
+				m.logger.Warn("chat: blueprint model has no price, its cost cap cannot stop a run while it works",
+					"session_id", sess.ID, "model", model, "cost_cap_usd", sess.CostCapUSD)
 			}
 		}
 

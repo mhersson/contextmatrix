@@ -347,7 +347,7 @@ func TestReportUsageBreakdown(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// First call: estimated (model in cost map, no actual cost).
+	// First call: estimated (the catalog prices the model, no actual cost).
 	_, err = svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
 		AgentID:          "cmx-agent-x",
 		Model:            "claude-sonnet-4-6",
@@ -356,7 +356,7 @@ func TestReportUsageBreakdown(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Second call: actual cost provided, model also in cost map - actual wins.
+	// Second call: another model, with an actual cost the bucket takes as is.
 	cost := 0.42
 	got, err := svc.ReportUsage(ctx, "test-project", card.ID, ReportUsageInput{
 		AgentID:          "cmx-agent-x",
