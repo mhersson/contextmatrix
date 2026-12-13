@@ -667,6 +667,64 @@ func TestFilesystemStore_DeleteProject_NotFound(t *testing.T) {
 	assert.ErrorIs(t, err, ErrProjectNotFound)
 }
 
+func TestFilesystemStore_ProjectDirNames(t *testing.T) {
+	dir := t.TempDir()
+	setupTestProject(t, dir, "parsed", "PARSED")
+
+	broken := filepath.Join(dir, "broken")
+	require.NoError(t, os.MkdirAll(broken, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(broken, ".board.yaml"), []byte("invalid: [yaml"), 0o644))
+
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "no-config", "tasks"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".git"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), []byte("# boards\n"), 0o644))
+
+	store, err := NewFilesystemStore(dir)
+	require.NoError(t, err)
+
+	projects, err := store.ListProjects(context.Background())
+	require.NoError(t, err)
+	require.Len(t, projects, 1, "the broken .board.yaml must not load")
+
+	names, err := store.ProjectDirNames(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"broken", "parsed"}, names)
+}
+
+func TestFilesystemStore_ProjectDirNamesKeepsAnUnreadableDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory without permission bits")
+	}
+
+	dir := t.TempDir()
+	setupTestProject(t, dir, "parsed", "PARSED")
+
+	locked := filepath.Join(dir, "locked")
+	require.NoError(t, os.MkdirAll(locked, 0o755))
+	require.NoError(t, os.Chmod(locked, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	store, err := NewFilesystemStore(dir)
+	require.NoError(t, err)
+
+	names, err := store.ProjectDirNames(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"locked", "parsed"}, names)
+}
+
+func TestFilesystemStore_ProjectDirNamesFailsWhenTheRootIsGone(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "boards")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+
+	store, err := NewFilesystemStore(dir)
+	require.NoError(t, err)
+
+	require.NoError(t, os.RemoveAll(dir))
+
+	_, err = store.ProjectDirNames(context.Background())
+	require.Error(t, err)
+}
+
 func TestFilesystemStore_ProjectCardCount(t *testing.T) {
 	dir := t.TempDir()
 	setupTestProject(t, dir, "test-project", "TEST")

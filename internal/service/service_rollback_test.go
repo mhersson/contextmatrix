@@ -690,10 +690,14 @@ func TestDeleteProject_RollbackOnCommitFailure(t *testing.T) {
 
 	svc.repos[0].Queue = failQueue
 
+	cleaner := &recordingRowCleaner{}
+	svc.SetModelRowCleaner(cleaner)
+
 	err = svc.DeleteProject(ctx, "test-project")
 	require.Error(t, err, "commit failure must propagate to caller")
 	require.ErrorIs(t, err, sentinel)
 	assert.Contains(t, err.Error(), "git commit")
+	assert.Empty(t, cleaner.deleted(), "a rolled-back delete keeps the model rows")
 
 	// Project should still be retrievable from the service (cache restored).
 	reloaded, err := svc.GetProject(ctx, "test-project")

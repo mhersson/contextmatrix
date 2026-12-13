@@ -190,6 +190,14 @@ upload stays in the local `images.db`. On startup, images that shared cards
 reference and only `images.db` holds are exported into the repo; the repo
 image index is rebuilt after every pull.
 
+## Model rows
+
+A project's model rows live in each instance's `ops.db` and are never synced:
+every instance keeps its own. A project delete on this instance removes them.
+At startup and after each completed sync, a sweep drops the rows of any
+project that no longer exists, such as one a peer deleted. A project directory
+whose `.board.yaml` fails to parse keeps its rows.
+
 ## Several boards repositories
 
 `boards` also accepts a list. Each entry takes the same fields plus a required

@@ -692,13 +692,30 @@ func (s *CardService) DeleteProject(ctx context.Context, name string) error {
 		return err
 	}
 
+	s.finishProjectDelete(ctx, name)
+
+	return nil
+}
+
+// finishProjectDelete publishes the delete and drops the project's model
+// rows. Call it only once the delete is final, never where a failed commit or
+// push can still undo it.
+func (s *CardService) finishProjectDelete(ctx context.Context, name string) {
 	s.bus.Publish(events.Event{
 		Type:      events.ProjectDeleted,
 		Project:   name,
 		Timestamp: s.clk.Now(),
 	})
 
-	return nil
+	if s.modelRowCleaner == nil {
+		return
+	}
+
+	// Best-effort: the project is already gone, and the model-row sweep drops
+	// whatever this leaves behind.
+	if err := s.modelRowCleaner.DeleteProjectModelRows(ctx, name); err != nil {
+		ctxlog.Logger(ctx).Warn("drop deleted project's model rows failed", "project", name, "error", err)
+	}
 }
 
 // commitQueuedProjectDelete stages the project's removal through r's commit
@@ -815,11 +832,7 @@ func (s *CardService) deleteProjectVerified(ctx context.Context, r *BoardsRepo, 
 		return err
 	}
 
-	s.bus.Publish(events.Event{
-		Type:      events.ProjectDeleted,
-		Project:   name,
-		Timestamp: s.clk.Now(),
-	})
+	s.finishProjectDelete(ctx, name)
 
 	return nil
 }

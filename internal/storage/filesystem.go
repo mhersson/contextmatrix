@@ -2,8 +2,10 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -531,6 +533,38 @@ func (s *FilesystemStore) DeleteProject(ctx context.Context, name string) error 
 	s.updateCacheSizeMetric()
 
 	return nil
+}
+
+// ProjectDirNames returns the sorted names of the directories directly under
+// the boards root that hold a .board.yaml, whether it parses or not. It reads
+// the disk, not the index, so a project that failed to load is still named.
+// A directory it cannot look into is named too: callers use the list to keep
+// data, so an unknown answer must keep.
+func (s *FilesystemStore) ProjectDirNames(ctx context.Context) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	entries, err := os.ReadDir(s.boardsDir)
+	if err != nil {
+		return nil, fmt.Errorf("read boards directory: %w", err)
+	}
+
+	names := make([]string, 0, len(entries))
+
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+
+		_, err := os.Stat(filepath.Join(s.boardsDir, entry.Name(), ".board.yaml"))
+
+		if !errors.Is(err, fs.ErrNotExist) {
+			names = append(names, entry.Name())
+		}
+	}
+
+	return names, nil
 }
 
 func (s *FilesystemStore) ProjectCardCount(ctx context.Context, name string) (int, error) {

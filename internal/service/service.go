@@ -154,6 +154,10 @@ type CardService struct {
 	// launch snapshot current. Wired via SetEditSnapshotStore at startup.
 	editSnapshots EditSnapshotStore
 
+	// modelRowCleaner is optional; when non-nil a deleted project's model
+	// rows go with it. Wired via SetModelRowCleaner at startup.
+	modelRowCleaner ModelRowCleaner
+
 	// Per-project caches
 	mu      sync.RWMutex
 	configs map[string]*board.ProjectConfig
@@ -185,6 +189,18 @@ type ParkResetStore interface {
 // no reset time is kept or shown.
 func (s *CardService) SetParkResetStore(st ParkResetStore) {
 	s.parkResets = st
+}
+
+// ModelRowCleaner drops a project's model rows, which are instance-local
+// state in ops.db, never board YAML.
+type ModelRowCleaner interface {
+	DeleteProjectModelRows(ctx context.Context, project string) error
+}
+
+// SetModelRowCleaner wires the cleanup that follows a project delete.
+// Nil-safe: without one, a delete leaves the project's model rows alone.
+func (s *CardService) SetModelRowCleaner(c ModelRowCleaner) {
+	s.modelRowCleaner = c
 }
 
 // SentinelMarkSource gives the Sentinel mark of each of cards, which belong to

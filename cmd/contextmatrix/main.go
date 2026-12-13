@@ -499,10 +499,13 @@ func main() {
 
 	svc.SetParkResetStore(opStore)
 	svc.SetEditSnapshotStore(opStore)
+	svc.SetModelRowCleaner(opStore)
 
 	if pbSvc != nil {
 		pbSvc.SetPinCleaner(opStore)
 	}
+
+	service.StartModelRowSweeper(ctx, bus, boards.composite, opStore)
 
 	// Model catalog builder: constructed whenever there is a rate source. The
 	// AA+agent path also yields selection candidates (routerCfg.Catalog below);

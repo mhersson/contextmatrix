@@ -2651,6 +2651,9 @@ func TestDeleteProject(t *testing.T) {
 	_, err := svc.CreateProject(ctx, input)
 	require.NoError(t, err)
 
+	cleaner := &recordingRowCleaner{}
+	svc.SetModelRowCleaner(cleaner)
+
 	ch, unsub := svc.bus.Subscribe()
 	defer unsub()
 
@@ -2668,6 +2671,37 @@ func TestDeleteProject(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("expected ProjectDeleted event")
 	}
+
+	assert.Equal(t, []string{"my-project"}, cleaner.deleted())
+}
+
+func TestDeleteProject_ModelRowCleanupFailureDoesNotFailTheDelete(t *testing.T) {
+	svc, _ := setupEmptyTest(t)
+	ctx := context.Background()
+
+	_, err := svc.CreateProject(ctx, validCreateProjectInput())
+	require.NoError(t, err)
+
+	cleaner := &recordingRowCleaner{err: errors.New("ops.db locked")}
+	svc.SetModelRowCleaner(cleaner)
+
+	ch, unsub := svc.bus.Subscribe()
+	defer unsub()
+
+	require.NoError(t, svc.DeleteProject(ctx, "my-project"))
+
+	_, err = svc.GetProject(ctx, "my-project")
+	require.ErrorIs(t, err, storage.ErrProjectNotFound)
+
+	select {
+	case evt := <-ch:
+		assert.Equal(t, events.ProjectDeleted, evt.Type)
+		assert.Equal(t, "my-project", evt.Project)
+	case <-time.After(time.Second):
+		t.Fatal("expected ProjectDeleted event")
+	}
+
+	assert.Equal(t, []string{"my-project"}, cleaner.deleted())
 }
 
 func TestDeleteProject_HasCards(t *testing.T) {

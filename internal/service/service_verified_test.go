@@ -329,6 +329,52 @@ func TestProjectMutationsVerified(t *testing.T) {
 	require.ErrorIs(t, err, storage.ErrProjectNotFound)
 }
 
+func TestProjectDeleteVerified_DropsModelRowsOnlyOnceThePushLands(t *testing.T) {
+	newBeta := func(t *testing.T) (*CardService, *fakeRunner, *recordingRowCleaner) {
+		t.Helper()
+
+		svc, runner, cleanup := newVerifiedService(t)
+		t.Cleanup(cleanup)
+
+		_, err := svc.CreateProject(context.Background(), CreateProjectInput{
+			Name: "beta", Prefix: "BETA",
+			States: []string{"todo", "done", "stalled", "not_planned"}, Types: []string{"task"}, Priorities: []string{"low"},
+			Transitions: map[string][]string{"todo": {"done"}, "stalled": {"todo"}, "not_planned": {"todo"}},
+		})
+		require.NoError(t, err)
+
+		cleaner := &recordingRowCleaner{}
+		svc.SetModelRowCleaner(cleaner)
+
+		return svc, runner, cleaner
+	}
+
+	t.Run("pushed", func(t *testing.T) {
+		svc, runner, cleaner := newBeta(t)
+
+		var beforePush []string
+
+		runner.afterApply = func(context.Context) { beforePush = cleaner.deleted() }
+
+		require.NoError(t, svc.DeleteProject(context.Background(), "beta"))
+		assert.Empty(t, beforePush, "rows stay until the push lands")
+		assert.Equal(t, []string{"beta"}, cleaner.deleted())
+	})
+
+	t.Run("push never lands", func(t *testing.T) {
+		svc, runner, cleaner := newBeta(t)
+		runner.failAfter = true
+
+		err := svc.DeleteProject(context.Background(), "beta")
+		require.ErrorIs(t, err, ErrRemoteUnreachable)
+		assert.Equal(t, 1, runner.undoCalls)
+
+		_, err = svc.store.GetProject(context.Background(), "beta")
+		require.NoError(t, err, "the undo restores the project")
+		assert.Empty(t, cleaner.deleted())
+	})
+}
+
 func TestProjectCreateVerified_UndoneWhenThePushNeverLands(t *testing.T) {
 	svc, runner, cleanup := newVerifiedService(t)
 	defer cleanup()
