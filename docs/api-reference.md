@@ -795,7 +795,7 @@ it is (an agent's reason and sample card survive) and the response says
 `created: false`. `reason` is optional and defaults to
 `blacklisted by operator`; `reported_by` is the admin's username in multi
 mode and `operator` in none mode. The slug is not checked against the
-candidate catalog, but it must be addressable by the delist route: no
+model list, but it must be addressable by the delist route: no
 whitespace, `?`, `#` or `%`, no leading, trailing or doubled `/`, and no
 `.` or `..` segment. Returns **200 OK**:
 

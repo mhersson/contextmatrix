@@ -102,7 +102,7 @@ internal/chat/             → chat session manager (dispatches by session kind:
 internal/opstore/          → ops.db (SQLite): chat sessions/messages, blacklist, cost archive, Jira writeback outbox, LLM channel mode and subscription usage, playbook pins, model rows
 internal/modelrows/        → model rows: channels, roles, per-role ordered model rows (global or per project), their validation and project-over-global resolution
 internal/llmchannel/       → global LLM channel mode (endpoint or claude_code): per-start endpoint and model, subscription usage readings
-internal/modelcatalog/     → cached model catalog + candidate rating (Artificial Analysis + OpenRouter or OpenAI-compatible endpoint) + the Claude Code catalog
+internal/modelcatalog/     → cached gateway model list (OpenRouter or OpenAI-compatible endpoint): prices, context windows, tool-capable models; the Claude Code list
 internal/auth/             → sessions, users, one-time tokens, credential-pool crypto, master key
 internal/authstore/        → auth.db (SQLite): users, sessions, tokens, credentials
 internal/images/           → content-hashed image store: images.db plus <project>/images/ files in shared boards repos

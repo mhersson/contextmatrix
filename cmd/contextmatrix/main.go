@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -493,14 +492,12 @@ func main() {
 
 	service.StartModelRowSweeper(ctx, bus, boards.composite, opStore)
 
-	// Model catalog builder: constructed whenever there is a rate source.
-	// Every path prices usage and lists the models a run's selection carries.
+	// Model catalog builder: the gateway list behind prices, windows and the
+	// endpoint channel's model list. nil without one.
 	agentCfg, hasAgent := cfg.AgentBackend()
+	chatBackendCfg, _ := cfg.ChatBackend()
 
-	chatBackendCfg, chatBackendEnabled := cfg.ChatBackend()
-	chatOpenRouter := chatBackendEnabled && chatBackendCfg.APIKey != ""
-
-	catalogBuilder := newCatalogBuilder(cfg, agentCfg, hasAgent, chatOpenRouter)
+	catalogBuilder := newCatalogBuilder(cfg)
 
 	llmChannel, err := llmchannel.New(ctx, llmchannel.Config{
 		Endpoint:     llmEndpointFromConfig(cfg.LLMEndpoint),
@@ -517,27 +514,6 @@ func main() {
 
 	slog.Info("llm channel ready", "mode", string(llmChannel.Mode()), "switchable", llmChannel.Switchable())
 
-	agentAA := hasAgent && agentCfg.AAAPIKey != ""
-
-	if catalogBuilder != nil {
-		mode := "openrouter-catalog-only"
-
-		if agentAA {
-			if cfg.LLMEndpoint.Type == config.LLMEndpointTypeOpenAI {
-				mode = "aa+candidates (openai)"
-			} else {
-				mode = "aa+candidates (openrouter)"
-			}
-		} else if cfg.LLMEndpoint.Type == config.LLMEndpointTypeOpenAI {
-			mode = "endpoint-pricing-only"
-		}
-
-		slog.Info("model catalog builder initialized",
-			"endpoint_type", cfg.LLMEndpoint.Type,
-			"mode", mode,
-			"quality_floor", catalogBuilder.Floor())
-	}
-
 	// Wire the catalog rate lookup into the service: every cost path
 	// (ReportUsage, RecalculateCosts, PriceTokens) prices through it. Without a
 	// catalog no model has a price.
@@ -550,6 +526,8 @@ func main() {
 		if cfg.LLMEndpoint.Type == config.LLMEndpointTypeOpenAI {
 			modelListSource = "endpoint"
 		}
+
+		slog.Info("model catalog builder initialized", "mode", modelListSource)
 	}
 
 	// Card pins are checked on every install that runs cards. A nil Builder
@@ -738,8 +716,8 @@ func main() {
 	// so it shares the same middleware chain as every other route - no
 	// separate wrapping needed here.
 	// chatBackendCfg is the dedicated "chat" backend entry (nil when absent
-	// or disabled), already fetched above for the catalog builder switch. Its
-	// key authenticates the chat service's task-skills pointer fetch.
+	// or disabled). Its key authenticates the chat service's task-skills
+	// pointer fetch.
 	routerCfg := api.RouterConfig{
 		Service:                svc,
 		Bus:                    bus,
@@ -964,97 +942,30 @@ func catalogRateLookup(ctx context.Context, b *modelcatalog.Builder) func(string
 	}
 }
 
-// newCatalogBuilder constructs the model catalog Builder from the current
-// configuration. Returns nil when there is no rate source (no AA key, no
-// endpoint, and no OpenRouter catalog).
-func newCatalogBuilder(cfg *config.Config, agentCfg *config.AgentBackendConfig, hasAgent bool, chatOpenRouter bool) *modelcatalog.Builder {
-	agentAA := hasAgent && agentCfg.AAAPIKey != ""
+// newCatalogBuilder builds the model catalog Builder when there is a gateway
+// list to fetch: llm_endpoint.type is set and a backend is configured. nil
+// otherwise; a Claude-Code-only install fetches nothing. opts reach the
+// Builder after the leg options, so a test can point the OpenRouter leg at a
+// stub.
+func newCatalogBuilder(cfg *config.Config, opts ...modelcatalog.BuilderOption) *modelcatalog.Builder {
+	_, hasAgent := cfg.AgentBackend()
+	_, hasChat := cfg.ChatBackend()
 	_, hasArchitect := cfg.ArchitectBackend()
 
-	switch {
-	case agentAA:
-		var opts []modelcatalog.BuilderOption
+	if !hasAgent && !hasChat && !hasArchitect {
+		return nil
+	}
 
-		if cfg.LLMEndpoint.Type == config.LLMEndpointTypeOpenAI {
-			priors := make(map[string]modelcatalog.PriorOverride, len(agentCfg.ModelPriors))
-			for slug, p := range agentCfg.ModelPriors {
-				priors[slug] = modelcatalog.PriorOverride{Coder: p.Coder, Reviewer: p.Reviewer}
-			}
-
-			opts = append(opts, modelcatalog.WithEndpoint(
-				cfg.LLMEndpoint.BaseURL, cfg.LLMEndpoint.APIKey, priors),
-				modelcatalog.WithReasoningEffort(cfg.LLMEndpoint.ReasoningEffort))
-		}
-
-		opts = append(opts, modelcatalog.WithFavorites(flattenFavorites(agentCfg.Favorites)))
-
-		if cfg.ClaudeCode.Configured() {
-			opts = append(opts, modelcatalog.WithClaudeCode())
-		}
-
-		return modelcatalog.NewBuilder(agentCfg.AAAPIKey, agentCfg.CatalogQualityFloor, agentCfg.ModelAllowlist, 0, opts...)
-
-	case cfg.LLMEndpoint.Type == config.LLMEndpointTypeOpenAI:
-		floor := 0.0
-		if hasAgent {
-			floor = agentCfg.CatalogQualityFloor
-		}
-
-		return modelcatalog.NewBuilder("", floor, nil, 0,
-			modelcatalog.WithEndpoint(cfg.LLMEndpoint.BaseURL, cfg.LLMEndpoint.APIKey, nil))
-
-	case hasAgent || chatOpenRouter || hasArchitect:
-		var (
-			allowlist []string
-			favorites map[string]board.TierFavorites
-		)
-
-		if hasAgent {
-			allowlist = agentCfg.ModelAllowlist
-			favorites = agentCfg.Favorites
-		}
-
-		floor := 0.0
-		if hasAgent {
-			floor = agentCfg.CatalogQualityFloor
-		}
-
-		return modelcatalog.NewBuilder("", floor, allowlist, 0,
-			modelcatalog.WithFavorites(flattenFavorites(favorites)))
-
+	switch cfg.LLMEndpoint.Type {
+	case config.LLMEndpointTypeOpenAI:
+		return modelcatalog.NewBuilder(0, append([]modelcatalog.BuilderOption{
+			modelcatalog.WithEndpoint(cfg.LLMEndpoint.BaseURL, cfg.LLMEndpoint.APIKey),
+		}, opts...)...)
+	case config.LLMEndpointTypeOpenRouter:
+		return modelcatalog.NewBuilder(0, opts...)
 	default:
 		return nil
 	}
-}
-
-// flattenFavorites de-duplicates every favorite slug across tiers and roles
-// for the catalog Builder's vendor screen.
-func flattenFavorites(favs map[string]board.TierFavorites) []string {
-	seen := map[string]bool{}
-
-	var out []string
-
-	add := func(slugs []string) {
-		for _, s := range slugs {
-			if !seen[s] {
-				seen[s] = true
-
-				out = append(out, s)
-			}
-		}
-	}
-
-	for _, tf := range favs {
-		add(tf.All)
-
-		for _, slugs := range tf.ByRole {
-			add(slugs)
-		}
-	}
-
-	sort.Strings(out)
-
-	return out
 }
 
 // startupPullTaskSkills performs a fast-forward pull of the task-skills repo

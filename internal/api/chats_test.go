@@ -75,15 +75,15 @@ func (r *chatStubBackend) StreamLogs(ctx context.Context, _ string, _ func(chat.
 
 type fixtureOpts struct {
 	// chatBackendCfg is the dedicated "chat" backend entry. nil (the
-	// default) means no chat backend is configured → no-backend fallback.
-	// Set an enabled+keyed entry with a DefaultModel to exercise OpenRouter
-	// mode.
+	// default) means no chat backend is configured. Its DefaultModel seeds
+	// the picker and defaults a new chat while modelSource is set.
 	chatBackendCfg *config.ChatBackendConfig
 	// models is the handlers' model lister; nil is no catalog, so the
 	// endpoint list cannot be loaded.
 	models modelLister
-	// modelSource "endpoint" puts the picker and the create-time check on the
-	// endpoint list without a chat backend, as llm_endpoint.type "openai" does.
+	// modelSource is the catalog's label ("openrouter" or "endpoint"); set, it
+	// puts the picker and the create-time check on the list, as a configured
+	// llm_endpoint.type does. "" is no catalog.
 	modelSource string
 	// architectBackendCfg, when non-nil, wires an architect stub backend and
 	// its default model into the manager, so kind=architect creates succeed.
@@ -987,15 +987,16 @@ func TestCreateChat_NoBackend_AcceptsAnyModel(t *testing.T) {
 }
 
 // openRouterFixtureOpts builds fixtureOpts with the dedicated chat backend
-// enabled + keyed and a default OpenRouter slug - i.e. the contextmatrix-chat
-// (OpenRouter) chat-server topology, which puts listModels/createChat in
-// openRouter mode.
+// enabled + keyed, a default OpenRouter slug and the catalog labelled
+// "openrouter", as llm_endpoint.type "openrouter" with a chat backend wires
+// it. Without opts.models the list cannot be loaded.
 func openRouterFixtureOpts() fixtureOpts {
 	return fixtureOpts{
 		chatBackendCfg: &config.ChatBackendConfig{
 			APIKey:       "chat-backend-hmac-key-0123456789ab",
 			DefaultModel: "anthropic/claude-sonnet-4",
 		},
+		modelSource: "openrouter",
 	}
 }
 
@@ -1020,6 +1021,42 @@ func TestListModels_NoBackendFallsBackToEndpointSource(t *testing.T) {
 	require.Empty(t, body.Default)
 	require.NotNil(t, body.Models, "models must be [] not null")
 	require.Empty(t, body.Models)
+}
+
+// TestListModels_ChatBackendWithoutCatalog: an enabled chat backend with no
+// model catalog (llm_endpoint.type unset) has no list, so the picker gets the
+// empty endpoint answer and create accepts a model without checking it.
+func TestListModels_ChatBackendWithoutCatalog(t *testing.T) {
+	t.Parallel()
+
+	opts := openRouterFixtureOpts()
+	opts.modelSource = ""
+	mux, _ := newChatFixture(t, opts)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/chats/models", nil))
+	require.Equal(t, 200, rec.Code)
+
+	var body struct {
+		Source     string            `json:"source"`
+		Models     []json.RawMessage `json:"models"`
+		Default    string            `json:"default"`
+		FetchError string            `json:"fetch_error"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	assert.Equal(t, "endpoint", body.Source)
+	assert.Empty(t, body.Default)
+	assert.Empty(t, body.FetchError)
+	assert.NotNil(t, body.Models, "models must be [] not null")
+	assert.Empty(t, body.Models)
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, jsonReq(t, "POST", "/api/chats", `{"title":"x","project":"p","model":"vendor/unlisted"}`))
+	require.Equal(t, http.StatusCreated, rec.Code, "body=%s", rec.Body.String())
+
+	var sess chat.Session
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &sess))
+	assert.Equal(t, "vendor/unlisted", sess.Model)
 }
 
 // openRouterListBody is an OpenRouter /models answer: a model the old vendor
@@ -1052,7 +1089,7 @@ func openRouterBuilder(t *testing.T, body string) *modelcatalog.Builder {
 	}))
 	t.Cleanup(srv.Close)
 
-	return modelcatalog.NewBuilder("", 0, nil, time.Hour, modelcatalog.WithCatalogURLs("", srv.URL))
+	return modelcatalog.NewBuilder(time.Hour, modelcatalog.WithOpenRouterURL(srv.URL))
 }
 
 // The picker offers every tool-capable model the gateway serves, unscreened,
@@ -1469,8 +1506,7 @@ func TestListModelsSurfacesFetchError(t *testing.T) {
 		wantSource string
 	}{
 		{"endpoint", "endpoint", &stubModelLister{err: errors.New("upstream unavailable")}, "endpoint"},
-		{"openrouter", "", openRouterBuilder(t, ""), "openrouter"},
-		{"openrouter without a catalog", "", nil, "openrouter"},
+		{"openrouter", "openrouter", openRouterBuilder(t, ""), "openrouter"},
 	}
 
 	for _, tt := range tests {
@@ -2055,8 +2091,8 @@ func TestListModels_ArchitectDefaultOnEveryBranch(t *testing.T) {
 	}{
 		{"endpoint", &chatHandlers{modelSource: "endpoint", models: ok, llmChannel: ch}},
 		{"endpoint fetch error", &chatHandlers{modelSource: "endpoint", models: fail, llmChannel: ch}},
-		{"openrouter", &chatHandlers{openRouter: true, models: ok, llmChannel: ch}},
-		{"openrouter fetch error", &chatHandlers{openRouter: true, models: fail, llmChannel: ch}},
+		{"openrouter", &chatHandlers{modelSource: "openrouter", models: ok, llmChannel: ch}},
+		{"openrouter fetch error", &chatHandlers{modelSource: "openrouter", models: fail, llmChannel: ch}},
 		{"no backend", &chatHandlers{llmChannel: ch}},
 	}
 
@@ -2141,10 +2177,10 @@ func TestListModels_UnpricedAbsentFromWireWhenPriced(t *testing.T) {
 	t.Parallel()
 
 	h := &chatHandlers{
-		openRouter: true,
-		models:     endpointList("a"),
-		priced:     func(string) bool { return true },
-		llmChannel: llmchanneltest.EndpointOnly(nil),
+		modelSource: "openrouter",
+		models:      endpointList("a"),
+		priced:      func(string) bool { return true },
+		llmChannel:  llmchanneltest.EndpointOnly(nil),
 	}
 
 	rec := httptest.NewRecorder()
@@ -2488,7 +2524,7 @@ func TestChatsModels_ClaudeCodeSource(t *testing.T) {
 			t.Parallel()
 
 			h := &chatHandlers{
-				openRouter:       true,
+				modelSource:      "openrouter",
 				orDefault:        "anthropic/claude-opus-5.5",
 				architectDefault: "anthropic/claude-opus-5.5",
 				models:           endpointList("deepseek/deepseek-v4-flash"),
@@ -2608,7 +2644,7 @@ func TestChatsModels_KindArchitect(t *testing.T) {
 			t.Parallel()
 
 			h := &chatHandlers{
-				openRouter:       true,
+				modelSource:      "openrouter",
 				orDefault:        "anthropic/claude-opus-5.5",
 				architectDefault: "anthropic/claude-opus-5.5",
 				models:           endpointList("deepseek/deepseek-v4-flash"),

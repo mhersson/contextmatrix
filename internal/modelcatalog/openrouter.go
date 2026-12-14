@@ -14,10 +14,10 @@ import (
 // ORDefaultEndpoint is the OpenRouter models catalog (no auth required).
 const ORDefaultEndpoint = "https://openrouter.ai/api/v1/models"
 
-// orEntry is the OR catalog data the selector needs, keyed by OR slug.
+// orEntry is one served model of either leg's list, keyed by served id.
 // Aliases is populated by the endpoint leg only (OpenRouter publishes no
 // aliases); it is the gateway's own alternate names for the model, used to
-// join the model to an AA row and to resolve a usage report's model name.
+// resolve a usage report's model name.
 type orEntry struct {
 	PromptPrice     float64
 	CompletionPrice float64

@@ -52,8 +52,7 @@ func TestFetchEndpointCatalog_ServerError(t *testing.T) {
 
 // TestFetchEndpointCatalogPerMillionPricing covers the second pricing dialect:
 // USD per 1M tokens as JSON numbers. A gateway switching to it (as one did,
-// mid-life, without notice) silently zeroed every price and left the selector's
-// price band vacuous.
+// mid-life, without notice) silently zeroed every price.
 func TestFetchEndpointCatalogPerMillionPricing(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"data":[
@@ -146,4 +145,16 @@ func TestFetchEndpointCatalogPricedFlag(t *testing.T) {
 			assert.InDelta(t, tt.completion, e.CompletionPrice, 1e-15)
 		})
 	}
+}
+
+func TestFetchEndpointCatalogCapturesAliases(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"id":"vendor/model-a","context_length":1000,
+			"alias_names":["model-a","eu-model-a"],"capabilities":{"features":["tools"]}}]}`))
+	}))
+	defer srv.Close()
+
+	out, err := fetchEndpointCatalog(context.Background(), srv.URL, "secret")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"model-a", "eu-model-a"}, out["vendor/model-a"].Aliases)
 }
