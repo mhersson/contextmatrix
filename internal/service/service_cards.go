@@ -46,11 +46,11 @@ type CreateCardInput struct {
 	Log    *board.ActivityEntry
 	// Autonomous, CreatePR, AwaitCI, AwaitCopilotReview and MobParticipants
 	// are nullable: nil means "unset". At create, a top-level card fills unset
-	// fields from the project's card_defaults
-	// (board.ResolveCardDefaults; built-ins when the project has none) and a
-	// subtask resolves them to off. An explicit value - including false / 0 -
-	// always wins. Callers that never set them (MCP create_card, the GitHub
-	// syncer) therefore inherit the project's defaults.
+	// fields from the project's card_defaults (board.ResolveCardDefaults;
+	// built-ins when the project has none) and a subtask resolves them to off.
+	// An explicit value - including false / 0 - always wins. Callers that never
+	// set them (MCP create_card, the GitHub syncer) therefore inherit the
+	// project's defaults.
 	// MergePR is nullable too, but has no card_defaults entry: nil means off.
 	Autonomous         *bool
 	CreatePR           *bool

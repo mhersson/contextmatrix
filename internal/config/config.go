@@ -29,7 +29,7 @@ import (
 // An empty type configures no gateway.
 type LLMEndpointConfig struct {
 	Type    string `yaml:"type"`     // "openrouter" | "openai"
-	BaseURL string `yaml:"base_url"` // required for "openai"; defaults to the OpenRouter models URL for "openrouter"
+	BaseURL string `yaml:"base_url"` // required for "openai"; CM's list ignores it for "openrouter"
 	APIKey  string `yaml:"api_key"`
 	// RemovedReasoningEffort only lets a stale reasoning_effort key decode; it
 	// is warned about and never read.

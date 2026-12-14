@@ -115,8 +115,8 @@ theme: "everforest"
 #
 # base_url is required for "openai" and should point to the base URL of the
 # inference endpoint (e.g. "https://your-llm-endpoint.example/v1"). For
-# "openrouter" it defaults to the canonical OpenRouter models URL and can
-# usually be omitted.
+# "openrouter" it can be omitted: CM always reads OpenRouter's public models
+# list, and the backends default to OpenRouter's API.
 #
 # This config is also forwarded verbatim to the active task/chat backend as
 # the `llm_endpoint` wire field on every trigger / chat-start call (see

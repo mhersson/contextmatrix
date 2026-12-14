@@ -1059,9 +1059,9 @@ func TestListModels_ChatBackendWithoutCatalog(t *testing.T) {
 	assert.Equal(t, "vendor/unlisted", sess.Model)
 }
 
-// openRouterListBody is an OpenRouter /models answer: a model the old vendor
-// screen dropped (qwen), the openrouter/auto router at OpenRouter's -1 price,
-// and a model without tool support.
+// openRouterListBody is an OpenRouter /models answer: a qwen model (the list
+// keeps every vendor), the openrouter/auto router at OpenRouter's -1 price, and
+// a model without tool support.
 const openRouterListBody = `{"data":[
 	{"id":"qwen/qwen3-coder","context_length":262144,
 	 "pricing":{"prompt":"0.0000002","completion":"0.0000008"},"supported_parameters":["tools","temperature"]},

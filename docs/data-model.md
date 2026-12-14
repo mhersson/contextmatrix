@@ -1123,9 +1123,8 @@ the web form pre-fills from it and sends explicit values for every field; MCP
 `create_card` and the GitHub issue importer never set these fields and
 therefore inherit them. Subtasks (cards with a `parent`) never inherit - they
 start with everything off. An explicit value on create, including `false` or
-`0`, always wins; seats and phases resolve as one unit
-(an explicit `mob_participants` carries the caller's `mob_phases`, possibly
-none).
+`0`, always wins; seats and phases resolve as one unit (an explicit
+`mob_participants` carries the caller's `mob_phases`, possibly none).
 
 `PUT /api/projects/{project}` replaces the whole block (omitted preserves) and
 normalizes built-in values away; `mob_participants` / `mob_phases` are checked

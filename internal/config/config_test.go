@@ -3937,7 +3937,7 @@ func TestLoad_RemovedKeysDecodeAndWarn(t *testing.T) {
 			`["vendorq/allow-zeta"]`,
 			`{complex: ["vendorq/fav-omega"], critical: {reviewer: ["vendorq/fav-psi"]}}`,
 			`{"vendorq/prior-kappa": {coder: 0.913, reviewer: 0.887}}`,
-			"0.4321",
+			"1.4321",
 			"effort-sigma-q4",
 		))
 		require.NotNil(t, cfg.Backends.Agent)

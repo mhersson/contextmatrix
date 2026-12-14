@@ -492,11 +492,11 @@ func main() {
 
 	service.StartModelRowSweeper(ctx, bus, boards.composite, opStore)
 
-	// Model catalog builder: the gateway list behind prices, windows and the
-	// endpoint channel's model list. nil without one.
 	agentCfg, hasAgent := cfg.AgentBackend()
 	chatBackendCfg, _ := cfg.ChatBackend()
 
+	// Model catalog builder: the gateway list behind prices, windows and the
+	// endpoint channel's model list. nil without one.
 	catalogBuilder := newCatalogBuilder(cfg)
 
 	llmChannel, err := llmchannel.New(ctx, llmchannel.Config{
