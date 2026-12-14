@@ -134,7 +134,8 @@ Each bullet links to the document that covers it in full.
   select them per card or per project.
   [Task skills](docs/agent-workflow.md#task-skills)
 - **Cost tracking** - workers report measured token usage per card; the board
-  prices it and breaks it down by model and agent.
+  prices metered usage from the gateway, keeps Claude Code's own figure for
+  subscription runs, and breaks both down by model and agent.
   [Cost tracking](docs/running-cards.md#cost-tracking)
 - **Global chat** - `/chat` tiles up to four long-lived, board-aware sessions
   backed by the chat backend. [Global chat](docs/web-ui.md#global-chat)

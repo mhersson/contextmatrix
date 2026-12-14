@@ -3030,9 +3030,8 @@ backends:
 	assert.Equal(t, "model-a", cfg.Backends.Agent.DefaultModel)
 }
 
-// TestAgentAAModelMapKeyRejected: aa_model_map was retired when the openai
-// leg started joining AA families automatically. Strict decoding makes a
-// stale key fail loudly, so operators clean their config at upgrade time.
+// TestAgentAAModelMapKeyRejected: aa_model_map has no removed-key shim, so
+// strict decoding rejects it and startup fails naming the key.
 func TestAgentAAModelMapKeyRejected(t *testing.T) {
 	_, err := loadFromYAML(t, `
 boards:

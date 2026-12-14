@@ -1784,8 +1784,8 @@ other value is 400 `BAD_REQUEST`.
 | `blacklisted`, `blacklist_reason`                  | Endpoint channel only, present only on a blacklisted model (see `GET /api/admin/model-blacklist`)                                                                                               |
 | `kind`                                             | `claude_code` only: `alias` for `opus`, `sonnet`, `haiku` and `fable`, `exact` for any other ID                                                                                                 |
 
-- `endpoint`: every tool-capable model the gateway lists, sorted by ID, with
-  no vendor screen; a model without tool support is left out. After a gateway
+- `endpoint`: every tool-capable model the gateway lists, sorted by ID; a
+  model without tool support is left out. After a gateway
   fetch has succeeded once, a failed refresh serves the last list it loaded.
 - `claude_code`: the four aliases in that order, then
   `claude_code.default_model` when it is set and not an alias. A model the
@@ -3099,8 +3099,8 @@ other value is a 400.
 ```
 
 - `"openrouter"`: the gateway is OpenRouter (`llm_endpoint.type: openrouter`).
-  `models` is every tool-capable model OpenRouter lists, sorted by ID, with no
-  vendor screen (`id` = `label` = slug, `max_tokens` = context window).
+  `models` is every tool-capable model OpenRouter lists, sorted by ID (`id` =
+  `label` = slug, `max_tokens` = context window).
 - `"endpoint"`: `llm_endpoint.type: openai`. `models` is every tool-capable
   model the endpoint lists, sorted by ID. Also returned as
   `{"source":"endpoint","models":[],"default":"","architect_default":""}` when
