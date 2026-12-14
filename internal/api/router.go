@@ -413,7 +413,6 @@ func NewRouter(cfg RouterConfig) http.Handler {
 		theme:                  cfg.Theme,
 		version:                cfg.Version,
 		taskBackend:            taskBackendName,
-		favorites:              extractFavorites(agentCfg.Favorites),
 		authMode:               cfg.AuthMode,
 		mobMaxParticipants:     cfg.Mob.MaxParticipants,
 		mobDefaultParticipants: cfg.Mob.DefaultParticipants,

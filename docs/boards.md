@@ -92,10 +92,6 @@ card_defaults:                     # what a new card's Automation rail starts wi
 poc: true                          # proof of concept: lighter review and test bar, see running-cards.md
 knowledge_provider: intent         # a knowledge.providers name in the server config
 knowledge_scope: payments          # the product's name at the provider
-favorites:                         # per-tier model preferences; card triggers do not carry them
-  complex: [anthropic/claude-opus-4.8]
-  critical:
-    reviewer: [openai/gpt-5.5]
 ```
 
 Rules the validator applies on load and on every save:
@@ -117,7 +113,9 @@ Rules the validator applies on load and on every save:
 
 Two fields appear in API responses only and are never written to the file:
 `boards_repo` (which repository holds the project) and `templates` (loaded
-from the `templates/` directory).
+from the `templates/` directory). Keys the server does not know are ignored on
+load and dropped on the next write of the file, among them a `favorites` block
+or a `card_defaults.max_capability` that a shared-board peer may still write.
 
 ## Body templates
 
@@ -203,6 +201,5 @@ the upstream skills change. Task skills are a different system; see
 - [Shared boards](shared-boards.md) - several instances on one repository
 - [GitHub issue import](github-issue-import.md) - the `github` block
 - [Remote execution](remote-execution.md) - `remote_execution` and `verify`
-- [Model selection](model-selection.md) - `favorites`
 - [Running cards](running-cards.md#poc-projects) - what a POC project's runs do differently
 - [Knowledge providers](knowledge.md) - `knowledge_provider` and `knowledge_scope`

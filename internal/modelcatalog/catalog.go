@@ -4,87 +4,36 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"maps"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
-
-	protocol "github.com/mhersson/contextmatrix-protocol"
 )
 
 // refreshFailureCooldown is how long the Builder waits after a refresh attempt
 // before allowing another one once the cache is stale. Between attempts,
-// callers are served the last-good snapshot (or nothing if no refresh has ever
-// succeeded). Without this, every Rate/Candidates call during a catalog
-// provider outage would re-attempt the fetch and eat the full timeout budget
-// (a 30s catalog request plus the aaFetchBudget-bounded AA fetch) per call.
+// callers are served the last list it loaded (or nothing if no refresh has
+// ever succeeded), so a gateway outage costs one 30s request per window
+// instead of one per call.
 const refreshFailureCooldown = 60 * time.Second
 
-// CandidateProvenance is where a candidate's inputs came from: PriceSource is
-// gateway, aa or none; ScoredFrom is the AA slug an automatic join scored the
-// priors from, empty for a model_priors entry and for a served candidate on
-// the OpenRouter leg.
-type CandidateProvenance struct {
-	PriceSource string
-	ScoredFrom  string
-	// PriorSource is PriorSourceAA or PriorSourceModelPriors.
-	PriorSource string
-}
-
-// Where a candidate's priors came from.
-const (
-	PriorSourceAA          = "aa"
-	PriorSourceModelPriors = "model_priors"
-)
-
-// CatalogStats describes the AA snapshot behind the current candidates.
-type CatalogStats struct {
-	// IndexVersion is AA's page-level intelligence_index_version; "" when AA
-	// sent none.
-	IndexVersion string
-	// AAScored counts AA rows with an intelligence index.
-	AAScored int
-	// ServedScored counts distinct gateway models with tool use joined to a
-	// scored AA row, before the allowlist and the floor.
-	ServedScored int
-	// BestAAScore is the normalizer: the score that is prior 1.00.
-	BestAAScore float64
-}
-
-// Builder fetches AA + OR on a TTL and produces the candidate set. Safe for
-// concurrent use; serves the last-good snapshot when a refresh fails.
+// Builder fetches the gateway's model list on a TTL and answers price, window
+// and the tool-capable list from it. Safe for concurrent use; serves the last
+// list it loaded when a refresh fails.
 type Builder struct {
-	aaEndpoint, orEndpoint, aaKey string
-	floor                         float64
-	allowlist                     []string
-	ttl                           time.Duration
+	orEndpoint string
+	ttl        time.Duration
 
-	// Endpoint leg (openai type). When endpointBaseURL != "", refresh() joins
-	// the endpoint catalog to AA families automatically, with per-slug operator
-	// overrides from priors, instead of the OR leg.
+	// Endpoint leg (openai type). When endpointBaseURL != "", refresh fetches
+	// the endpoint's /models instead of the OpenRouter list.
 	endpointBaseURL string
 	endpointAPIKey  string
-	priors          map[string]PriorOverride
-	// reasoningEffort is the effort the gateway pins for the OpenAI models
-	// it serves (llm_endpoint.reasoning_effort); the join prefers the AA row
-	// carrying it for OpenAI families and ignores it for every other
-	// creator. Empty when unknown.
-	reasoningEffort string
 
-	// favorites are operator-configured slugs (flattened across tiers/roles).
-	// They pass the Served() vendor screen even when their vendor is not
-	// allowlisted - the operator explicitly trusts them.
-	favorites []string
-
-	mu       sync.Mutex
-	cached   []protocol.CandidateModel
-	cachedAt time.Time
-	// lastCatalog is the raw per-slug catalog from the most recent refresh (every
-	// served model, not just selection candidates). Guarded by mu; consumed by
-	// Rate() for per-slug cost lookups.
+	mu sync.Mutex
+	// lastCatalog is every model the most recent successful refresh loaded,
+	// keyed by served id; cachedAt is when it loaded. Guarded by mu.
 	lastCatalog map[string]orEntry
+	cachedAt    time.Time
 	// names and snapshots resolve the model name a usage report carries to
 	// a served id when it is not one itself: names holds the gateway's other
 	// names for each model (vendor-stripped id, alias_names), snapshots the
@@ -92,74 +41,45 @@ type Builder struct {
 	// Guarded by mu; rebuilt by setCatalog with lastCatalog.
 	names     map[string]string
 	snapshots map[string]string
-	// provenance is where each candidate's price and priors came from, keyed
-	// by slug. Guarded by mu; rebuilt with cached on every successful refresh.
-	provenance map[string]CandidateProvenance
-	// stats describes the AA snapshot behind cached. Guarded by mu; set
-	// wherever provenance is.
-	stats CatalogStats
 	// lastRefreshAttempt is when refresh() was last invoked, success or
 	// failure. Guarded by mu. Gates re-attempts on a stale cache so a failing
-	// provider is retried at most once per refreshFailureCooldown.
+	// gateway is retried at most once per refreshFailureCooldown.
 	lastRefreshAttempt time.Time
 	// lastRefreshErr is the error of the most recent refresh, nil after a
 	// successful one. Guarded by mu.
 	lastRefreshErr error
-
-	// claudeCode enables the Claude Code catalog; the claudeCode* fields
-	// are rebuilt with cached from the same AA fetch. Guarded by mu.
-	claudeCode             bool
-	claudeCodeCached       []protocol.CandidateModel
-	claudeCodeCatalog      map[string]orEntry
-	claudeCodeProvenance   map[string]CandidateProvenance
-	claudeCodeServedScored int
 }
 
 // BuilderOption configures a Builder after construction.
 type BuilderOption func(*Builder)
 
 // WithEndpoint switches the Builder to the openai endpoint leg: it fetches the
-// endpoint's /v1/models (authenticated), joins each served model to its AA
-// family by canonical key, and applies per-slug operator overrides from
-// priors.
-func WithEndpoint(baseURL, apiKey string, priors map[string]PriorOverride) BuilderOption {
+// endpoint's /models, authenticated with apiKey.
+func WithEndpoint(baseURL, apiKey string) BuilderOption {
 	return func(b *Builder) {
 		b.endpointBaseURL = baseURL
 		b.endpointAPIKey = apiKey
-		b.priors = priors
 	}
 }
 
-// WithReasoningEffort names the reasoning effort the openai endpoint pins for
-// the OpenAI models it serves. A served OpenAI model whose id does not name
-// its own effort is then scored from its family's row for this effort when
-// AA has one; models of other creators are scored as if no effort were set.
-func WithReasoningEffort(effort string) BuilderOption {
+// WithOpenRouterURL overrides the OpenRouter models URL, for a test server.
+// An empty value keeps the default.
+func WithOpenRouterURL(url string) BuilderOption {
 	return func(b *Builder) {
-		b.reasoningEffort = effort
+		if url != "" {
+			b.orEndpoint = url
+		}
 	}
 }
 
-// WithFavorites registers operator-configured favorite slugs; they pass the
-// Served() vendor screen regardless of vendor.
-func WithFavorites(favs []string) BuilderOption {
-	return func(b *Builder) { b.favorites = favs }
-}
-
-// NewBuilder constructs a Builder. floor<=0 defaults to 0.50; ttl<=0 to 6h.
-func NewBuilder(aaKey string, floor float64, allowlist []string, ttl time.Duration, opts ...BuilderOption) *Builder {
-	if floor <= 0 {
-		floor = 0.50
-	}
-
+// NewBuilder constructs a Builder on the OpenRouter leg unless WithEndpoint
+// says otherwise. ttl<=0 defaults to 6h.
+func NewBuilder(ttl time.Duration, opts ...BuilderOption) *Builder {
 	if ttl <= 0 {
 		ttl = 6 * time.Hour
 	}
 
-	b := &Builder{
-		aaEndpoint: AADefaultEndpoint, orEndpoint: ORDefaultEndpoint,
-		aaKey: aaKey, floor: floor, allowlist: allowlist, ttl: ttl,
-	}
+	b := &Builder{orEndpoint: ORDefaultEndpoint, ttl: ttl}
 
 	for _, opt := range opts {
 		opt(b)
@@ -170,15 +90,13 @@ func NewBuilder(aaKey string, floor float64, allowlist []string, ttl time.Durati
 
 // refreshIfStaleLocked checks whether the cache is stale and refreshes it if
 // so. Must be called with b.mu held. On refresh failure it logs, leaves
-// b.cached unchanged (last-good), and backs off: no re-attempt happens until
-// refreshFailureCooldown has elapsed since the last attempt, so a provider
-// outage costs at most one fetch per cooldown window instead of one per call.
-// On success it updates b.cached, b.cachedAt, and b.lastCatalog (via
-// b.refresh). Note: a successful refresh also stamps lastRefreshAttempt, which
-// is harmless because the TTL check short-circuits until expiry and every
-// realistic TTL far exceeds the cooldown.
+// lastCatalog unchanged (last-good), and backs off: no re-attempt happens
+// until refreshFailureCooldown has elapsed since the last attempt. A
+// successful refresh also stamps lastRefreshAttempt, which is harmless
+// because the TTL check short-circuits until expiry and every realistic TTL
+// far exceeds the cooldown.
 func (b *Builder) refreshIfStaleLocked(ctx context.Context) {
-	if b.cached != nil && time.Since(b.cachedAt) < b.ttl {
+	if b.lastCatalog != nil && time.Since(b.cachedAt) < b.ttl {
 		return
 	}
 
@@ -188,86 +106,40 @@ func (b *Builder) refreshIfStaleLocked(ctx context.Context) {
 
 	b.lastRefreshAttempt = time.Now()
 
-	fresh, err := b.refresh(ctx)
+	err := b.refresh(ctx)
 	b.lastRefreshErr = err
 
 	if err != nil {
 		slog.Warn("model catalog refresh failed; using last-good and backing off",
-			"error", err, "have", b.cached != nil, "cooldown", refreshFailureCooldown)
+			"error", err, "have", b.lastCatalog != nil, "cooldown", refreshFailureCooldown)
 
 		return
 	}
 
-	b.cached, b.cachedAt = fresh, time.Now()
+	b.cachedAt = time.Now()
 }
 
-// Candidates returns the current candidate set, refreshing if the cache is
-// stale. On refresh failure it logs and returns the last-good snapshot (nil
-// only if no successful build has ever happened).
-//
-// A nil receiver yields nil (no candidates) without panicking - this handles
-// the typed-nil-interface case where a nil *Builder is boxed into an
-// interface value before the caller's nil check runs.
-func (b *Builder) Candidates(ctx context.Context) []protocol.CandidateModel {
-	if b == nil {
-		return nil
+// refresh fetches the gateway's list on the configured leg and installs it.
+// Caller holds b.mu.
+func (b *Builder) refresh(ctx context.Context) error {
+	var (
+		cat map[string]orEntry
+		err error
+	)
+
+	if b.endpointBaseURL != "" {
+		cat, err = fetchEndpointCatalog(ctx, b.endpointBaseURL, b.endpointAPIKey)
+	} else {
+		cat, err = fetchORCatalog(ctx, b.orEndpoint)
 	}
 
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	b.refreshIfStaleLocked(ctx)
-
-	return b.cached
-}
-
-// LastRefreshed is when the snapshot Candidates serves was built, refreshing
-// first if stale; zero before the first successful refresh and on a nil
-// receiver. No production caller; kept until the AA catalog is removed.
-func (b *Builder) LastRefreshed(ctx context.Context) time.Time {
-	if b == nil {
-		return time.Time{}
+	if err != nil {
+		return err
 	}
 
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	b.setCatalog(cat)
 
-	b.refreshIfStaleLocked(ctx)
-
-	return b.cachedAt
-}
-
-// Provenance reports where each candidate's price and priors came from,
-// keyed by slug. It refreshes if stale, like Candidates, and describes the
-// same snapshot. Nil on a nil receiver or before the first successful
-// refresh.
-func (b *Builder) Provenance(ctx context.Context) map[string]CandidateProvenance {
-	if b == nil {
-		return nil
-	}
-
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	b.refreshIfStaleLocked(ctx)
-
-	return maps.Clone(b.provenance)
-}
-
-// Stats describes the AA snapshot behind the current candidates. It refreshes
-// if stale, like Provenance. Zero on a nil receiver or before the first
-// successful refresh.
-func (b *Builder) Stats(ctx context.Context) CatalogStats {
-	if b == nil {
-		return CatalogStats{}
-	}
-
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	b.refreshIfStaleLocked(ctx)
-
-	return b.stats
+	return nil
 }
 
 // ModelPrice is the per-token price set for one served model. CacheRead and
@@ -277,15 +149,13 @@ type ModelPrice struct {
 	Prompt, Completion, CacheRead, CacheWrite float64
 }
 
-// Rate returns the per-token price set for slug from the most recent raw
-// catalog (every served model, refreshing if stale). ok is false when the
-// slug is not served, names two served models at once, or names a served
-// model without a published price; a model published at 0 is ok at 0. Unlike
-// Candidates, this is not filtered to
-// AA-rated/floor-clearing models, so picker-only and below-floor models are
-// still priced. slug may be the name the gateway echoed in a completion
-// rather than the served id (claude-opus-5 for anthropic/claude-opus-5, or
-// a dated snapshot); see entryFor.
+// Rate returns the per-token price set for slug from the most recent gateway
+// list (every served model, tool-capable or not, refreshing if stale). ok is
+// false when the slug is not served, names two served models at once, or
+// names a served model without a published price; a model published at 0 is
+// ok at 0. slug may be the name the gateway echoed in a completion rather
+// than the served id (claude-opus-5 for anthropic/claude-opus-5, or a dated
+// snapshot); see entryFor.
 func (b *Builder) Rate(ctx context.Context, slug string) (ModelPrice, bool) {
 	if b == nil {
 		return ModelPrice{}, false
@@ -311,12 +181,11 @@ func (b *Builder) Rate(ctx context.Context, slug string) (ModelPrice, bool) {
 
 // ContextWindow returns the context length in tokens of the model a name
 // resolves to, by the same lookup as Rate: the exact slug on the OpenRouter
-// leg, plus the gateway's other names on the endpoint leg. No vendor screen.
-// A Claude Code ID the served catalog lacks takes the window the Claude Code
-// catalog sized it with, else the default Claude Code window if it is an
-// alias or a well-formed ID.
-// Otherwise 0 on a nil receiver, an unknown name, or an entry without a
-// context length.
+// leg, plus the gateway's other names on the endpoint leg. A name the list
+// does not serve takes the default Claude Code window when it is a Claude
+// Code alias or a well-formed ID. Otherwise 0 on an unknown name or an entry
+// without a context length. A nil receiver answers from the Claude Code rule
+// alone.
 func (b *Builder) ContextWindow(ctx context.Context, name string) int {
 	if b == nil {
 		return claudeCodeContextWindow(name)
@@ -327,16 +196,11 @@ func (b *Builder) ContextWindow(ctx context.Context, name string) int {
 
 	b.refreshIfStaleLocked(ctx)
 
-	e, found := b.entryFor(name)
-	if !found {
-		if cc, ok := b.claudeCodeCatalog[name]; ok {
-			return cc.ContextWindow
-		}
-
-		return claudeCodeContextWindow(name)
+	if e, found := b.entryFor(name); found {
+		return e.ContextWindow
 	}
 
-	return e.ContextWindow
+	return claudeCodeContextWindow(name)
 }
 
 // entryFor resolves a model name to its catalog entry. A usage report
@@ -366,8 +230,8 @@ func (b *Builder) entryFor(name string) (orEntry, bool) {
 	return orEntry{}, false
 }
 
-// setCatalog installs cat as the served catalog behind Rate, Served and
-// Validate and rebuilds the name index entryFor reads. The index is built
+// setCatalog installs cat as the served catalog behind Rate, ContextWindow
+// and Models and rebuilds the name index entryFor reads. The index is built
 // on the endpoint leg only: OpenRouter echoes the served slug in every
 // completion, so a usage report there always hits the catalog directly and
 // that leg keeps its exact-only lookup. Caller holds b.mu.
@@ -432,79 +296,6 @@ func indexCatalogNames(cat map[string]orEntry) (names, snapshots map[string]stri
 	return names, snapshots
 }
 
-// ServedModel is one entry of the Served model set.
-type ServedModel struct {
-	Slug          string
-	ContextWindow int
-}
-
-// Served returns the catalog, refreshing if stale, sorted by slug: on the
-// OpenRouter leg screened to the allowlist prefixes plus openrouter/auto and
-// the favorites, on the endpoint leg unfiltered. Nil on a nil receiver or
-// before any fetch. No production caller; kept until the AA catalog is removed.
-func (b *Builder) Served(ctx context.Context) []ServedModel {
-	if b == nil {
-		return nil
-	}
-
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	b.refreshIfStaleLocked(ctx)
-
-	if len(b.lastCatalog) == 0 {
-		return nil
-	}
-
-	screen := b.endpointBaseURL == ""
-
-	var allowed map[string]bool
-	if screen {
-		allowed = allowedORPrefixes(b.allowlist)
-	}
-
-	favs := make(map[string]bool, len(b.favorites))
-	for _, f := range b.favorites {
-		favs[f] = true
-	}
-
-	out := make([]ServedModel, 0, len(b.lastCatalog))
-
-	for slug, e := range b.lastCatalog {
-		if screen && !servedSlugAllowed(slug, allowed, favs) {
-			continue
-		}
-
-		out = append(out, ServedModel{Slug: slug, ContextWindow: e.ContextWindow})
-	}
-
-	if len(out) == 0 {
-		return nil
-	}
-
-	sort.Slice(out, func(i, j int) bool { return out[i].Slug < out[j].Slug })
-
-	return out
-}
-
-// Validate reports whether slug is in the Served set, failing open on a nil
-// receiver or an empty catalog. No production caller; kept until the AA
-// catalog is removed.
-func (b *Builder) Validate(ctx context.Context, slug string) bool {
-	served := b.Served(ctx)
-	if len(served) == 0 {
-		return true
-	}
-
-	for _, m := range served {
-		if m.Slug == slug {
-			return true
-		}
-	}
-
-	return false
-}
-
 // ErrNoCatalog is what Models reports on a nil Builder: no model catalog is
 // configured, so the list cannot be loaded.
 var ErrNoCatalog = errors.New("no model catalog configured")
@@ -523,9 +314,9 @@ type Model struct {
 }
 
 // Models returns the gateway's tool-capable models, sorted by ID, refreshing
-// if stale. Unlike Served there is no vendor screen. Until a refresh has
-// loaded the gateway list it returns the last refresh error; after that it
-// serves the last list it loaded, even when a later refresh fails.
+// if stale. Until a refresh has loaded the gateway list it returns the last
+// refresh error; after that it serves the last list it loaded, even when a
+// later refresh fails.
 func (b *Builder) Models(ctx context.Context) ([]Model, error) {
 	if b == nil {
 		return nil, ErrNoCatalog
@@ -567,543 +358,4 @@ func (b *Builder) Models(ctx context.Context) ([]Model, error) {
 	slices.SortFunc(out, func(a, c Model) int { return strings.Compare(a.ID, c.ID) })
 
 	return out, nil
-}
-
-// Floor returns the quality floor configured for this Builder.
-func (b *Builder) Floor() float64 {
-	return b.floor
-}
-
-func (b *Builder) refresh(ctx context.Context) ([]protocol.CandidateModel, error) {
-	// Endpoint leg (openai type): pricing comes from the endpoint's own /models
-	// and is independent of Artificial Analysis, so fetch it whenever configured
-	// - even without an AA key. This lets a chat-only deployment (no agent
-	// backend, no AA key) still price endpoint-served models via Rate().
-	if b.endpointBaseURL != "" {
-		ep, err := fetchEndpointCatalog(ctx, b.endpointBaseURL, b.endpointAPIKey)
-		if err != nil {
-			return nil, err
-		}
-
-		// Prices come from the gateway alone, so its list is adopted before
-		// the AA fetch: an AA outage leaves Rate on the fresh list and the
-		// candidates on their last good set.
-		b.setCatalog(ep)
-
-		// Without an AA key there are no selection candidates (the complexity
-		// selector is an agent-only concern), but per-slug pricing is populated.
-		if b.aaKey == "" {
-			b.provenance = map[string]CandidateProvenance{}
-			b.stats = CatalogStats{}
-
-			return []protocol.CandidateModel{}, nil
-		}
-
-		aaCat, err := fetchAAModels(ctx, b.aaEndpoint, b.aaKey)
-		if err != nil {
-			return nil, err
-		}
-
-		aa := aaCat.Models
-
-		b.refreshClaudeCode(aa, ep)
-
-		built, exclusions := buildEndpointCandidates(aa, ep, b.priors, b.floor, b.allowlist, b.reasoningEffort)
-
-		// Deterministic audit trail: the build iterates the endpoint map, so
-		// both lists arrive in map order. Sort by slug so refresh-to-refresh
-		// logs are diffable (Served() sorts the same way).
-		slices.SortFunc(exclusions, func(a, c aaExclusion) int { return strings.Compare(a.Slug, c.Slug) })
-		slices.SortFunc(built, func(a, c aaScored) int { return strings.Compare(a.Candidate.Slug, c.Candidate.Slug) })
-
-		// "Served but unselectable" is a loud condition, not a silent one: a
-		// served model that could otherwise have been a candidate yields no
-		// candidate means selection will fall back to the default model for
-		// that quality. One WARN per excluded model, naming the slug, the
-		// reason, and what was tried.
-		for _, x := range exclusions {
-			attrs := []any{"slug", x.Slug, "reason", x.Reason}
-
-			if len(x.Keys) > 0 {
-				attrs = append(attrs, "keys", strings.Join(x.Keys, ","))
-			}
-
-			if len(x.Family) > 0 {
-				attrs = append(attrs, "family", strings.Join(x.Family, ","))
-			}
-
-			if x.Source != "" {
-				attrs = append(attrs, "source", x.Source)
-			}
-
-			slog.Warn("endpoint model not selectable", attrs...)
-		}
-
-		// Resolved candidate set: one line per served candidate with its
-		// priors, how it was joined, the AA row it was scored from, and where
-		// its price came from, so the operator can audit the join.
-		for _, s := range built {
-			slog.Info("endpoint model scored",
-				"slug", s.Candidate.Slug, "coder_prior", s.Candidate.CoderPrior,
-				"reviewer_prior", s.Candidate.ReviewerPrior, "join", s.Join,
-				"source", s.Source, "effort", s.Effort, "price_source", s.PriceSource)
-
-			if s.PriceSource == priceSourceNone {
-				slog.Warn("candidate has no price from the gateway or Artificial Analysis; the selector will treat it as free",
-					"slug", s.Candidate.Slug)
-			}
-		}
-
-		cands := make([]protocol.CandidateModel, 0, len(built))
-		for _, s := range built {
-			cands = append(cands, s.Candidate)
-		}
-
-		b.provenance = scoredProvenance(built)
-		b.stats = catalogStats(aaCat.IndexVersion, aa, endpointServedScored(built, exclusions))
-
-		return cands, nil
-	}
-
-	// OpenRouter leg: the OR catalog is public and unauthenticated - fetch it
-	// even without an AA key so Rate/Served/Validate work on AA-less
-	// deployments. Candidates still require AA to normalize prior indices.
-	or, err := fetchORCatalog(ctx, b.orEndpoint)
-	if err != nil {
-		return nil, err
-	}
-
-	b.setCatalog(or)
-
-	if b.aaKey == "" {
-		b.provenance = map[string]CandidateProvenance{}
-		b.stats = CatalogStats{}
-
-		return []protocol.CandidateModel{}, nil
-	}
-
-	aaCat, err := fetchAAModels(ctx, b.aaEndpoint, b.aaKey)
-	if err != nil {
-		return nil, err
-	}
-
-	aa := aaCat.Models
-
-	b.refreshClaudeCode(aa, or)
-
-	cands := build(aa, or, b.floor, b.allowlist)
-
-	// OpenRouter prices every model it serves: the served catalog is the
-	// gateway for this leg. build does not report which AA row it scored a
-	// slug from, so ScoredFrom stays empty here.
-	prov := make(map[string]CandidateProvenance, len(cands))
-	for _, c := range cands {
-		prov[c.Slug] = CandidateProvenance{PriceSource: string(priceSourceGateway), PriorSource: PriorSourceAA}
-	}
-
-	b.provenance = prov
-	b.stats = catalogStats(aaCat.IndexVersion, aa, orServedScored(aa, or))
-
-	return cands, nil
-}
-
-// refreshClaudeCode rebuilds the Claude Code pair from the AA rows a refresh
-// just fetched. Called with mu held, only after a successful AA fetch, so a
-// failed refresh keeps the last good pair.
-func (b *Builder) refreshClaudeCode(aa []aaModel, served map[string]orEntry) {
-	if !b.claudeCode {
-		return
-	}
-
-	b.claudeCodeCached, b.claudeCodeCatalog, b.claudeCodeProvenance, b.claudeCodeServedScored = buildClaudeCode(aa, served, b.floor)
-}
-
-// scoredProvenance is the provenance of each scored candidate, keyed by slug.
-func scoredProvenance(built []aaScored) map[string]CandidateProvenance {
-	prov := make(map[string]CandidateProvenance, len(built))
-
-	for _, s := range built {
-		p := CandidateProvenance{PriceSource: string(s.PriceSource), PriorSource: PriorSourceModelPriors}
-		if s.Join == joinAutomatic {
-			p.ScoredFrom = s.Source
-			p.PriorSource = PriorSourceAA
-		}
-
-		prov[s.Candidate.Slug] = p
-	}
-
-	return prov
-}
-
-// build is the pure transform: normalize the intelligence index against the
-// response-wide max, which is both the coder and the reviewer prior, keep
-// trusted-creator models clearing the floor, map to OR, collapse effort
-// variants (same OR slug -> highest prior), join price/window/tools. Effort
-// collapse falls out of keying by OR slug.
-func build(aa []aaModel, or map[string]orEntry, floor float64, allow []string) []protocol.CandidateModel {
-	maxIntel := maxIntelligence(aa)
-
-	if maxIntel <= 0 {
-		return []protocol.CandidateModel{}
-	}
-
-	byOR := map[string]protocol.CandidateModel{}
-
-	for _, m := range aa {
-		if m.IntelIndex == nil || !isTrusted(m.Creator, allow) {
-			continue
-		}
-
-		prior := norm(m.IntelIndex, maxIntel)
-		if prior < floor {
-			continue
-		}
-
-		orSlug, ok := mapAASlug(m.Slug, m.Creator)
-		if !ok {
-			slog.Debug("unmapped AA model skipped", "slug", m.Slug, "creator", m.Creator)
-
-			continue
-		}
-
-		e, ok := or[orSlug]
-		if !ok || !e.Tools {
-			continue // not on OR, or not tool-capable
-		}
-
-		// Rows that collapse onto one OR slug share its price and window, so
-		// on equal priors the candidates are identical and the first stays.
-		if prev, exists := byOR[orSlug]; exists && prior <= prev.CoderPrior {
-			continue
-		}
-
-		byOR[orSlug] = protocol.CandidateModel{
-			Slug:                  orSlug,
-			PromptPricePerTok:     e.PromptPrice,
-			CompletionPricePerTok: e.CompletionPrice,
-			ContextWindow:         e.ContextWindow,
-			CoderPrior:            prior,
-			ReviewerPrior:         prior,
-			Creator:               m.Creator,
-		}
-	}
-
-	out := make([]protocol.CandidateModel, 0, len(byOR))
-	for _, c := range byOR {
-		out = append(out, c)
-	}
-
-	return out
-}
-
-// catalogStats assembles the snapshot stats from the AA rows.
-func catalogStats(version string, aa []aaModel, servedScored int) CatalogStats {
-	s := CatalogStats{IndexVersion: version, ServedScored: servedScored, BestAAScore: maxIntelligence(aa)}
-
-	for _, m := range aa {
-		if m.IntelIndex != nil {
-			s.AAScored++
-		}
-	}
-
-	return s
-}
-
-// orServedScored counts distinct tool-capable OR slugs that an AA row with an
-// intelligence index maps to, independent of the allowlist and the floor.
-func orServedScored(aa []aaModel, or map[string]orEntry) int {
-	seen := map[string]struct{}{}
-
-	for _, m := range aa {
-		if m.IntelIndex == nil {
-			continue
-		}
-
-		orSlug, ok := mapAASlug(m.Slug, m.Creator)
-		if !ok {
-			continue
-		}
-
-		if e, ok := or[orSlug]; ok && e.Tools {
-			seen[orSlug] = struct{}{}
-		}
-	}
-
-	return len(seen)
-}
-
-// endpointServedScored counts served models joined to a scored AA row: every
-// automatic candidate plus those the allowlist or the floor then excluded
-// (both carry the joined row as Source). model_priors entries are not joined.
-func endpointServedScored(scored []aaScored, exclusions []aaExclusion) int {
-	n := 0
-
-	for _, s := range scored {
-		if s.Join == joinAutomatic {
-			n++
-		}
-	}
-
-	for _, x := range exclusions {
-		if (x.Reason == exclNotAllowed || x.Reason == exclBelowFloor) && x.Source != "" {
-			n++
-		}
-	}
-
-	return n
-}
-
-func norm(idx *float64, maxVal float64) float64 {
-	if idx == nil || maxVal <= 0 {
-		return 0
-	}
-
-	n := *idx / maxVal
-	if n < 0 {
-		return 0
-	}
-
-	if n > 1 {
-		return 1
-	}
-
-	return n
-}
-
-// maxIntelligence returns the response-wide maximum intelligence index, the
-// normalization denominator shared by both catalog build legs.
-func maxIntelligence(aa []aaModel) float64 {
-	var maxIntel float64
-
-	for _, m := range aa {
-		if m.IntelIndex != nil && *m.IntelIndex > maxIntel {
-			maxIntel = *m.IntelIndex
-		}
-	}
-
-	return maxIntel
-}
-
-// PriorOverride is an operator-supplied prior (already on the normalized 0..1
-// scale) for an endpoint slug AA does not rate. Mapped from config in main.go.
-type PriorOverride struct {
-	Coder    float64
-	Reviewer float64
-}
-
-// aaExclusionReason names why a served endpoint model did not become a
-// selection candidate.
-type aaExclusionReason string
-
-const (
-	exclNoFamily   aaExclusionReason = "no AA family matches this model"
-	exclUnscored   aaExclusionReason = "AA family has no usable scores"
-	exclNotAllowed aaExclusionReason = "creator not in the allowlist"
-	exclBelowFloor aaExclusionReason = "below the quality floor for both roles"
-	exclNoTools    aaExclusionReason = "gateway reports the model cannot use tools; model_priors entry ignored"
-)
-
-// aaExclusion is one served endpoint model that produced no candidate, with
-// what the join tried so the miss can be reported: Keys for exclNoFamily,
-// Family for exclUnscored, Source (the AA slug it joined) when a join
-// happened before the exclusion.
-type aaExclusion struct {
-	Slug   string
-	Reason aaExclusionReason
-	Keys   []string
-	Family []string
-	Source string
-}
-
-// candidatePrice resolves the price a selection candidate ranks on and where
-// it came from: the gateway's own price when it published a non-zero one,
-// else the joined AA row's list price, else 0. It never reaches the catalog
-// entry behind Rate(). row is nil on the model_priors path.
-func candidatePrice(e orEntry, row *aaModel) (prompt, completion float64, source priceSource) {
-	switch {
-	case e.PromptPrice != 0 || e.CompletionPrice != 0:
-		return e.PromptPrice, e.CompletionPrice, priceSourceGateway
-	case row != nil && row.priced():
-		return row.PromptPrice, row.CompletionPrice, priceSourceAA
-	default:
-		return 0, 0, priceSourceNone
-	}
-}
-
-// How a candidate's priors were obtained, for the refresh log.
-const (
-	joinModelPriors = "model_priors"
-	joinAutomatic   = "automatic"
-)
-
-// aaScored pairs a resolved candidate with the provenance of its priors for
-// the refresh log - Join says how ("model_priors override" or the AA row it
-// was scored from in Source), Effort the reasoning effort the join looked
-// for (the served id's own suffix, else the gateway's for an OpenAI family;
-// empty when neither) - and of its price.
-type aaScored struct {
-	Candidate   protocol.CandidateModel
-	Join        string
-	Source      string
-	Effort      string
-	PriceSource priceSource
-}
-
-// buildEndpointCandidates scores each tool-capable served slug for the openai leg. A
-// model_priors override for a tool-capable slug is used verbatim: no AA join, no allowlist screen,
-// creator unknown; for a tool-incapable slug the entry is excluded with exclNoTools. Every other slug joins its AA family
-// automatically: the served id and each gateway alias reduce to family keys,
-// the first key with rows wins, and the closest scored row in that family
-// supplies the priors, preferring the row for the wanted reasoning effort
-// (the served name's own suffix, else the gateway's `effort` argument, which
-// reaches OpenAI families only); its creator must pass the allowlist.
-// Everything that yields no floor-clearing candidate is returned as an
-// exclusion with its reason and what was tried.
-func buildEndpointCandidates(aa []aaModel, endpoint map[string]orEntry, priors map[string]PriorOverride, floor float64, allow []string, effort string) (scored []aaScored, exclusions []aaExclusion) {
-	maxIntel := maxIntelligence(aa)
-	idx := indexFamilies(aa)
-
-	for slug, e := range endpoint {
-		if !e.Tools {
-			if _, ok := priors[slug]; ok {
-				exclusions = append(exclusions, aaExclusion{Slug: slug, Reason: exclNoTools})
-			}
-
-			continue // endpoint reports the model cannot use tools
-		}
-
-		if p, ok := priors[slug]; ok {
-			if p.Coder < floor && p.Reviewer < floor {
-				exclusions = append(exclusions, aaExclusion{Slug: slug, Reason: exclBelowFloor})
-
-				continue
-			}
-
-			prompt, completion, priceSrc := candidatePrice(e, nil)
-
-			scored = append(scored, aaScored{
-				Candidate: protocol.CandidateModel{
-					Slug:                  slug,
-					PromptPricePerTok:     prompt,
-					CompletionPricePerTok: completion,
-					ContextWindow:         e.ContextWindow,
-					CoderPrior:            p.Coder,
-					ReviewerPrior:         p.Reviewer,
-				},
-				Join:        joinModelPriors,
-				Source:      "model_priors override",
-				PriceSource: priceSrc,
-			})
-
-			continue
-		}
-
-		keys := lookupKeys(slug, e.Aliases)
-
-		lk, found := firstFamily(idx, keys)
-		if !found {
-			tried := make([]string, 0, len(keys))
-			for _, k := range keys {
-				tried = append(tried, k.key)
-			}
-
-			exclusions = append(exclusions, aaExclusion{Slug: slug, Reason: exclNoFamily, Keys: tried})
-
-			continue
-		}
-
-		want := lk.effort
-		if want == "" && idx.creator(lk.key) == creatorOpenAI {
-			want = effort
-		}
-
-		m, ok := idx.closest(lk.key, want)
-		if !ok {
-			exclusions = append(exclusions, aaExclusion{Slug: slug, Reason: exclUnscored, Family: idx.slugs(lk.key)})
-
-			continue
-		}
-
-		if !isTrusted(m.Creator, allow) {
-			exclusions = append(exclusions, aaExclusion{Slug: slug, Reason: exclNotAllowed, Source: m.Slug})
-
-			continue
-		}
-
-		prior := norm(m.IntelIndex, maxIntel)
-		if prior < floor {
-			exclusions = append(exclusions, aaExclusion{Slug: slug, Reason: exclBelowFloor, Source: m.Slug})
-
-			continue
-		}
-
-		prompt, completion, priceSrc := candidatePrice(e, &m)
-
-		scored = append(scored, aaScored{
-			Candidate: protocol.CandidateModel{
-				Slug:                  slug,
-				PromptPricePerTok:     prompt,
-				CompletionPricePerTok: completion,
-				ContextWindow:         e.ContextWindow,
-				CoderPrior:            prior,
-				ReviewerPrior:         prior,
-				Creator:               m.Creator,
-			},
-			Join:        joinAutomatic,
-			Source:      m.Slug,
-			Effort:      want,
-			PriceSource: priceSrc,
-		})
-	}
-
-	return scored, exclusions
-}
-
-// lookupKey is one family key a served model is looked up under, with the
-// reasoning effort the name itself carried (gpt-5.2-high names high), empty
-// when it carried none.
-type lookupKey struct {
-	key    string
-	effort string
-}
-
-// lookupKeys is the ordered family keys a served model is looked up under:
-// its id (familyKeyParts drops any vendor prefix, so the vendor-stripped id is
-// the same key), then each gateway alias, without duplicate keys or empties.
-func lookupKeys(slug string, aliases []string) []lookupKey {
-	names := make([]string, 0, len(aliases)+1)
-	names = append(names, slug)
-	names = append(names, aliases...)
-
-	keys := make([]lookupKey, 0, len(names))
-	seen := map[string]bool{}
-
-	for _, n := range names {
-		k, efforts, _ := familyKeyParts(n)
-		if k == "" || seen[k] {
-			continue
-		}
-
-		seen[k] = true
-
-		lk := lookupKey{key: k}
-		if len(efforts) > 0 {
-			lk.effort = efforts[0]
-		}
-
-		keys = append(keys, lk)
-	}
-
-	return keys
-}
-
-// firstFamily returns the first key that has AA rows.
-func firstFamily(idx familyIndex, keys []lookupKey) (lookupKey, bool) {
-	for _, k := range keys {
-		if len(idx[k.key]) > 0 {
-			return k, true
-		}
-	}
-
-	return lookupKey{}, false
 }

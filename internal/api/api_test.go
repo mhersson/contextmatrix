@@ -18,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"github.com/mhersson/contextmatrix/internal/auth"
 	"github.com/mhersson/contextmatrix/internal/authstore"
@@ -2243,7 +2244,6 @@ func TestHumanOnlyFields_PatchEachField(t *testing.T) {
 		{"model_orchestrator", "anthropic/claude-opus-4", false, func(t *testing.T, c *board.Card) { assert.Empty(t, c.ModelOrchestrator) }},
 		{"model_coder", "anthropic/claude-opus-4", false, func(t *testing.T, c *board.Card) { assert.Empty(t, c.ModelCoder) }},
 		{"model_reviewer", "anthropic/claude-opus-4", false, func(t *testing.T, c *board.Card) { assert.Empty(t, c.ModelReviewer) }},
-		{"max_capability", true, false, func(t *testing.T, c *board.Card) { assert.False(t, c.MaxCapability) }},
 		{"mob_participants", 3, false, func(t *testing.T, c *board.Card) { assert.Zero(t, c.MobParticipants) }},
 		{"mob_phases", []string{"plan"}, false, func(t *testing.T, c *board.Card) { assert.Empty(t, c.MobPhases) }},
 		{"mob_guests", []string{"laptop"}, false, func(t *testing.T, c *board.Card) { assert.Empty(t, c.MobGuests) }},
@@ -2863,96 +2863,79 @@ func TestHumanOnlyFields_ModelPins_PatchCard(t *testing.T) {
 	})
 }
 
-// TestPatchCardMaxCapability covers the PATCH cases for max_capability:
-// human sets the flag, non-human agent gets 403 when trying to set it,
-// and omitting the field leaves the stored value unchanged.
-func TestPatchCardMaxCapability(t *testing.T) {
+// cardFileKeys decodes the YAML frontmatter of a stored card file into a map,
+// so a test can see every key the file holds, known to board.Card or not.
+func cardFileKeys(t *testing.T, path string) map[string]any {
+	t.Helper()
+
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	rest, ok := bytes.CutPrefix(data, []byte("---\n"))
+	require.True(t, ok)
+
+	fm, _, ok := bytes.Cut(rest, []byte("\n---"))
+	require.True(t, ok)
+
+	var keys map[string]any
+	require.NoError(t, yaml.Unmarshal(fm, &keys))
+
+	return keys
+}
+
+// TestRESTWritesIgnoreMaxCapability: a client still sending max_capability on
+// a card create, a card update or a card_defaults save succeeds, and no
+// stored file carries the key.
+func TestRESTWritesIgnoreMaxCapability(t *testing.T) {
 	svc, bus, cleanup := testSetup(t)
 	defer cleanup()
 
-	router := newTestRouter(RouterConfig{Service: svc, Bus: bus})
-
-	server := httptest.NewServer(router)
+	server := httptest.NewServer(newTestRouter(RouterConfig{Service: svc, Bus: bus}))
 	defer server.Close()
 
-	card, err := svc.CreateCard(context.Background(), "test-project", service.CreateCardInput{
-		Title: "MaxCapability patch test", Type: "task", Priority: "medium",
-	})
+	projectDir := filepath.Join(svc.Repos()[0].Dir, "test-project")
+
+	resp := doJSON(t, http.MethodPost, server.URL+"/api/projects/test-project/cards",
+		map[string]any{"title": "Stale client", "type": "task", "priority": "medium", "max_capability": true}, "")
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+
+	var card board.Card
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&card))
+	closeBody(t, resp.Body)
+
+	cardPath := filepath.Join(projectDir, "tasks", card.ID+".md")
+	assert.NotContains(t, cardFileKeys(t, cardPath), "max_capability")
+
+	resp = doJSON(t, http.MethodPatch, server.URL+"/api/projects/test-project/cards/"+card.ID,
+		map[string]any{"title": "Still stale", "max_capability": true}, "")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	closeBody(t, resp.Body)
+
+	keys := cardFileKeys(t, cardPath)
+	assert.Equal(t, "Still stale", keys["title"])
+	assert.NotContains(t, keys, "max_capability")
+
+	raw, err := json.Marshal(validUpdateProjectBody(nil))
 	require.NoError(t, err)
 
-	patchAs := func(t *testing.T, body, agentID string) *http.Response {
-		t.Helper()
+	var projectBody map[string]any
+	require.NoError(t, json.Unmarshal(raw, &projectBody))
+	projectBody["card_defaults"] = map[string]any{"autonomous": true, "max_capability": true}
 
-		req, _ := http.NewRequest(http.MethodPatch, server.URL+"/api/projects/test-project/cards/"+card.ID,
-			strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
+	resp = doJSON(t, http.MethodPut, server.URL+"/api/projects/test-project", projectBody, "")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	closeBody(t, resp.Body)
 
-		if agentID != "" {
-			req.Header.Set("X-Agent-ID", agentID)
-		}
+	data, err := os.ReadFile(filepath.Join(projectDir, ".board.yaml"))
+	require.NoError(t, err)
 
-		resp, err := http.DefaultClient.Do(req)
-		require.NoError(t, err)
+	var stored map[string]any
+	require.NoError(t, yaml.Unmarshal(data, &stored))
 
-		return resp
-	}
-
-	t.Run("PATCH max_capability=true as human sets the field", func(t *testing.T) {
-		resp := patchAs(t, `{"max_capability": true}`, "")
-		defer closeBody(t, resp.Body)
-
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-		var updated board.Card
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&updated))
-		assert.True(t, updated.MaxCapability)
-	})
-
-	t.Run("PATCH max_capability=false as human clears the field", func(t *testing.T) {
-		resp := patchAs(t, `{"max_capability": false}`, "")
-		defer closeBody(t, resp.Body)
-
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-		var updated board.Card
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&updated))
-		assert.False(t, updated.MaxCapability)
-	})
-
-	t.Run("PATCH with max_capability absent leaves stored value unchanged", func(t *testing.T) {
-		// First set it to true via the service layer.
-		_, err := svc.PatchCard(context.Background(), "test-project", card.ID, service.PatchCardInput{
-			MaxCapability: &[]bool{true}[0],
-		})
-		require.NoError(t, err)
-
-		// PATCH with no max_capability field at all.
-		resp := patchAs(t, `{"title": "no max_capability"}`, "")
-		defer closeBody(t, resp.Body)
-
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-
-		var updated board.Card
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&updated))
-		assert.True(t, updated.MaxCapability, "omitted max_capability must leave stored value unchanged")
-	})
-
-	t.Run("PATCH max_capability=true as non-human agent returns 403 HUMAN_ONLY_FIELD", func(t *testing.T) {
-		resp := patchAs(t, `{"max_capability": true}`, "agent:x")
-		defer closeBody(t, resp.Body)
-
-		assert.Equal(t, http.StatusForbidden, resp.StatusCode)
-
-		var apiErr APIError
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&apiErr))
-		assert.Equal(t, ErrCodeHumanOnlyField, apiErr.Code)
-		assert.Contains(t, apiErr.Details, "max_capability")
-
-		// Verify the card was NOT modified - still true from the prior subtest.
-		reloaded, err := svc.GetCard(context.Background(), "test-project", card.ID)
-		require.NoError(t, err)
-		assert.True(t, reloaded.MaxCapability, "non-human PATCH must not change max_capability")
-	})
+	defaults, ok := stored["card_defaults"].(map[string]any)
+	require.True(t, ok, "card_defaults must be stored")
+	assert.Equal(t, true, defaults["autonomous"])
+	assert.NotContains(t, defaults, "max_capability")
 }
 
 func TestHumanOnlyFields_ModelPins_CreateCard(t *testing.T) {

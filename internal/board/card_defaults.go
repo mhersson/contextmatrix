@@ -14,7 +14,6 @@ import "slices"
 // parent card whose branch carries the work.
 type CardDefaults struct {
 	Autonomous         bool     `yaml:"autonomous,omitempty"           json:"autonomous"`
-	MaxCapability      bool     `yaml:"max_capability,omitempty"       json:"max_capability"`
 	MobParticipants    int      `yaml:"mob_participants,omitempty"     json:"mob_participants"`
 	MobPhases          []string `yaml:"mob_phases,omitempty"           json:"mob_phases,omitempty"`
 	CreatePR           *bool    `yaml:"create_pr,omitempty"            json:"create_pr,omitempty"`
@@ -68,7 +67,7 @@ func (d *CardDefaults) Normalize() *CardDefaults {
 		n.MobPhases = nil
 	}
 
-	if !n.Autonomous && !n.MaxCapability && n.MobParticipants == 0 &&
+	if !n.Autonomous && n.MobParticipants == 0 &&
 		n.MobPhases == nil && n.CreatePR == nil && !n.AwaitCI && !n.AwaitCopilotReview {
 		return nil
 	}

@@ -27,7 +27,6 @@ func TestDefaultsRoundTrip(t *testing.T) {
 
 	// Backends are present, complete, and disabled.
 	assert.Contains(t, text, "backends:\n")
-	assert.Contains(t, text, "aa_api_key:")
 	assert.Contains(t, text, "default_model:")
 	require.NotNil(t, back.Backends.Agent)
 	require.NotNil(t, back.Backends.Chat)

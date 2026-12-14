@@ -11,7 +11,6 @@ func TestResolveCardDefaults_NilIsBuiltin(t *testing.T) {
 	got := ResolveCardDefaults(nil)
 
 	assert.False(t, got.Autonomous)
-	assert.False(t, got.MaxCapability)
 	assert.Equal(t, 0, got.MobParticipants)
 	assert.Nil(t, got.MobPhases)
 	require.NotNil(t, got.CreatePR, "resolved defaults must carry a concrete create_pr")
@@ -85,7 +84,7 @@ func TestCardDefaults_ProjectYAMLRoundTrip(t *testing.T) {
 		Priorities:  []string{"medium"},
 		Transitions: map[string][]string{"todo": {"in_progress"}, "stalled": {"todo"}, "not_planned": {"todo"}},
 		CardDefaults: &CardDefaults{
-			Autonomous: true, MaxCapability: true, MobParticipants: 3, MobPhases: []string{"review"},
+			Autonomous: true, MobParticipants: 3, MobPhases: []string{"review"},
 			CreatePR: new(false), AwaitCI: true, AwaitCopilotReview: true,
 		},
 	}
@@ -96,7 +95,6 @@ func TestCardDefaults_ProjectYAMLRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, loaded.CardDefaults)
 	assert.True(t, loaded.CardDefaults.Autonomous)
-	assert.True(t, loaded.CardDefaults.MaxCapability)
 	assert.Equal(t, 3, loaded.CardDefaults.MobParticipants)
 	assert.Equal(t, []string{"review"}, loaded.CardDefaults.MobPhases)
 	require.NotNil(t, loaded.CardDefaults.CreatePR)

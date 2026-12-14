@@ -1,17 +1,22 @@
 package service
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"github.com/mhersson/contextmatrix/internal/board"
 	"github.com/mhersson/contextmatrix/internal/modelcatalog"
@@ -850,52 +855,70 @@ func TestPatchCardUpsertSection(t *testing.T) {
 	})
 }
 
-// TestCreatePatchCard_MaxCapability verifies that MaxCapability survives
-// create (true), PATCH nil leaves it unchanged, PATCH false clears and
-// PATCH true sets.
-func TestCreatePatchCard_MaxCapability(t *testing.T) {
-	svc, _, cleanup := setupTest(t)
+// withFrontmatterKey inserts line as the first frontmatter key of a
+// serialized card.
+func withFrontmatterKey(t *testing.T, card []byte, line string) []byte {
+	t.Helper()
+
+	rest, ok := bytes.CutPrefix(card, []byte("---\n"))
+	require.True(t, ok, "serialized card must open with a frontmatter delimiter")
+
+	return slices.Concat([]byte("---\n"+line+"\n"), rest)
+}
+
+// frontmatterKeys decodes the YAML frontmatter of a card file into a map, so
+// a test can see every key the file holds, known to board.Card or not.
+func frontmatterKeys(t *testing.T, data []byte) map[string]any {
+	t.Helper()
+
+	rest, ok := bytes.CutPrefix(data, []byte("---\n"))
+	require.True(t, ok)
+
+	fm, _, ok := bytes.Cut(rest, []byte("\n---"))
+	require.True(t, ok)
+
+	var keys map[string]any
+	require.NoError(t, yaml.Unmarshal(fm, &keys))
+
+	return keys
+}
+
+// TestPatchCard_RewriteDropsStoredMaxCapability: a card file holding
+// max_capability (a shared-board peer may still write it) loads, and the next
+// write of the card leaves the key out.
+func TestPatchCard_RewriteDropsStoredMaxCapability(t *testing.T) {
+	var cardPath string
+
+	svc, _, cleanup := setupSeededTest(t, func(projectDir string) {
+		created := time.Date(2026, 3, 30, 10, 0, 0, 0, time.UTC)
+		data, err := board.SerializeCard(&board.Card{
+			ID: "TEST-001", Title: "Stored card", Project: "test-project", Type: "task",
+			State: "todo", Priority: "medium", Autonomous: true, Created: created, Updated: created,
+		})
+		require.NoError(t, err)
+
+		cardPath = filepath.Join(projectDir, "tasks", "TEST-001.md")
+		require.NoError(t, os.WriteFile(cardPath, withFrontmatterKey(t, data, "max_capability: true"), 0o644))
+	})
 	defer cleanup()
 
 	ctx := context.Background()
 
-	// Create with MaxCapability true.
-	card, err := svc.CreateCard(ctx, "test-project", CreateCardInput{
-		Title:         "max cap test",
-		Type:          "task",
-		Priority:      "medium",
-		MaxCapability: new(true),
-	})
+	card, err := svc.GetCard(ctx, "test-project", "TEST-001")
 	require.NoError(t, err)
-	assert.True(t, card.MaxCapability)
+	assert.True(t, card.Autonomous)
 
-	// Reload and verify persistence.
-	reloaded, err := svc.GetCard(ctx, "test-project", card.ID)
+	title := "Renamed"
+	_, err = svc.PatchCard(ctx, "test-project", "TEST-001", PatchCardInput{Title: &title})
 	require.NoError(t, err)
-	assert.True(t, reloaded.MaxCapability)
 
-	// PATCH nil leaves MaxCapability unchanged.
-	newTitle := "max cap test patched"
-	patched, err := svc.PatchCard(ctx, "test-project", card.ID, PatchCardInput{
-		Title: &newTitle,
-	})
+	data, err := os.ReadFile(cardPath)
 	require.NoError(t, err)
-	assert.True(t, patched.MaxCapability, "nil MaxCapability must leave stored value unchanged")
 
-	// PATCH false clears it.
-	patched, err = svc.PatchCard(ctx, "test-project", card.ID, PatchCardInput{
-		MaxCapability: new(false),
-	})
-	require.NoError(t, err)
-	assert.False(t, patched.MaxCapability)
-
-	// PATCH true sets it.
-	maxCap := true
-	patched, err = svc.PatchCard(ctx, "test-project", card.ID, PatchCardInput{
-		MaxCapability: &maxCap,
-	})
-	require.NoError(t, err)
-	assert.True(t, patched.MaxCapability)
+	keys := frontmatterKeys(t, data)
+	assert.Equal(t, "Renamed", keys["title"])
+	assert.Equal(t, true, keys["autonomous"])
+	assert.NotContains(t, keys, "max_capability")
 }
 
 // TestCreatePatchCard_DependsOnLimit verifies that create and PATCH both

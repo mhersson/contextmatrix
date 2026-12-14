@@ -183,7 +183,6 @@ func mergeCards(base, ours, theirs *board.Card, project string, c Context) (*boa
 
 	// Flags and counters.
 	out.Autonomous = flag("autonomous", base.Autonomous, ours.Autonomous, theirs.Autonomous)
-	out.MaxCapability = flag("max_capability", base.MaxCapability, ours.MaxCapability, theirs.MaxCapability)
 	out.Vetted = flag("vetted", base.Vetted, ours.Vetted, theirs.Vetted)
 	out.CreatePR = flag("create_pr", base.CreatePR, ours.CreatePR, theirs.CreatePR)
 	out.AwaitCI = flag("await_ci", base.AwaitCI, ours.AwaitCI, theirs.AwaitCI)

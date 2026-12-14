@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"github.com/mhersson/contextmatrix/internal/board"
 )
@@ -73,6 +75,57 @@ func TestUpdateProject_CardDefaultsNormalizesCreatePRTrue(t *testing.T) {
 	assert.True(t, cfg.CardDefaults.CreatePROn())
 }
 
+// TestUpdateProject_RewriteDropsStoredFavoritesAndMaxCapability: a
+// .board.yaml holding favorites and card_defaults.max_capability (a
+// shared-board peer may still write them) loads with its other card defaults,
+// and the next project write leaves both keys out.
+func TestUpdateProject_RewriteDropsStoredFavoritesAndMaxCapability(t *testing.T) {
+	var configPath string
+
+	svc, _, cleanup := setupSeededTest(t, func(projectDir string) {
+		data, err := board.SerializeProjectConfig(testProject())
+		require.NoError(t, err)
+
+		data = append(data, []byte(`card_defaults:
+  autonomous: true
+  max_capability: true
+  await_ci: true
+favorites:
+  simple: [vendor/model-a]
+  complex:
+    reviewer: [vendor/model-b]
+`)...)
+
+		configPath = filepath.Join(projectDir, ".board.yaml")
+		require.NoError(t, os.WriteFile(configPath, data, 0o644))
+	})
+	defer cleanup()
+
+	ctx := context.Background()
+
+	cfg, err := svc.GetProject(ctx, "test-project")
+	require.NoError(t, err)
+	require.NotNil(t, cfg.CardDefaults)
+	assert.True(t, cfg.CardDefaults.Autonomous)
+	assert.True(t, cfg.CardDefaults.AwaitCI)
+
+	_, err = svc.UpdateProject(ctx, "test-project", cardDefaultsBaseInput(nil))
+	require.NoError(t, err)
+
+	data, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+
+	var stored map[string]any
+	require.NoError(t, yaml.Unmarshal(data, &stored))
+	assert.NotContains(t, stored, "favorites")
+
+	defaults, ok := stored["card_defaults"].(map[string]any)
+	require.True(t, ok, "card_defaults must survive the rewrite")
+	assert.Equal(t, true, defaults["autonomous"])
+	assert.Equal(t, true, defaults["await_ci"])
+	assert.NotContains(t, defaults, "max_capability")
+}
+
 func TestCopyProjectConfig_DeepCopiesCardDefaults(t *testing.T) {
 	src := &board.ProjectConfig{
 		Name: "p", Prefix: "P", NextID: 1,
@@ -101,7 +154,7 @@ func TestCreateCard_InheritsProjectCardDefaults(t *testing.T) {
 	defer cleanup()
 
 	setProjectCardDefaults(t, svc, &board.CardDefaults{
-		Autonomous: true, MaxCapability: true, MobParticipants: 3, MobPhases: []string{"review"},
+		Autonomous: true, MobParticipants: 3, MobPhases: []string{"review"},
 		CreatePR: new(false), AwaitCI: true, AwaitCopilotReview: true,
 	})
 
@@ -112,7 +165,6 @@ func TestCreateCard_InheritsProjectCardDefaults(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.True(t, card.Autonomous)
-	assert.True(t, card.MaxCapability)
 	assert.Equal(t, 3, card.MobParticipants)
 	assert.Equal(t, []string{"review"}, card.MobPhases)
 	assert.False(t, card.CreatePR)
@@ -178,7 +230,7 @@ func TestCreateCard_SubtasksDoNotInheritProjectCardDefaults(t *testing.T) {
 	defer cleanup()
 
 	setProjectCardDefaults(t, svc, &board.CardDefaults{
-		Autonomous: true, MaxCapability: true, MobParticipants: 3, MobPhases: []string{"review"}, AwaitCI: true,
+		Autonomous: true, MobParticipants: 3, MobPhases: []string{"review"}, AwaitCI: true,
 	})
 
 	ctx := context.Background()
@@ -191,7 +243,6 @@ func TestCreateCard_SubtasksDoNotInheritProjectCardDefaults(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.False(t, sub.Autonomous)
-	assert.False(t, sub.MaxCapability)
 	assert.Equal(t, 0, sub.MobParticipants)
 	assert.Empty(t, sub.MobPhases)
 	assert.False(t, sub.CreatePR, "subtasks never open their own PR")

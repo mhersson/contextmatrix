@@ -21,9 +21,8 @@ import (
 // price, which is why endpointPricing.rate falls back across both.
 //
 // Long-context step pricing (`tiers`) is deliberately not read: CM prices a
-// model with one rate pair, and the base tier is the honest choice for the
-// selector's price band. Cost accounting of a run that crosses a tier boundary
-// therefore understates it.
+// model with one rate pair, and the base tier is the honest choice. Cost
+// accounting of a run that crosses a tier boundary therefore understates it.
 type endpointPricing struct {
 	// OpenRouter dialect: USD per token, as strings.
 	Prompt          string `json:"prompt"`
@@ -86,11 +85,10 @@ func perMillionPrice(v *float64) (float64, bool) {
 
 // fetchEndpointCatalog GETs an OpenAI-compatible /models listing (authenticated)
 // and flattens it to the same orEntry shape used by the OpenRouter leg, so the
-// fusion and cost code are leg-agnostic. Tool capability is read from
+// lookup and cost code are leg-agnostic. Tool capability is read from
 // capabilities.features, pricing from either dialect endpointPricing supports.
 // A gateway that publishes no pricing at all yields unpriced entries.
-// alias_names is carried for the AA join and for resolving usage-report model
-// names.
+// alias_names is carried for resolving usage-report model names.
 func fetchEndpointCatalog(ctx context.Context, endpoint, apiKey string) (map[string]orEntry, error) {
 	url := strings.TrimRight(endpoint, "/") + "/models"
 

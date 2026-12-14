@@ -38,12 +38,8 @@ type chatHandlers struct {
 	mgr *chat.Manager
 	hub *chat.SSEHub
 
-	// openRouter is true when a chat backend is configured. Without a model
-	// catalog it still reports the "openrouter" source, whose list then cannot
-	// be loaded.
-	openRouter bool
-	// orDefault is the default OpenRouter slug (backends.chat.default_model),
-	// used to seed the picker and as the empty-model fallback in openRouter mode.
+	// orDefault is backends.chat.default_model, used to seed the picker and as
+	// the empty-model fallback while modelSource is set.
 	orDefault string
 	// modelSource labels the catalog's list: "openrouter", or "endpoint" when
 	// llm_endpoint.type is "openai"; "" without a catalog. While set, the picker
@@ -76,22 +72,15 @@ type chatHandlers struct {
 }
 
 func newChatHandlers(mgr *chat.Manager, hub *chat.SSEHub, chatBackendCfg *config.ChatBackendConfig) *chatHandlers {
-	// The chat backend is the active chat server exactly when it is enabled
-	// and keyed - mirrors the route guard in router.go. IsEnabled is nil-safe
-	// (an absent entry is nil → disabled), and the short-circuit keeps the
-	// APIKey read from dereferencing nil.
-	openRouter := chatBackendCfg.IsEnabled() && chatBackendCfg.APIKey != ""
-
 	orDefault := ""
 	if chatBackendCfg != nil {
 		orDefault = chatBackendCfg.DefaultModel
 	}
 
 	return &chatHandlers{
-		mgr:        mgr,
-		hub:        hub,
-		openRouter: openRouter,
-		orDefault:  orDefault,
+		mgr:       mgr,
+		hub:       hub,
+		orDefault: orDefault,
 	}
 }
 
@@ -262,7 +251,7 @@ func (h *chatHandlers) createChat(w http.ResponseWriter, r *http.Request) {
 
 			model = h.llmChannel.ResolveModel(llmchannel.ModeClaudeCode, model, "")
 		}
-	case h.listSource() != "":
+	case h.modelSource != "":
 		if model == "" && applyDefault {
 			model = h.orDefault
 		}
@@ -273,8 +262,8 @@ func (h *chatHandlers) createChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	default:
-		// Neither a catalog nor a chat backend is configured, so there is no
-		// list to check against: accept the model untouched.
+		// No catalog is configured, so there is no list to check against:
+		// accept the model untouched.
 	}
 
 	sess, err := h.mgr.CreateSession(r.Context(), chat.CreateInput{
@@ -313,20 +302,6 @@ type chatModelEntry struct {
 	// the model, so a blueprint cost cap cannot stop a run while it works.
 	// Never set on Claude Code, where Claude Code applies a cap per run.
 	Unpriced bool `json:"unpriced,omitempty"`
-}
-
-// listSource is the source the endpoint-side picker reports: the catalog's
-// label, else "openrouter" while a chat backend is configured, else "" when
-// there is no list to offer or check against.
-func (h *chatHandlers) listSource() string {
-	switch {
-	case h.modelSource != "":
-		return h.modelSource
-	case h.openRouter:
-		return "openrouter"
-	default:
-		return ""
-	}
 }
 
 // listed reports whether model is on the endpoint channel's list. A list that
@@ -398,7 +373,7 @@ func (h *chatHandlers) listModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	source := h.listSource()
+	source := h.modelSource
 	if source == "" {
 		// No model catalog: an empty endpoint-mode list renders nothing in the
 		// picker.

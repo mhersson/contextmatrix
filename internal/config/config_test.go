@@ -2958,9 +2958,14 @@ func TestBackendEnvUnknownNameErrors(t *testing.T) {
 			envKey: "CONTEXTMATRIX_BACKEND_AGENT_MODEL",
 		},
 		{
-			// The suffix sets are per-name: AA_API_KEY is agent-only, so the
-			// chat-prefixed variant fails loudly instead of being ignored.
+			// The suffix sets are per-name: RECONCILE_INTERVAL is agent-only,
+			// so the chat-prefixed variant fails loudly instead of being ignored.
 			name:   "agent-only suffix on chat entry",
+			envKey: "CONTEXTMATRIX_BACKEND_CHAT_RECONCILE_INTERVAL",
+		},
+		{
+			// A removed agent suffix is accepted on the agent entry only.
+			name:   "removed agent suffix on chat entry",
 			envKey: "CONTEXTMATRIX_BACKEND_CHAT_AA_API_KEY",
 		},
 	}
@@ -2997,170 +3002,6 @@ backends:
 	assert.Contains(t, err.Error(), "reconcile_interval")
 }
 
-// ---------- Favorites + AA key config tests ----------
-
-func TestBackendFavoritesAndAAKey(t *testing.T) {
-	t.Setenv("CONTEXTMATRIX_BACKEND_AGENT_AA_API_KEY", "aa-env")
-	t.Setenv("CONTEXTMATRIX_BACKEND_AGENT_MODEL_ALLOWLIST", "a, b")
-
-	cfg, err := loadFromYAML(t, `
-boards:
-  dir: /tmp
-github:
-  auth_mode: "pat"
-  pat:
-    token: "ghp_test"
-backends:
-  agent:
-    url: "http://x"
-    api_key: "aaaabbbbccccddddeeeeffffgggghhhh"
-    default_model: "deepseek/deepseek-v4-flash"
-    favorites:
-      complex: ["anthropic/claude-opus-4.8"]
-      critical:
-        reviewer: ["openai/gpt-5.5"]
-`)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	b := cfg.Backends.Agent
-	if b == nil {
-		t.Fatal("agent entry must be present")
-	}
-
-	if b.AAAPIKey != "aa-env" {
-		t.Errorf("AA key env override failed: %q", b.AAAPIKey)
-	}
-
-	if got := b.ModelAllowlist; len(got) != 2 || got[0] != "a" || got[1] != "b" {
-		t.Errorf("allowlist env override failed (want [a b], no leading space): %v", got)
-	}
-
-	if got := b.Favorites["complex"].All; len(got) != 1 || got[0] != "anthropic/claude-opus-4.8" {
-		t.Errorf("complex favorites: %v", got)
-	}
-
-	if got := b.Favorites["critical"].ByRole["reviewer"]; len(got) != 1 || got[0] != "openai/gpt-5.5" {
-		t.Errorf("critical reviewer favorites: %v", got)
-	}
-}
-
-func TestAgentCatalogQualityFloor(t *testing.T) {
-	t.Run("YAML parses", func(t *testing.T) {
-		cfg, err := loadFromYAML(t, `
-boards:
-  dir: /tmp
-github:
-  auth_mode: "pat"
-  pat:
-    token: "ghp_test"
-backends:
-  agent:
-    url: "http://x"
-    api_key: "aaaabbbbccccddddeeeeffffgggghhhh"
-    catalog_quality_floor: 0.5
-`)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		if cfg.Backends.Agent == nil {
-			t.Fatal("agent entry must be present")
-		}
-
-		if cfg.Backends.Agent.CatalogQualityFloor != 0.5 {
-			t.Errorf("expected catalog_quality_floor 0.5, got %v", cfg.Backends.Agent.CatalogQualityFloor)
-		}
-	})
-
-	t.Run("env override reaches field", func(t *testing.T) {
-		t.Setenv("CONTEXTMATRIX_BACKEND_AGENT_CATALOG_QUALITY_FLOOR", "0.7")
-
-		cfg, err := loadFromYAML(t, `
-boards:
-  dir: /tmp
-github:
-  auth_mode: "pat"
-  pat:
-    token: "ghp_test"
-backends:
-  agent:
-    url: "http://x"
-    api_key: "aaaabbbbccccddddeeeeffffgggghhhh"
-`)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		if cfg.Backends.Agent == nil {
-			t.Fatal("agent entry must be present")
-		}
-
-		if cfg.Backends.Agent.CatalogQualityFloor != 0.7 {
-			t.Errorf("expected env override 0.7, got %v", cfg.Backends.Agent.CatalogQualityFloor)
-		}
-	})
-
-	t.Run("Validate rejects negative", func(t *testing.T) {
-		_, err := loadFromYAML(t, `
-boards:
-  dir: /tmp
-github:
-  auth_mode: "pat"
-  pat:
-    token: "ghp_test"
-backends:
-  agent:
-    url: "http://x"
-    api_key: "aaaabbbbccccddddeeeeffffgggghhhh"
-    catalog_quality_floor: -0.1
-`)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "catalog_quality_floor")
-	})
-
-	t.Run("Validate rejects >= 1", func(t *testing.T) {
-		_, err := loadFromYAML(t, `
-boards:
-  dir: /tmp
-github:
-  auth_mode: "pat"
-  pat:
-    token: "ghp_test"
-backends:
-  agent:
-    url: "http://x"
-    api_key: "aaaabbbbccccddddeeeeffffgggghhhh"
-    catalog_quality_floor: 1.0
-`)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "catalog_quality_floor")
-	})
-
-	t.Run("unset passes validation and stays zero", func(t *testing.T) {
-		cfg, err := loadFromYAML(t, `
-boards:
-  dir: /tmp
-github:
-  auth_mode: "pat"
-  pat:
-    token: "ghp_test"
-backends:
-  agent:
-    url: "http://x"
-    api_key: "aaaabbbbccccddddeeeeffffgggghhhh"
-`)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		if cfg.Backends.Agent.CatalogQualityFloor != 0 {
-			t.Errorf("expected unset field to stay 0, got %v", cfg.Backends.Agent.CatalogQualityFloor)
-		}
-	})
-}
-
 // ---------- LLM Endpoint config tests ----------
 
 func TestLLMEndpointConfigParses(t *testing.T) {
@@ -3175,29 +3016,22 @@ llm_endpoint:
   type: openai
   base_url: https://your-llm-endpoint.example/v1
   api_key: test-key
-  reasoning_effort: medium
 backends:
   agent:
     url: http://localhost:9092
     api_key: 0123456789012345678901234567890123456789
     default_model: model-a
-    aa_api_key: aa-key
-    model_priors:
-      model-b: { coder: 0.91, reviewer: 0.88 }
 `)
 	require.NoError(t, err)
 	assert.Equal(t, "openai", cfg.LLMEndpoint.Type)
 	assert.Equal(t, "https://your-llm-endpoint.example/v1", cfg.LLMEndpoint.BaseURL)
 	assert.Equal(t, "test-key", cfg.LLMEndpoint.APIKey)
-	assert.Equal(t, "medium", cfg.LLMEndpoint.ReasoningEffort)
 	require.NotNil(t, cfg.Backends.Agent)
-	assert.InDelta(t, 0.91, cfg.Backends.Agent.ModelPriors["model-b"].Coder, 1e-9)
-	assert.InDelta(t, 0.88, cfg.Backends.Agent.ModelPriors["model-b"].Reviewer, 1e-9)
+	assert.Equal(t, "model-a", cfg.Backends.Agent.DefaultModel)
 }
 
-// TestAgentAAModelMapKeyRejected: aa_model_map was retired when the openai
-// leg started joining AA families automatically. Strict decoding makes a
-// stale key fail loudly, so operators clean their config at upgrade time.
+// TestAgentAAModelMapKeyRejected: aa_model_map has no removed-key shim, so
+// strict decoding rejects it and startup fails naming the key.
 func TestAgentAAModelMapKeyRejected(t *testing.T) {
 	_, err := loadFromYAML(t, `
 boards:
@@ -3245,7 +3079,7 @@ func TestLLMEndpointValidationAcceptsValidTypes(t *testing.T) {
 	}
 }
 
-// TestLLMEndpointEnvOverrides verifies that the four CONTEXTMATRIX_LLM_ENDPOINT_*
+// TestLLMEndpointEnvOverrides verifies that the three CONTEXTMATRIX_LLM_ENDPOINT_*
 // variables documented in config.yaml.example are wired in applyEnvOverrides.
 func TestLLMEndpointEnvOverrides(t *testing.T) {
 	dir := t.TempDir()
@@ -3264,7 +3098,6 @@ github:
 	t.Setenv("CONTEXTMATRIX_LLM_ENDPOINT_TYPE", "openai")
 	t.Setenv("CONTEXTMATRIX_LLM_ENDPOINT_BASE_URL", "https://my-llm.example/v1")
 	t.Setenv("CONTEXTMATRIX_LLM_ENDPOINT_API_KEY", "sk-test-override")
-	t.Setenv("CONTEXTMATRIX_LLM_ENDPOINT_REASONING_EFFORT", "high")
 
 	cfg, err := Load(path)
 	require.NoError(t, err)
@@ -3272,7 +3105,6 @@ github:
 	assert.Equal(t, "openai", cfg.LLMEndpoint.Type)
 	assert.Equal(t, "https://my-llm.example/v1", cfg.LLMEndpoint.BaseURL)
 	assert.Equal(t, "sk-test-override", cfg.LLMEndpoint.APIKey)
-	assert.Equal(t, "high", cfg.LLMEndpoint.ReasoningEffort)
 }
 
 // ---------- MobConfig tests ----------
@@ -3759,48 +3591,6 @@ func TestLoad_InstanceIDGeneratedWhenAnyEntryIsShared(t *testing.T) {
 	assert.Regexp(t, `^[a-z0-9][a-z0-9._-]{0,63}$`, cfg.Instance.ID)
 }
 
-// TestLLMEndpointReasoningEffortValidation: the key takes only the effort
-// vocabulary the family key strips, and only on the openai leg, where the
-// gateway rather than the caller decides the effort.
-func TestLLMEndpointReasoningEffortValidation(t *testing.T) {
-	base := `
-boards:
-  dir: ` + t.TempDir() + `
-github:
-  auth_mode: pat
-  pat:
-    token: ghp_test
-`
-
-	_, err := loadFromYAML(t, base+`
-llm_endpoint:
-  type: openai
-  base_url: https://your-llm-endpoint.example/v1
-  api_key: test-key
-  reasoning_effort: turbo
-`)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "llm_endpoint.reasoning_effort")
-
-	_, err = loadFromYAML(t, base+`
-llm_endpoint:
-  type: openrouter
-  reasoning_effort: medium
-`)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "llm_endpoint.reasoning_effort")
-
-	cfg, err := loadFromYAML(t, base+`
-llm_endpoint:
-  type: openai
-  base_url: https://your-llm-endpoint.example/v1
-  api_key: test-key
-  reasoning_effort: non-reasoning
-`)
-	require.NoError(t, err)
-	assert.Equal(t, "non-reasoning", cfg.LLMEndpoint.ReasoningEffort)
-}
-
 func TestJiraConfig_Validate(t *testing.T) {
 	valid := JiraConfig{SiteURL: "https://acme.atlassian.net", AuthMode: JiraAuthBasic, Email: "me@acme.com", Token: "s3cr3t-tok"}
 
@@ -4000,6 +3790,19 @@ func (h *slogRecords) warnedKeys() []string {
 	return keys
 }
 
+// warnCount returns how many WARN records carry key as their key attribute.
+func (h *slogRecords) warnCount(key string) int {
+	n := 0
+
+	for _, k := range h.warnedKeys() {
+		if k == key {
+			n++
+		}
+	}
+
+	return n
+}
+
 // logged renders the message and every attribute value of every record, at
 // any level, so a test can prove a value never reached the log.
 func (h *slogRecords) logged() string {
@@ -4023,12 +3826,53 @@ func (h *slogRecords) logged() string {
 	return b.String()
 }
 
+// removedSelectionYAML is a config fragment holding every removed
+// model-selection key, each set to the given YAML value.
+func removedSelectionYAML(aaKey, allowlist, favorites, priors, floor, effort string) string {
+	return "llm_endpoint:\n  type: openrouter\n  reasoning_effort: " + effort + "\n" +
+		"backends:\n  agent:\n    url: http://localhost:9090\n    api_key: \"0123456789abcdef0123456789abcdef\"\n" +
+		"    aa_api_key: " + aaKey + "\n" +
+		"    model_allowlist: " + allowlist + "\n" +
+		"    favorites: " + favorites + "\n" +
+		"    model_priors: " + priors + "\n" +
+		"    catalog_quality_floor: " + floor + "\n"
+}
+
+// loadWithoutConfigFile loads the way a container does: from a path with no
+// file, the required fields set through the environment.
+func loadWithoutConfigFile(t *testing.T) *Config {
+	t.Helper()
+
+	t.Setenv("CONTEXTMATRIX_BOARDS_DIR", t.TempDir())
+	t.Setenv("CONTEXTMATRIX_GITHUB_AUTH_MODE", "pat")
+	t.Setenv("CONTEXTMATRIX_GITHUB_PAT_TOKEN", "ghp_test")
+
+	cfg, err := Load(filepath.Join(t.TempDir(), "absent.yaml"))
+	require.NoError(t, err)
+
+	return cfg
+}
+
 func TestLoad_RemovedKeysDecodeAndWarn(t *testing.T) {
-	removed := []string{
+	selectionKeys := []string{
+		"backends.agent.aa_api_key", "backends.agent.model_allowlist", "backends.agent.favorites",
+		"backends.agent.model_priors", "backends.agent.catalog_quality_floor", "llm_endpoint.reasoning_effort",
+	}
+	removedEnv := []struct{ key, value string }{
+		{"CONTEXTMATRIX_BACKEND_AGENT_AA_API_KEY", "aa-env-made-up-m3v8w1"},
+		{"CONTEXTMATRIX_BACKEND_AGENT_MODEL_ALLOWLIST", "vendorq/env-allow-rho"},
+		{"CONTEXTMATRIX_BACKEND_AGENT_CATALOG_QUALITY_FLOOR", "0.6789"},
+		{"CONTEXTMATRIX_LLM_ENDPOINT_REASONING_EFFORT", "env-effort-tau"},
+	}
+
+	removed := append([]string{
 		"cors_origin", "mob.max_rounds", "best_of_n", "token_costs",
 		"CONTEXTMATRIX_CORS_ORIGIN", "CONTEXTMATRIX_MOB_MAX_ROUNDS",
 		"CONTEXTMATRIX_BEST_OF_N_MAX_CANDIDATES", "CONTEXTMATRIX_BEST_OF_N_DEFAULT_CANDIDATES",
 		"CONTEXTMATRIX_BEST_OF_N_OUTCOME_FLOOR",
+	}, selectionKeys...)
+	for _, ev := range removedEnv {
+		removed = append(removed, ev.key)
 	}
 
 	t.Run("yaml", func(t *testing.T) {
@@ -4052,15 +3896,7 @@ func TestLoad_RemovedKeysDecodeAndWarn(t *testing.T) {
 			"  vendor/secret-model: { prompt: 0.000777, completion: 0.000888, cache_read: 0.000666 }\n"+
 			"  other-model: { prompt: 0.000555, completion: 0.000444 }\n")
 
-		var warned int
-
-		for _, k := range logs.warnedKeys() {
-			if k == "token_costs" {
-				warned++
-			}
-		}
-
-		assert.Equal(t, 1, warned, "one warning naming the key")
+		assert.Equal(t, 1, logs.warnCount("token_costs"), "one warning naming the key")
 
 		out := logs.logged()
 		for _, value := range []string{"secret-model", "other-model", "777", "888", "666", "555", "444"} {
@@ -4094,6 +3930,78 @@ func TestLoad_RemovedKeysDecodeAndWarn(t *testing.T) {
 		assert.Equal(t, 2, cfg.Mob.DefaultRounds)
 	})
 
+	t.Run("yaml model-selection keys with values", func(t *testing.T) {
+		logs := recordSlog(t)
+		cfg := loadConfigFromYAML(t, removedSelectionYAML(
+			"aa-made-up-q7x2k9",
+			`["vendorq/allow-zeta"]`,
+			`{complex: ["vendorq/fav-omega"], critical: {reviewer: ["vendorq/fav-psi"]}}`,
+			`{"vendorq/prior-kappa": {coder: 0.913, reviewer: 0.887}}`,
+			"1.4321",
+			"effort-sigma-q4",
+		))
+		require.NotNil(t, cfg.Backends.Agent)
+
+		for _, key := range selectionKeys {
+			assert.Equal(t, 1, logs.warnCount(key), "%s warns exactly once", key)
+		}
+
+		out := logs.logged()
+		for _, value := range []string{
+			"aa-made-up-q7x2k9", "allow-zeta", "fav-omega", "fav-psi", "prior-kappa",
+			"0.913", "0.887", "4321", "effort-sigma-q4",
+		} {
+			assert.NotContains(t, out, value, "the log carries no removed value")
+		}
+	})
+
+	for _, zero := range []string{`""`, "0", "false", "[]", "{}", "null"} {
+		t.Run("yaml model-selection keys at zero "+zero, func(t *testing.T) {
+			logs := recordSlog(t)
+			loadConfigFromYAML(t, removedSelectionYAML(zero, zero, zero, zero, zero, zero))
+
+			for _, key := range selectionKeys {
+				assert.Zero(t, logs.warnCount(key), key)
+			}
+		})
+	}
+
+	loaders := []struct {
+		name string
+		load func(t *testing.T) *Config
+	}{
+		{"config file", func(t *testing.T) *Config {
+			t.Helper()
+
+			return loadConfigFromYAML(t, "port: 8080\n")
+		}},
+		{"no config file", loadWithoutConfigFile},
+	}
+
+	for _, ev := range removedEnv {
+		for _, l := range loaders {
+			t.Run("env "+ev.key+" alone, "+l.name, func(t *testing.T) {
+				logs := recordSlog(t)
+				t.Setenv(ev.key, ev.value)
+
+				cfg := l.load(t)
+
+				assert.Equal(t, 1, logs.warnCount(ev.key), "warns once by name")
+				assert.Nil(t, cfg.Backends.Agent, "a removed variable creates no agent entry")
+				assert.NotContains(t, logs.logged(), ev.value, "the log carries no removed value")
+			})
+
+			t.Run("env "+ev.key+" empty, "+l.name, func(t *testing.T) {
+				logs := recordSlog(t)
+				t.Setenv(ev.key, "")
+
+				l.load(t)
+
+				assert.Zero(t, logs.warnCount(ev.key))
+			})
+		}
+	}
+
 	t.Run("absent keys do not warn", func(t *testing.T) {
 		logs := recordSlog(t)
 		loadConfigFromYAML(t, "port: 8080\n")
@@ -4119,6 +4027,22 @@ func TestDefaults_OmitsRemovedKeys(t *testing.T) {
 	require.True(t, ok)
 	assert.NotContains(t, mob, "max_rounds")
 	assert.Contains(t, mob, "default_rounds")
+
+	backends, ok := m["backends"].(map[string]any)
+	require.True(t, ok)
+	agent, ok := backends["agent"].(map[string]any)
+	require.True(t, ok)
+
+	for _, key := range []string{"aa_api_key", "model_allowlist", "favorites", "model_priors", "catalog_quality_floor"} {
+		assert.NotContains(t, agent, key)
+	}
+
+	assert.Contains(t, agent, "default_model")
+
+	endpoint, ok := m["llm_endpoint"].(map[string]any)
+	require.True(t, ok)
+	assert.NotContains(t, endpoint, "reasoning_effort")
+	assert.Contains(t, endpoint, "type")
 }
 
 func TestBackendsConfigDefaults_ArchitectEntryParses(t *testing.T) {

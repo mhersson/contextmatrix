@@ -302,7 +302,9 @@ updated: 2026-03-30T11:00:00Z
 
 The frontmatter is delimited by `---` lines; the body is free markdown.
 Parsing splits on `---`: the first element is empty, the second YAML, the
-third the body.
+third the body. Frontmatter keys the `Card` type does not declare are ignored
+on read and dropped on the next write of the card, among them a
+`max_capability` that a shared-board peer may still write.
 
 ### `skills` (optional, `*[]string`)
 
@@ -356,7 +358,6 @@ type Card struct {
     ModelOrchestrator       string            `yaml:"model_orchestrator,omitempty"    json:"model_orchestrator,omitempty"`
     ModelCoder              string            `yaml:"model_coder,omitempty"           json:"model_coder,omitempty"`
     ModelReviewer           string            `yaml:"model_reviewer,omitempty"        json:"model_reviewer,omitempty"`
-    MaxCapability           bool              `yaml:"max_capability,omitempty"        json:"max_capability,omitempty"`
     MobParticipants         int               `yaml:"mob_participants,omitempty"      json:"mob_participants,omitempty"`
     MobPhases               []string          `yaml:"mob_phases,omitempty"            json:"mob_phases,omitempty"`
     MobGuests               []string          `yaml:"mob_guests,omitempty"            json:"mob_guests,omitempty"`
@@ -574,7 +575,6 @@ type ProjectConfig struct {
     POC              bool                     `yaml:"poc,omitempty"               json:"poc,omitempty"`
     KnowledgeProvider string                  `yaml:"knowledge_provider,omitempty" json:"knowledge_provider,omitempty"`
     KnowledgeScope    string                  `yaml:"knowledge_scope,omitempty"    json:"knowledge_scope,omitempty"`
-    Favorites        map[string]TierFavorites `yaml:"favorites,omitempty"         json:"-"`
     Templates        map[string]string        `yaml:"-"                           json:"templates,omitempty"`     // loaded from templates/ at runtime
 }
 
@@ -590,7 +590,6 @@ type VerifyConfig struct {
 
 type CardDefaults struct {
     Autonomous         bool     `yaml:"autonomous,omitempty"           json:"autonomous"`
-    MaxCapability      bool     `yaml:"max_capability,omitempty"       json:"max_capability"`
     MobParticipants    int      `yaml:"mob_participants,omitempty"     json:"mob_participants"`
     MobPhases          []string `yaml:"mob_phases,omitempty"           json:"mob_phases,omitempty"`
     CreatePR           *bool    `yaml:"create_pr,omitempty"            json:"create_pr,omitempty"` // nil = built-in true
@@ -604,13 +603,6 @@ type CardDefaults struct {
 entry becomes `Primary` when none is marked; otherwise the singular `repo`
 becomes `[]Repo{{URL: repo, Primary: true}}`. Validation rejects duplicate
 names, empty URLs and more than one `Primary`.
-
-`Favorites` holds per-project overrides for the agent backend's model
-selector, keyed by complexity tier. Each `TierFavorites` is a bare list of
-model slugs (every role) or a `{coder: [...], reviewer: [...]}` map; the
-`favorites:` example under `backends.agent` in `config.yaml.example` shows
-the same shape. Card triggers do not carry favorites. `json:"-"`: no REST path
-writes it; hand-edit `.board.yaml`. See [model selection](model-selection.md#configuration-reference).
 
 **Immutable fields**: `id`, `project`, `created`, `source`.
 
@@ -690,8 +682,8 @@ mirrored by `service.PatchCardInput.UpsertSection`.
 **Human-only fields** (REST callers whose `X-Agent-ID` starts with `human:`;
 others get 403 `HUMAN_ONLY_FIELD`): `vetted`, `assignee`, `autonomous`,
 `create_pr`, `await_ci`, `await_copilot_review`, `merge_pr`, `base_branch`,
-the model pins (`model_orchestrator`, `model_coder`, `model_reviewer`),
-`max_capability`, the mob fields, and `verify`. Where each is exposed:
+the model pins (`model_orchestrator`, `model_coder`, `model_reviewer`), the
+mob fields, and `verify`. Where each is exposed:
 
 | Field                              | POST | PATCH | MCP `update_card` |
 | ---------------------------------- | ---- | ----- | ----------------- |
@@ -703,24 +695,17 @@ the model pins (`model_orchestrator`, `model_coder`, `model_reviewer`),
 | `merge_pr`                         | yes  | yes   | no                |
 | `base_branch`                      | yes  | yes   | no                |
 | model pins                         | yes  | yes   | no                |
-| `max_capability`                   | yes  | yes   | no                |
 | mob fields                         | yes  | yes   | no                |
 | `verify`                           | yes  | yes   | no                |
 
 `PATCH` leaves `nil` fields unchanged. `autonomous`, `create_pr`, `await_ci`,
-`await_copilot_review`, `merge_pr`, `max_capability` and `mob_participants`
-are nullable on POST: absent falls back to the project's
+`await_copilot_review`, `merge_pr` and `mob_participants` are nullable on
+POST: absent falls back to the project's
 [`card_defaults`](#card_defaults-optional-carddefaults) (see
 [`create_pr`](#create_pr-semantics) for the full resolution order), and an
 explicit value from an agent, including `false` or `0`, is rejected.
 `merge_pr` has no `card_defaults` entry, so absent on POST always means off,
 not a project default.
-
-### `max_capability` (optional, bool)
-
-Stored on the card; the web UI neither shows nor sends it, and card triggers
-do not carry it, so it does not steer a run. What steers a run is in
-[model selection](model-selection.md#resolution).
 
 ### `autonomous` (optional, bool)
 
@@ -1086,7 +1071,6 @@ Top-level `.board.yaml` fields (full reference in
 | `poc`               | Proof-of-concept flag; see below.                                                |
 | `knowledge_provider` | Name of a `knowledge.providers` entry; see below.                               |
 | `knowledge_scope`   | The product's name at that provider; see below.                                  |
-| `favorites`         | Per-tier model preferences, hand-edited only; see the `Favorites` note.          |
 
 ### `default_skills` (optional, `*[]string`)
 
@@ -1127,29 +1111,25 @@ Enables the per-project issue import loop when `import_issues` is true;
 ### `card_defaults` (optional, `*CardDefaults`)
 
 What a new top-level card starts with for the human-set automation fields:
-`autonomous`, `max_capability`, `mob_participants` + `mob_phases`,
-`create_pr`, `await_ci`, `await_copilot_review`. Absent means the built-ins
-(everything off, `create_pr` on). Inside a present block every field is
-explicit except `create_pr`, whose absence still means `true` - only an
-explicit `false` is persisted, so a hand-written block cannot switch pull
-requests off by omission. `mob_guests` and `merge_pr` are never project
-defaults.
+`autonomous`, `mob_participants` + `mob_phases`, `create_pr`, `await_ci`,
+`await_copilot_review`. Absent means the built-ins (everything off,
+`create_pr` on). Inside a present block every field is explicit except
+`create_pr`, whose absence still means `true` - only an explicit `false` is
+persisted, so a hand-written block cannot switch pull requests off by
+omission. `mob_guests` and `merge_pr` are never project defaults.
 
 Applied by the service at card create for every field the caller left unset:
-the web form pre-fills from it and sends explicit values for every field
-except `max_capability`, which it neither shows nor sends, so a card created
-there inherits that one; MCP `create_card` and the GitHub issue importer never
-set these fields and therefore inherit them. Subtasks (cards with a `parent`)
-never inherit - they start with everything off. An explicit value on create,
-including `false` or `0`, always wins; seats and phases resolve as one unit
-(an explicit `mob_participants` carries the caller's `mob_phases`, possibly
-none).
+the web form pre-fills from it and sends explicit values for every field; MCP
+`create_card` and the GitHub issue importer never set these fields and
+therefore inherit them. Subtasks (cards with a `parent`) never inherit - they
+start with everything off. An explicit value on create, including `false` or
+`0`, always wins; seats and phases resolve as one unit (an explicit
+`mob_participants` carries the caller's `mob_phases`, possibly none).
 
 `PUT /api/projects/{project}` replaces the whole block (omitted preserves) and
 normalizes built-in values away; `mob_participants` / `mob_phases` are checked
 against the server's mob bounds (422 `VALIDATION_ERROR`). Edited in Project
-Settings under "Card defaults"; a save there writes the block without
-`max_capability`, so a stored `true` is dropped.
+Settings under "Card defaults".
 
 ### `poc` (optional, `bool`)
 
@@ -1177,10 +1157,10 @@ on each call when the project also has a scope (with no providers configured
 at all, the tools are not registered). What the tools return and what a
 provider implements are in [knowledge providers](knowledge.md).
 
-### `verify` (optional) and `favorites` (optional)
+### `verify` (optional)
 
 Described under the card-level [`verify`](#verify-optional-verifyconfig)
-field and the `Favorites` note above.
+field.
 
 ### `boards_repo` (API responses only)
 

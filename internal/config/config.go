@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -19,24 +21,19 @@ import (
 
 	"github.com/mhersson/contextmatrix-protocol/selection"
 	"gopkg.in/yaml.v3"
-
-	"github.com/mhersson/contextmatrix/internal/board"
 )
 
-// LLMEndpointConfig is CM's connection to the inference endpoint it reads model
-// metadata from (catalog for agent selection + chat picker proxy). type selects
-// the wire/catalog dialect; base_url + api_key address the endpoint.
+// LLMEndpointConfig is the gateway of the endpoint LLM channel. CM lists its
+// models for model rows, card pins and the chat pickers, prices usage from
+// that list, and forwards the block to the backends on every endpoint start.
+// An empty type configures no gateway.
 type LLMEndpointConfig struct {
-	Type    string `yaml:"type"`     // "openrouter" (default) | "openai"
-	BaseURL string `yaml:"base_url"` // required for "openai"; defaults to the OpenRouter models URL for "openrouter"
+	Type    string `yaml:"type"`     // "openrouter" | "openai"
+	BaseURL string `yaml:"base_url"` // required for "openai"; CM's list ignores it for "openrouter"
 	APIKey  string `yaml:"api_key"`
-	// ReasoningEffort is the reasoning effort the gateway pins for the OpenAI
-	// models it serves when it does not let the caller choose ("openai"
-	// endpoint type only). The selection catalog scores a served OpenAI model
-	// from the Artificial Analysis row carrying this effort when the family
-	// has one; models of other creators ignore it. Empty means unknown: the
-	// family base row is used. One of LLMEndpointReasoningEfforts.
-	ReasoningEffort string `yaml:"reasoning_effort"`
+	// RemovedReasoningEffort only lets a stale reasoning_effort key decode; it
+	// is warned about and never read.
+	RemovedReasoningEffort any `yaml:"reasoning_effort,omitempty"`
 }
 
 // ClaudeCodeConfig configures the Claude Code subscription channel: backends
@@ -106,22 +103,9 @@ func applyClaudeCodeDefaults(cfg *Config) {
 	}
 }
 
-// LLMEndpointReasoningEfforts are the values llm_endpoint.reasoning_effort
-// accepts: the reasoning-effort suffixes Artificial Analysis appends to a
-// model slug. modelcatalog strips the same set when it builds family keys,
-// and a test there pins the two lists together.
-var LLMEndpointReasoningEfforts = []string{
-	"low", "medium", "high", "xhigh", "minimal",
-	"reasoning", "non-reasoning", "thinking", "adaptive",
-}
-
 func (e LLMEndpointConfig) validate() error {
 	switch e.Type {
 	case "", LLMEndpointTypeOpenRouter:
-		if e.ReasoningEffort != "" {
-			return fmt.Errorf("llm_endpoint.reasoning_effort applies only when llm_endpoint.type is \"openai\"")
-		}
-
 		return nil
 	case LLMEndpointTypeOpenAI:
 		if e.BaseURL == "" {
@@ -132,23 +116,10 @@ func (e LLMEndpointConfig) validate() error {
 			return fmt.Errorf("llm_endpoint.api_key is required when llm_endpoint.type is \"openai\"")
 		}
 
-		if e.ReasoningEffort != "" && !slices.Contains(LLMEndpointReasoningEfforts, e.ReasoningEffort) {
-			return fmt.Errorf("llm_endpoint.reasoning_effort must be one of %s, got %q",
-				strings.Join(LLMEndpointReasoningEfforts, ", "), e.ReasoningEffort)
-		}
-
 		return nil
 	default:
 		return fmt.Errorf("llm_endpoint.type must be \"openrouter\" or \"openai\", got %q", e.Type)
 	}
-}
-
-// PriorOverride is an operator-supplied selection prior for a single endpoint
-// slug, used for the openai type when Artificial Analysis does not rate the
-// model. Values are on the same normalized 0..1 scale as AA-derived priors.
-type PriorOverride struct {
-	Coder    float64 `yaml:"coder"`
-	Reviewer float64 `yaml:"reviewer"`
 }
 
 // MinBackendAPIKeyLength is the minimum required length for a backend
@@ -193,6 +164,10 @@ var (
 		"_ENABLED",
 		"_RECONCILE_INTERVAL",
 		"_DEFAULT_MODEL",
+	}
+	// removedAgentBackendEnvSuffixes are accepted by checkBackendEnvKeys and
+	// warned about, never applied, and create no agent entry.
+	removedAgentBackendEnvSuffixes = []string{
 		"_AA_API_KEY",
 		"_MODEL_ALLOWLIST",
 		"_CATALOG_QUALITY_FLOOR",
@@ -308,22 +283,14 @@ type AgentBackendConfig struct {
 	// DefaultModel is the default orchestrator model slug; per-card pins override it.
 	DefaultModel string `yaml:"default_model"`
 
-	// Catalog and selection inputs.
-	AAAPIKey       string                         `yaml:"aa_api_key"`
-	ModelAllowlist []string                       `yaml:"model_allowlist"`
-	Favorites      map[string]board.TierFavorites `yaml:"favorites"`
-
-	// ModelPriors supplies a direct selection prior for an endpoint slug AA does
-	// not rate (a brand-new release, or a private model). When present for a
-	// slug, the AA join is skipped for that slug and these priors are used
-	// verbatim. openai type only.
-	ModelPriors map[string]PriorOverride `yaml:"model_priors"`
-
-	// CatalogQualityFloor is the minimum normalized quality score (0..1) a
-	// model's coder or reviewer prior must clear on at least one role to stay
-	// in the candidate pool. 0 means unset, and modelcatalog.NewBuilder's
-	// <=0 fallback keeps it at 0.50. Validated to be in [0, 1).
-	CatalogQualityFloor float64 `yaml:"catalog_quality_floor"`
+	// Removed keys, typed any so a stale value of any shape decodes. Each warns
+	// when non-zero (setup installs zero values) and is never applied; a string
+	// aa_api_key still counts as a secret in SecretValues.
+	RemovedAAAPIKey            any `yaml:"aa_api_key,omitempty"`
+	RemovedModelAllowlist      any `yaml:"model_allowlist,omitempty"`
+	RemovedFavorites           any `yaml:"favorites,omitempty"`
+	RemovedModelPriors         any `yaml:"model_priors,omitempty"`
+	RemovedCatalogQualityFloor any `yaml:"catalog_quality_floor,omitempty"`
 }
 
 // ChatBackendConfig is the contextmatrix-chat chat-serving backend entry.
@@ -1180,10 +1147,6 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("invalid backends.agent.reconcile_interval %q: %w", a.ReconcileInterval, err)
 			}
 		}
-
-		if !(a.CatalogQualityFloor >= 0 && a.CatalogQualityFloor < 1) {
-			return fmt.Errorf("backends.agent.catalog_quality_floor must be in [0, 1) (got %v)", a.CatalogQualityFloor)
-		}
 	}
 
 	if ch := c.Backends.Chat; ch.IsEnabled() {
@@ -1683,6 +1646,43 @@ func warnRemovedKeys(cfg *Config) {
 		slog.Warn("token_costs is removed and ignored; delete it from the config",
 			"key", "token_costs")
 	}
+
+	removed := map[string]any{
+		"llm_endpoint.reasoning_effort": cfg.LLMEndpoint.RemovedReasoningEffort,
+	}
+
+	if a := cfg.Backends.Agent; a != nil {
+		removed["backends.agent.aa_api_key"] = a.RemovedAAAPIKey
+		removed["backends.agent.model_allowlist"] = a.RemovedModelAllowlist
+		removed["backends.agent.favorites"] = a.RemovedFavorites
+		removed["backends.agent.model_priors"] = a.RemovedModelPriors
+		removed["backends.agent.catalog_quality_floor"] = a.RemovedCatalogQualityFloor
+	}
+
+	// The key only, never the value: aa_api_key holds a secret.
+	for _, key := range slices.Sorted(maps.Keys(removed)) {
+		if !isZeroValue(removed[key]) {
+			slog.Warn(key+" is removed and ignored; delete it from the config", "key", key)
+		}
+	}
+}
+
+// isZeroValue reports whether a value decoded into an any field is zero: null,
+// "", 0, false, an empty list or an empty map. Setup-installed configs hold
+// these for the removed keys, so they must not warn.
+func isZeroValue(v any) bool {
+	if v == nil {
+		return true
+	}
+
+	rv := reflect.ValueOf(v)
+
+	switch rv.Kind() {
+	case reflect.Slice, reflect.Map:
+		return rv.Len() == 0
+	default:
+		return rv.IsZero()
+	}
 }
 
 var instanceIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
@@ -2045,6 +2045,8 @@ func applyEnvOverrides(cfg *Config) error {
 		}
 	}
 
+	warnRemovedEnvKeys()
+
 	if v := os.Getenv("CONTEXTMATRIX_WORKFLOW_SKILLS_DIR"); v != "" {
 		cfg.WorkflowSkillsDir = v
 	}
@@ -2179,10 +2181,6 @@ func applyEnvOverrides(cfg *Config) error {
 		cfg.LLMEndpoint.APIKey = v
 	}
 
-	if v := os.Getenv("CONTEXTMATRIX_LLM_ENDPOINT_REASONING_EFFORT"); v != "" {
-		cfg.LLMEndpoint.ReasoningEffort = v
-	}
-
 	if v := os.Getenv("CONTEXTMATRIX_CLAUDE_CODE_OAUTH_TOKEN"); v != "" {
 		cfg.ClaudeCode.OAuthToken = v
 	}
@@ -2268,6 +2266,22 @@ func applyEnvOverrides(cfg *Config) error {
 	return nil
 }
 
+// warnRemovedEnvKeys flags retired variables that are still set, naming the
+// variable only: the AA key variable holds a secret.
+func warnRemovedEnvKeys() {
+	keys := []string{"CONTEXTMATRIX_LLM_ENDPOINT_REASONING_EFFORT"}
+
+	for _, suffix := range removedAgentBackendEnvSuffixes {
+		keys = append(keys, "CONTEXTMATRIX_BACKEND_AGENT"+suffix)
+	}
+
+	for _, key := range keys {
+		if os.Getenv(key) != "" {
+			slog.Warn(key+" is removed and ignored; unset it", "key", key)
+		}
+	}
+}
+
 // anyBackendEnvSet reports whether any prefix+suffix env var is set.
 func anyBackendEnvSet(prefix string, suffixes []string) bool {
 	for _, suffix := range suffixes {
@@ -2336,31 +2350,6 @@ func applyAgentBackendEnv(cfg *Config) error {
 
 	if v := os.Getenv(prefix + "_DEFAULT_MODEL"); v != "" {
 		a.DefaultModel = v
-	}
-
-	if v := os.Getenv(prefix + "_AA_API_KEY"); v != "" {
-		a.AAAPIKey = v
-	}
-
-	if v := os.Getenv(prefix + "_MODEL_ALLOWLIST"); v != "" {
-		var allow []string
-
-		for s := range strings.SplitSeq(v, ",") {
-			if s = strings.TrimSpace(s); s != "" {
-				allow = append(allow, s)
-			}
-		}
-
-		a.ModelAllowlist = allow
-	}
-
-	if v := os.Getenv(prefix + "_CATALOG_QUALITY_FLOOR"); v != "" {
-		f, err := strconv.ParseFloat(v, 64)
-		if err != nil {
-			return fmt.Errorf("invalid %s_CATALOG_QUALITY_FLOOR %q: %w", prefix, v, err)
-		}
-
-		a.CatalogQualityFloor = f
 	}
 
 	return nil
@@ -2458,7 +2447,8 @@ func applyArchitectBackendEnv(cfg *Config) error {
 
 // checkBackendEnvKeys rejects CONTEXTMATRIX_BACKEND_* variables that do not
 // map to a known (name, suffix) pair: the name must be agent, chat or architect, and the
-// suffix must be in that backend's suffix set. A typo'd or stale variable -
+// suffix must be in that backend's suffix set, or in the agent's removed set,
+// which applyEnvOverrides warns about instead. A typo'd or stale variable -
 // including any CONTEXTMATRIX_BACKEND_RUNNER_* leftover, or an agent-only
 // suffix on the chat entry - must fail loudly, not silently configure
 // nothing. The entry does not need to be declared in YAML -
@@ -2466,7 +2456,7 @@ func applyArchitectBackendEnv(cfg *Config) error {
 func checkBackendEnvKeys() error {
 	known := map[string]bool{}
 
-	for _, suffix := range agentBackendEnvSuffixes {
+	for _, suffix := range slices.Concat(agentBackendEnvSuffixes, removedAgentBackendEnvSuffixes) {
 		known["CONTEXTMATRIX_BACKEND_AGENT"+suffix] = true
 	}
 

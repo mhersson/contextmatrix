@@ -82,8 +82,8 @@ type modelBlacklistAddResponse struct {
 // model by hand, as opposed to the agent reporting one incapable over MCP.
 // A listed slug is left as it is (created:false), so a stale page can never
 // clobber an agent report. The slug is not checked against the catalog, so
-// a model that is not a candidate today is still excluded the day it
-// becomes one.
+// a model the gateway does not serve today is still excluded the day it
+// does.
 func (h *blacklistAdminHandlers) add(w http.ResponseWriter, r *http.Request) {
 	if !h.gate(w, r) {
 		return

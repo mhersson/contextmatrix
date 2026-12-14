@@ -53,9 +53,6 @@ type Card struct {
 	ModelOrchestrator string `yaml:"model_orchestrator,omitempty" json:"model_orchestrator,omitempty"`
 	ModelCoder        string `yaml:"model_coder,omitempty"        json:"model_coder,omitempty"`
 	ModelReviewer     string `yaml:"model_reviewer,omitempty"     json:"model_reviewer,omitempty"`
-	// MaxCapability is stored and shown only: card triggers do not carry it.
-	// Human-set only, like the model pins.
-	MaxCapability bool `yaml:"max_capability,omitempty" json:"max_capability,omitempty"`
 	// Mob session discussion fields (agent backend). MobParticipants >= 2
 	// convenes N internal discussion seats in the phases listed in MobPhases
 	// (subset of plan/review/execute; empty = backend default). MobGuests

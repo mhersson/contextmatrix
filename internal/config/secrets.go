@@ -13,7 +13,12 @@ func (c *Config) SecretValues() []string {
 	}
 
 	if a := c.Backends.Agent; a != nil {
-		candidates = append(candidates, a.APIKey, a.AAAPIKey)
+		candidates = append(candidates, a.APIKey)
+
+		// A leftover key in the file is still a secret; another shape holds none.
+		if s, ok := a.RemovedAAAPIKey.(string); ok {
+			candidates = append(candidates, s)
+		}
 	}
 
 	if ch := c.Backends.Chat; ch != nil {

@@ -169,20 +169,21 @@ check and every run's `selection.models` read them.
 
 The endpoint list is every tool-capable model the gateway serves, unscreened:
 
-| `llm_endpoint.type`    | Source                                                                 | Tool-capable when                     |
-| ---------------------- | ---------------------------------------------------------------------- | ------------------------------------- |
-| `openai`               | `GET {base_url}/models`, with `llm_endpoint.api_key` as a Bearer token | `capabilities.features` lists `tools` |
-| `openrouter`, or unset | OpenRouter's public `https://openrouter.ai/api/v1/models`              | `supported_parameters` lists `tools`  |
+| `llm_endpoint.type` | Source                                                                 | Tool-capable when                     |
+| ------------------- | ---------------------------------------------------------------------- | ------------------------------------- |
+| `openai`            | `GET {base_url}/models`, with `llm_endpoint.api_key` as a Bearer token | `capabilities.features` lists `tools` |
+| `openrouter`        | OpenRouter's public `https://openrouter.ai/api/v1/models`              | `supported_parameters` lists `tools`  |
 
 Each entry carries the model's ID, its context window and its per-token
 prices (see [Prices](#prices)). A model without tool support is left out: the
 agent drives every phase through tool calls.
 
-CM builds the list (`modelcatalog.Builder`) when `llm_endpoint.type` is
-`openai`, or when an agent backend, a chat backend with an `api_key`, or an
-architect backend is configured. Without one there is no list: the endpoint
-pickers are empty, pins are checked only for length, new chats are not
-checked, no endpoint row entry can be added, and no usage has a price.
+CM builds the list (`modelcatalog.Builder`) when `llm_endpoint.type` is set
+and an agent, chat or architect backend is configured. Without both there is
+no list, and CM fetches nothing (a Claude-Code-only install has no
+`llm_endpoint`): the endpoint pickers are empty, pins are checked only for
+length, new chats are not checked, no endpoint row entry can be added, and no
+usage has a price.
 
 The list is cached in memory for 6 hours and refreshed lazily: the first read
 after it expires fetches it again, synchronously. A failed refresh keeps
@@ -525,9 +526,8 @@ never prices it. The agent caps a Sentinel run kind with the prices in
   with its reason, sample card, reporter and timestamps (see the
   [API reference](api-reference.md#get-apiadminmodel-rows)).
 - **CM logs.** At startup `model catalog builder initialized` names the list
-  source in `mode`: `openrouter-catalog-only`, `endpoint-pricing-only`, or,
-  with an Artificial Analysis key, `aa+candidates (openrouter)` or
-  `aa+candidates (openai)`. Each failed refresh logs
+  source in `mode`: `openrouter` or `endpoint`; without a list the line is
+  not logged. Each failed refresh logs
   `model catalog refresh failed; using last-good and backing off`. A run logs
   `failed to load the model list; the run carries no models`,
   `unreadable model row; the role runs the channel default` and
@@ -550,36 +550,20 @@ never prices it. The agent caps a Sentinel run kind with the prices in
 
 | Key                                                               | Default               | Effect                                                                                                                                                                                                  |
 | ----------------------------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `llm_endpoint.type`                                               | unset                 | `openai` lists the models of `llm_endpoint.base_url` with `llm_endpoint.api_key`; `openrouter` or unset lists OpenRouter's (see [The endpoint list](#the-endpoint-list)); any other value stops startup |
+| `llm_endpoint.type`                                               | unset                 | `openai` lists the models of `llm_endpoint.base_url` with `llm_endpoint.api_key`; `openrouter` lists OpenRouter's; unset builds no list (see [The endpoint list](#the-endpoint-list)); any other value stops startup |
 | `backends.agent.default_model`                                    | unset                 | The `endpoint` channel default, sent as `model`; unset sends an empty `model` and the agent uses its own default                                                                                        |
 | `claude_code.backends`                                            | `[]`                  | With `agent` listed, card runs use the `claude_code` channel while the LLM channel is `claude_code` (see [Resolution](#resolution)); `claude_code.oauth_token` is then required                         |
 | `claude_code.default_model`                                       | `claude-sonnet-5-5`   | The `claude_code` channel default, sent as `model`: an alias or a canonical Claude Code ID, checked by form at startup; listed in the Claude Code pickers                                               |
 | `claude_code.effort`                                              | unset                 | Claude Code's `--effort` for every start; a `claude_code` row's `effort` overrides it for that role                                                                                                     |
 | `backends.chat.default_model`, `backends.architect.default_model` | required when enabled | The model a new chat or blueprint on `endpoint` starts on when it names none; rows do not apply to sessions                                                                                             |
 
-These keys are still accepted but steer no run: no trigger carries them, and
-the model lists and the pin and row checks ignore them. What still reads
-each:
-
-| Key                                    | What still reads it                                                                                                                                                     |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `backends.agent.aa_api_key`            | With an agent backend, every list refresh also fetches the Artificial Analysis catalog (below)                                                                          |
-| `backends.agent.model_allowlist`       | Only the unused candidate set and an unused vendor screen                                                                                                               |
-| `backends.agent.model_priors`          | On the `openai` leg with an Artificial Analysis key, only the unused candidate set                                                                                      |
-| `backends.agent.catalog_quality_floor` | Validated at startup (in `[0, 1)`), logged on the startup line, applied to the unused candidate set                                                                     |
-| `backends.agent.favorites`             | Each tier's bare list reaches `GET /api/app/config` as `favorites`, which the web UI does not read; runs never carry them                                               |
-| `favorites` in a project `.board.yaml` | Parsed, and merged on a shared board; nothing else reads it                                                                                                             |
-| `llm_endpoint.reasoning_effort`        | Validated at startup, an error unless `llm_endpoint.type` is `openai`; there, with an Artificial Analysis key, it picks the rows the unused candidate set is rated from |
-
-With `backends.agent.aa_api_key` set and an agent backend:
-
-- Each refresh builds a rated candidate set that nothing reads.
-- An Artificial Analysis failure fails the refresh: the gateway list still
-  loads, and the refresh repeats every 60 seconds while it keeps failing.
-- With `claude_code.oauth_token` also set, a Claude Code ID that Artificial
-  Analysis lists can take its window from the OpenRouter list.
-- On the `openai` leg each refresh logs one line per tool-capable served
-  model it rated or could not rate.
+Retired keys: `backends.agent.aa_api_key`, `model_allowlist`,
+`catalog_quality_floor`, `model_priors` and `favorites`;
+`llm_endpoint.reasoning_effort`; and the environment variables listed in
+[Configuration](configuration.md#config-file-discovery). A config that still
+holds them loads; each one holding a value logs a startup warning naming the
+key, and none of them steers a run or a list. A `favorites` block in a
+project `.board.yaml` is ignored and dropped on the next write of the file.
 
 ## Failure modes
 

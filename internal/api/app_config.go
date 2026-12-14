@@ -3,7 +3,6 @@ package api
 import (
 	"net/http"
 
-	"github.com/mhersson/contextmatrix/internal/board"
 	"github.com/mhersson/contextmatrix/internal/config"
 )
 
@@ -11,10 +10,6 @@ type appConfigHandlers struct {
 	theme       string
 	version     string
 	taskBackend string
-	// favorites holds operator-configured preferred slugs per tier, extracted
-	// from the agent backend's TierFavorites.All lists. Key = tier name,
-	// value = slug list. Nil / empty = no favorites configured.
-	favorites map[string][]string
 	// authMode is "multi" or "none" ("" reported as "none"). In multi mode
 	// the full payload requires a session; unauthenticated callers get only
 	// what the login page needs.
@@ -58,57 +53,33 @@ type BoardsRepoInfo struct {
 }
 
 type appConfigResponse struct {
-	Theme                  string              `json:"theme"`
-	Version                string              `json:"version"`
-	AuthMode               string              `json:"auth_mode"`
-	TaskBackend            string              `json:"task_backend"`
-	Favorites              map[string][]string `json:"favorites,omitempty"`
-	MobMaxParticipants     int                 `json:"mob_max_participants,omitempty"`
-	MobDefaultParticipants int                 `json:"mob_default_participants,omitempty"`
-	MobGuestNames          []string            `json:"mob_guest_names,omitempty"`
-	MobExecuteCheckpoints  bool                `json:"mob_execute_checkpoints,omitempty"`
-	ChatEnabled            bool                `json:"chat_enabled"`
-	ArchitectEnabled       bool                `json:"architect_enabled"`
-	JiraEnabled            bool                `json:"jira_enabled"`
-	InstanceID             string              `json:"instance_id,omitempty"`
-	SharedBoards           bool                `json:"shared_boards,omitempty"`
-	BoardsRepos            []BoardsRepoInfo    `json:"boards_repos,omitempty"`
-	KnowledgeProviders     []string            `json:"knowledge_providers,omitempty"`
+	Theme                  string           `json:"theme"`
+	Version                string           `json:"version"`
+	AuthMode               string           `json:"auth_mode"`
+	TaskBackend            string           `json:"task_backend"`
+	MobMaxParticipants     int              `json:"mob_max_participants,omitempty"`
+	MobDefaultParticipants int              `json:"mob_default_participants,omitempty"`
+	MobGuestNames          []string         `json:"mob_guest_names,omitempty"`
+	MobExecuteCheckpoints  bool             `json:"mob_execute_checkpoints,omitempty"`
+	ChatEnabled            bool             `json:"chat_enabled"`
+	ArchitectEnabled       bool             `json:"architect_enabled"`
+	JiraEnabled            bool             `json:"jira_enabled"`
+	InstanceID             string           `json:"instance_id,omitempty"`
+	SharedBoards           bool             `json:"shared_boards,omitempty"`
+	BoardsRepos            []BoardsRepoInfo `json:"boards_repos,omitempty"`
+	KnowledgeProviders     []string         `json:"knowledge_providers,omitempty"`
 }
 
 // appConfigSlimResponse is served to unauthenticated callers in multi mode:
-// only what the login page needs. task_backend and favorites must be
-// genuinely absent from the JSON, not just empty - a shared struct with an
-// `omitempty` tag on TaskBackend can't distinguish "not configured" (still
-// full payload, e.g. none mode with no backend wired) from "not permitted to
-// see" (slim payload), since both collapse to the zero value.
+// only what the login page needs. task_backend must be genuinely absent from
+// the JSON, not just empty - a shared struct with an `omitempty` tag on
+// TaskBackend can't distinguish "not configured" (still full payload, e.g.
+// none mode with no backend wired) from "not permitted to see" (slim
+// payload), since both collapse to the zero value.
 type appConfigSlimResponse struct {
 	Theme    string `json:"theme"`
 	Version  string `json:"version"`
 	AuthMode string `json:"auth_mode"`
-}
-
-// extractFavorites flattens TierFavorites.All slugs from the backend's per-tier
-// favorites map into a plain map[tier][]slugs, skipping tiers with no All list.
-// Returns nil when the input is empty (omitempty suppresses the JSON field).
-func extractFavorites(src map[string]board.TierFavorites) map[string][]string {
-	if len(src) == 0 {
-		return nil
-	}
-
-	out := make(map[string][]string, len(src))
-
-	for tier, tf := range src {
-		if len(tf.All) > 0 {
-			out[tier] = tf.All
-		}
-	}
-
-	if len(out) == 0 {
-		return nil
-	}
-
-	return out
 }
 
 func (h *appConfigHandlers) getAppConfig(w http.ResponseWriter, r *http.Request) {
@@ -117,9 +88,9 @@ func (h *appConfigHandlers) getAppConfig(w http.ResponseWriter, r *http.Request)
 		mode = "none"
 	}
 
-	// Multi mode without a session: the full payload (backend, favorites)
-	// requires a session. The guard soft-resolves sessions on this exempt
-	// path, so the context tells us whether the caller is logged in.
+	// Multi mode without a session: the full payload requires a session. The
+	// guard soft-resolves sessions on this exempt path, so the context tells
+	// us whether the caller is logged in.
 	if mode == "multi" && sessionUserFromContext(r.Context()) == nil {
 		writeJSON(w, http.StatusOK, appConfigSlimResponse{Theme: h.theme, Version: h.version, AuthMode: mode})
 
@@ -132,7 +103,6 @@ func (h *appConfigHandlers) getAppConfig(w http.ResponseWriter, r *http.Request)
 		Version:                h.version,
 		AuthMode:               mode,
 		TaskBackend:            h.taskBackend,
-		Favorites:              h.favorites,
 		MobMaxParticipants:     h.mobMaxParticipants,
 		MobDefaultParticipants: h.mobDefaultParticipants,
 		MobGuestNames:          h.mobGuestNames,

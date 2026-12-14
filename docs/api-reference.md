@@ -795,7 +795,7 @@ it is (an agent's reason and sample card survive) and the response says
 `created: false`. `reason` is optional and defaults to
 `blacklisted by operator`; `reported_by` is the admin's username in multi
 mode and `operator` in none mode. The slug is not checked against the
-candidate catalog, but it must be addressable by the delist route: no
+model list, but it must be addressable by the delist route: no
 whitespace, `?`, `#` or `%`, no leading, trailing or doubled `/`, and no
 `.` or `..` segment. Returns **200 OK**:
 
@@ -1381,7 +1381,6 @@ omitted when zero or empty; the rest are always present.
 | `assignee?`                                                     | string                  | Multi mode username                                                                                                                                                 |
 | `autonomous`, `vetted`                                          | bool                    | Always present                                                                                                                                                      |
 | `model_orchestrator?`, `model_coder?`, `model_reviewer?`        | string                  | Model pins                                                                                                                                                          |
-| `max_capability?`                                               | bool                    |                                                                                                                                                                     |
 | `mob_participants?`, `mob_phases?`, `mob_guests?`               | int, string[], string[] |                                                                                                                                                                     |
 | `verify?`                                                       | object                  | Card-level verify override                                                                                                                                          |
 | `create_pr?`, `await_ci?`, `await_copilot_review?`, `merge_pr?` | bool                    |                                                                                                                                                                     |
@@ -1484,7 +1483,6 @@ Creates a card in the project's first state. Only `title` is required.
   "model_orchestrator": "",
   "model_coder": "",
   "model_reviewer": "",
-  "max_capability": false,
   "mob_participants": 0,
   "mob_phases": [],
   "mob_guests": [],
@@ -1492,8 +1490,8 @@ Creates a card in the project's first state. Only `title` is required.
 }
 ```
 
-`autonomous`, `create_pr`, `await_ci`, `await_copilot_review`, `max_capability`
-and `mob_participants` are nullable: omitted falls back to the project's
+`autonomous`, `create_pr`, `await_ci`, `await_copilot_review` and
+`mob_participants` are nullable: omitted falls back to the project's
 `card_defaults` (built-ins when unset: everything off, `create_pr` on) for
 top-level cards and to off for subtasks; any present value, `false` and `0`
 included, is explicit. `merge_pr` is nullable too, but has no `card_defaults`
@@ -1508,7 +1506,7 @@ names, so only the Jira import sets one.
 any of them, on create and PATCH alike): `autonomous`, `create_pr`,
 `await_ci`, `await_copilot_review`, `merge_pr`, `vetted`, `assignee`,
 `base_branch`, `model_orchestrator`, `model_coder`, `model_reviewer`,
-`max_capability`, `mob_participants`, `mob_phases`, `mob_guests`, `verify`.
+`mob_participants`, `mob_phases`, `mob_guests`, `verify`.
 The check runs before the card is loaded. Presence counts as setting for every
 PATCH field and for the nullable create fields - an agent sending
 `"autonomous": false` is rejected, omitting it is not.
@@ -1535,16 +1533,16 @@ Partial update - only keys present in the body are applied.
 { "state": "in_progress", "labels": ["urgent"], "depends_on": ["PROJ-001"], "skills_clear": true }
 ```
 
-| Field                                                                                                 | Semantics                                                                                                                  |
-| ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `title`, `type`, `state`, `priority`, `body`, `assignee`, `base_branch`, `phase`                      | string; `state` runs transition validation                                                                                 |
-| `labels`, `mob_phases`, `mob_guests`                                                                  | `[]` clears; omitted leaves unchanged                                                                                      |
-| `depends_on`                                                                                          | Replaces the list; `[]` clears; cycles, self, cross-project, or unknown IDs the change adds are 409 `DEPENDENCIES_NOT_MET` |
-| `skills`                                                                                              | Explicit list or `[]`                                                                                                      |
-| `skills_clear`                                                                                        | `true` resets `skills` to absent (project default) - JSON cannot distinguish an omitted key from `null`                    |
-| `autonomous`, `create_pr`, `await_ci`, `await_copilot_review`, `merge_pr`, `vetted`, `max_capability` | bool                                                                                                                       |
-| `model_orchestrator`, `model_coder`, `model_reviewer`, `mob_participants`                             | Pins and counts; mob fields are validated against the resulting card                                                       |
-| `verify`                                                                                              | Replaces the whole object; a zero-value object clears it                                                                   |
+| Field                                                                               | Semantics                                                                                                                  |
+| ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `title`, `type`, `state`, `priority`, `body`, `assignee`, `base_branch`, `phase`    | string; `state` runs transition validation                                                                                 |
+| `labels`, `mob_phases`, `mob_guests`                                                | `[]` clears; omitted leaves unchanged                                                                                      |
+| `depends_on`                                                                        | Replaces the list; `[]` clears; cycles, self, cross-project, or unknown IDs the change adds are 409 `DEPENDENCIES_NOT_MET` |
+| `skills`                                                                            | Explicit list or `[]`                                                                                                      |
+| `skills_clear`                                                                      | `true` resets `skills` to absent (project default) - JSON cannot distinguish an omitted key from `null`                    |
+| `autonomous`, `create_pr`, `await_ci`, `await_copilot_review`, `merge_pr`, `vetted` | bool                                                                                                                       |
+| `model_orchestrator`, `model_coder`, `model_reviewer`, `mob_participants`           | Pins and counts; mob fields are validated against the resulting card                                                       |
+| `verify`                                                                            | Replaces the whole object; a zero-value object clears it                                                                   |
 
 A `state` change goes through transition validation, and a card leaving
 `done` or `not_planned` is refused while a playbook holding it has a `running`
@@ -1645,7 +1643,6 @@ payload.
   "version": "v0.42.0",
   "auth_mode": "multi",
   "task_backend": "agent",
-  "favorites": { "complex": ["anthropic/claude-opus-4.8"] },
   "mob_max_participants": 5,
   "mob_default_participants": 3,
   "mob_guest_names": ["laptop"],
@@ -1666,7 +1663,6 @@ payload.
 | `version`                                          | always          | Build version; `""` when built without the version ldflag                                          |
 | `auth_mode`                                        | always          | `multi` or `none`                                                                                  |
 | `task_backend`                                     | full only       | `"agent"` when a task backend is configured, else `""`                                             |
-| `favorites`                                        | full, omitempty | Operator-configured preferred model slugs per tier; the web UI does not read them                  |
 | `mob_max_participants`, `mob_default_participants` | full, omitempty | Mirror `mob.max_participants` / `default_participants`                                             |
 | `mob_guest_names`                                  | full, omitempty | Names from the `mob.guests` registry - never URLs or tokens                                        |
 | `knowledge_providers`                              | full, omitempty | Names from `knowledge.providers` - never URLs or tokens                                            |
@@ -1788,8 +1784,8 @@ other value is 400 `BAD_REQUEST`.
 | `blacklisted`, `blacklist_reason`                  | Endpoint channel only, present only on a blacklisted model (see `GET /api/admin/model-blacklist`)                                                                                               |
 | `kind`                                             | `claude_code` only: `alias` for `opus`, `sonnet`, `haiku` and `fable`, `exact` for any other ID                                                                                                 |
 
-- `endpoint`: every tool-capable model the gateway lists, sorted by ID, with
-  no vendor screen; a model without tool support is left out. After a gateway
+- `endpoint`: every tool-capable model the gateway lists, sorted by ID; a
+  model without tool support is left out. After a gateway
   fetch has succeeded once, a failed refresh serves the last list it loaded.
 - `claude_code`: the four aliases in that order, then
   `claude_code.default_model` when it is set and not an alias. A model the
@@ -3103,8 +3099,8 @@ other value is a 400.
 ```
 
 - `"openrouter"`: the gateway is OpenRouter (`llm_endpoint.type: openrouter`).
-  `models` is every tool-capable model OpenRouter lists, sorted by ID, with no
-  vendor screen (`id` = `label` = slug, `max_tokens` = context window).
+  `models` is every tool-capable model OpenRouter lists, sorted by ID (`id` =
+  `label` = slug, `max_tokens` = context window).
 - `"endpoint"`: `llm_endpoint.type: openai`. `models` is every tool-capable
   model the endpoint lists, sorted by ID. Also returned as
   `{"source":"endpoint","models":[],"default":"","architect_default":""}` when

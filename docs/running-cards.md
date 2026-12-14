@@ -96,7 +96,6 @@ default.
 | Field                                                 | Effect                                                                                                                                       |
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `autonomous`                                          | Routes `start_workflow` to `run-autonomous`; forces HITL off.                                                                                |
-| `max_capability`                                      | Stored on the card; the web UI neither shows nor sends it, and card triggers do not carry it, so it does not steer a run.                    |
 | `mob_participants`                                    | 2 or more convenes that many discussion seats; clamped to `mob.max_participants`.                                                            |
 | `mob_phases`                                          | Subset of `plan`, `review`, `execute`.                                                                                                       |
 | `mob_guests`                                          | Names from the `mob.guests` registry joining the discussion.                                                                                 |

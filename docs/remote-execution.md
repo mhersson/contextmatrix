@@ -185,7 +185,7 @@ Sent when a human clicks Run Auto or Run HITL on a `todo` card, calls the
 | `model`                | The channel default. On `endpoint`, `backends.agent.default_model` as configured, empty when unset (the agent then resolves its own default). On `claude_code`, `claude_code.default_model` as configured, an alias or a Claude Code model ID. A role with no row and no card pin runs it; card pins are applied agent-side. |
 | `mob`                  | Present only when `mob_participants >= 2`. See [Mob sessions](#mob-sessions) for the assembly rules.                                                                                                                                                                                                                       |
 | `task_skills`          | `card.skills > project.default_skills > nil`. See [Task skills](#task-skills).                                                                                                                                                                                                                                             |
-| `selection`            | `protocol.SelectionContext`, always present, for the run's channel only: `claude_code` when `llm_endpoint.type` is `claude_code`, else `endpoint`. `rows`: per role (`orchestrator`, `coder`, `reviewer`) the project's [model row](api-reference.md#get-apiprojectsprojectmodel-rows) on that channel, else the global row, else the role is left out; `{}` when no role has a row. Rows go as stored, with blacklisted or unserved entries in place; `effort` appears on a `claude_code` row that sets one. A stored row CM cannot read leaves its role out, as if it had no row, and so does a scope CM cannot read; each is logged at error level and the run proceeds. `models`: one entry per distinct model among the rows' entries, `model` and the card's three pins, sorted by slug, never the gateway's whole list. On `endpoint` they come from the gateway's tool-capable list with its context window and, where the gateway publishes one, its per-token price; a model the list does not hold is left out, a served blacklisted one is listed, and `models` is empty when the list cannot be loaded. On `claude_code` each alias, and each model with a Claude Code form, is listed under its alias or Claude Code ID (a pin `anthropic/claude-opus-5.5` as `claude-opus-5-5`), with the catalog's context window, else 1,000,000 tokens, and no price; any other model is left out. `blacklist`: on `endpoint` only, every `model_blacklist` slug as stored; a failed read sends none and is logged. The agent hands the block to its container as one environment string, `CMX_SELECTION=` and the JSON, which Linux caps at 131,072 bytes with its terminating NUL; CM refuses a run whose block would not fit: the run endpoint answers `422 VALIDATION_ERROR` (the size and the limit in `details`) before the card is queued, and a Sentinel run kind is not sent. |
+| `selection`            | `protocol.SelectionContext`, always present, for the run's channel only: `claude_code` when `llm_endpoint.type` is `claude_code`, else `endpoint`. `rows`: per role (`orchestrator`, `coder`, `reviewer`) the project's [model row](api-reference.md#get-apiprojectsprojectmodel-rows) on that channel, else the global row, else the role is left out; `{}` when no role has a row. Rows go as stored, with blacklisted or unserved entries in place; `effort` appears on a `claude_code` row that sets one. A stored row CM cannot read leaves its role out, as if it had no row, and so does a scope CM cannot read; each is logged at error level and the run proceeds. `models`: one entry per distinct model among the rows' entries, `model` and the card's three pins, sorted by slug, never the gateway's whole list. On `endpoint` they come from the gateway's tool-capable list with its context window and, where the gateway publishes a non-zero one, its per-token price; a model the list does not hold is left out, a served blacklisted one is listed, and `models` is empty when the list cannot be loaded. On `claude_code` each alias, and each model with a Claude Code form, is listed under its alias or Claude Code ID (a pin `anthropic/claude-opus-5.5` as `claude-opus-5-5`), with the catalog's context window, else 1,000,000 tokens, and no price; any other model is left out. `blacklist`: on `endpoint` only, every `model_blacklist` slug as stored; a failed read sends none and is logged. The agent hands the block to its container as one environment string, `CMX_SELECTION=` and the JSON, which Linux caps at 131,072 bytes with its terminating NUL; CM refuses a run whose block would not fit: the run endpoint answers `422 VALIDATION_ERROR` (the size and the limit in `details`) before the card is queued, and a Sentinel run kind is not sent. |
 | `verify`               | The card's `verify` merged over the project's field by field; omitted when nothing resolves, and the agent falls back to its own detection. The agent runs `command` via `bash -c` with `pipefail`, bounded by `timeout_seconds`, passing the named `env` variables through by name.                                       |
 | `poc`                  | The project's `poc` flag, read at every launch; present only when `true`. See [POC projects](running-cards.md#poc-projects).                                                                                                                                                                                               |
 | `git_token`            | Minted from the project's `github_credential` binding, or the instance `github.*` credential when unbound. A broken binding, or a token that cannot be minted for the project repo (the App is not installed on it, or `repo` is not an owner/repo remote), rejects the run with `409` before any webhook is sent, reverts `worker_status` to `failed`, and appends a `run-rejected` activity entry. The agent fails closed without a token.               |
@@ -1090,7 +1090,6 @@ contextmatrix-agent; CM implements and enforces none of them:
 - redacting tool output before the model sees it
 - keeping the credential out of the worker (the token must be in the worker
   env)
-- vendor diversity
 
 ### Usage limits
 
@@ -1171,9 +1170,9 @@ A subscription usage limit parks work and never falls back to the endpoint.
 - **Human-only controls.** Only humans (no `X-Agent-ID`, or a `human:*`
   prefix) can trigger, stop, message, or promote a run, or set the
   run-control card fields (`autonomous`, `create_pr`, PR gates,
-  `base_branch`, model pins, `max_capability`, mob fields,
-  `verify`, `assignee`). A worker cannot escalate itself to autonomous mode;
-  promotion is verified server-side.
+  `base_branch`, model pins, mob fields, `verify`, `assignee`). A worker
+  cannot escalate itself to autonomous mode; promotion is verified
+  server-side.
 
 ### Global kill switch
 
@@ -1322,8 +1321,10 @@ the UI's SSE updates. The enum lives in
 `backends` is a typed map with a closed set of three entry names, `agent`,
 `chat` and `architect`. Roles and callback paths are fixed. Backends are read once at
 startup; any change needs a restart. Decoding is strict: an unknown backend
-name, a leftover `runner` entry, or an unknown per-entry key fails startup.
-`config.yaml.example` carries the fully commented block; the keys are:
+name, a leftover `runner` entry, or an unknown per-entry key fails startup;
+the retired keys listed in [Configuration](configuration.md#config-file-discovery)
+decode and only log a warning. `config.yaml.example` carries the fully
+commented block; the keys are:
 
 | Key                                    | Entry                  | Default     | Notes                                                                                                                                    |
 | -------------------------------------- | ---------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1332,14 +1333,8 @@ name, a leftover `runner` entry, or an unknown per-entry key fails startup.
 | `backends.<name>.enabled`              | agent, chat, architect | `true`      | `false` keeps the block as an inert placeholder and skips its validation.                                                                |
 | `backends.<name>.default_model`        | agent, chat, architect | unset       | Optional on `agent` (empty `model` in the trigger); required on an enabled `chat` or `architect` entry.                                  |
 | `backends.agent.reconcile_interval`    | agent                  | `60s`       | Backstop sweep tick; `"0s"` disables. Rejected on the `chat` and `architect` entries.                                                    |
-| `backends.agent.aa_api_key`            | agent                  | unset       | Enables the AA-rated candidate catalog. Card triggers do not depend on it. See [model selection](model-selection.md).                    |
-| `backends.agent.model_allowlist`       | agent                  | built-in    | Trusted vendor prefixes; screens only the unused candidate set and an unused vendor screen. See [model selection](model-selection.md#configuration-reference). |
-| `backends.agent.catalog_quality_floor` | agent                  | `0` (0.50)  | Must be in `[0, 1)`; `0` means the Builder's 0.50 default.                                                                               |
-| `backends.agent.favorites`             | agent                  | none        | Per-tier preferred models, optionally per role. Card triggers do not carry them.                                                         |
-| `backends.agent.model_priors`          | agent                  | none        | Verbatim priors for endpoint slugs AA does not rate (`openai` leg).                                                                      |
 | `mcp_api_key`                          | global                 | unset       | Forwarded to workers so they can reach CM's MCP endpoint.                                                                                |
 | `llm_endpoint.{type,base_url,api_key}` | global                 | unset       | Forwarded on every trigger and chat start on the endpoint side of the LLM channel whenever `type` is set.                                |
-| `llm_endpoint.reasoning_effort`        | global                 | unset       | CM-side only: the effort the gateway pins for its OpenAI models, used to pick the AA row on the `openai` leg. Not forwarded.             |
 | `claude_code.oauth_token`              | global                 | unset       | Claude Code subscription token from `claude setup-token`; sent only in `claude_code` mode. See [Claude Code subscription mode](#claude-code-subscription-mode). |
 | `claude_code.backends`                 | global                 | `[]`        | Backend kinds (`agent`, `chat`, `architect`) that run Claude Code in `claude_code` mode; needs the token.                                |
 | `claude_code.default_model`            | global                 | `claude-sonnet-5-5` | An alias (`opus`, `sonnet`, `haiku`, `fable`) or a canonical Claude Code ID; the model of a `claude_code` start whose own model maps to neither. |
@@ -1353,7 +1348,9 @@ name, a leftover `runner` entry, or an unknown per-entry key fails startup.
 
 **Environment overrides** map to each entry as `CONTEXTMATRIX_BACKEND_<NAME>_*`
 (`<NAME>` is `AGENT`, `CHAT` or `ARCHITECT`); env values win over the file, and a backend
-can be configured through env alone. Unknown suffixes fail startup.
+can be configured through env alone. Unknown suffixes fail startup; the
+retired agent suffixes in [Configuration](configuration.md#config-file-discovery)
+only log a warning.
 
 | Suffix                   | Entries                |
 | ------------------------ | ---------------------- |
@@ -1362,9 +1359,6 @@ can be configured through env alone. Unknown suffixes fail startup.
 | `_ENABLED`               | agent, chat, architect |
 | `_DEFAULT_MODEL`         | agent, chat, architect |
 | `_RECONCILE_INTERVAL`    | agent                  |
-| `_AA_API_KEY`            | agent                  |
-| `_MODEL_ALLOWLIST`       | agent                  |
-| `_CATALOG_QUALITY_FLOOR` | agent                  |
 
 The related globals have their own names: `CONTEXTMATRIX_MCP_API_KEY`,
 `CONTEXTMATRIX_LLM_ENDPOINT_{TYPE,BASE_URL,API_KEY}`,

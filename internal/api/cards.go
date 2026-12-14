@@ -50,10 +50,10 @@ type cardHandlers struct {
 }
 
 // createCardRequest is the JSON body for POST .../cards. The automation
-// fields autonomous, create_pr, await_ci, await_copilot_review,
-// max_capability and mob_participants are nullable: absent inherits the
-// project's card_defaults (built-ins when unset), any present value - false
-// and 0 included - is explicit and counts as "set" for the human-only gate.
+// fields autonomous, create_pr, await_ci, await_copilot_review and
+// mob_participants are nullable: absent inherits the project's card_defaults
+// (built-ins when unset), any present value - false and 0 included - is
+// explicit and counts as "set" for the human-only gate.
 type createCardRequest struct {
 	Title              string              `json:"title"`
 	Type               string              `json:"type"`
@@ -74,7 +74,6 @@ type createCardRequest struct {
 	ModelOrchestrator  string              `json:"model_orchestrator,omitempty"`
 	ModelCoder         string              `json:"model_coder,omitempty"`
 	ModelReviewer      string              `json:"model_reviewer,omitempty"`
-	MaxCapability      *bool               `json:"max_capability"`
 	MobParticipants    *int                `json:"mob_participants"`
 	MobPhases          []string            `json:"mob_phases"`
 	MobGuests          []string            `json:"mob_guests"`
@@ -111,7 +110,6 @@ type patchCardRequest struct {
 	ModelOrchestrator  *string   `json:"model_orchestrator,omitempty"`
 	ModelCoder         *string   `json:"model_coder,omitempty"`
 	ModelReviewer      *string   `json:"model_reviewer,omitempty"`
-	MaxCapability      *bool     `json:"max_capability,omitempty"`
 	// Mob session fields: MobParticipants nil = don't change; the two slices
 	// follow the Labels convention (nil = don't change, [] = clear).
 	MobParticipants *int     `json:"mob_participants,omitempty"`
@@ -469,11 +467,11 @@ func (h *cardHandlers) createCard(w http.ResponseWriter, r *http.Request) {
 		req.MergePR != nil ||
 		req.BaseBranch != "" || req.Vetted ||
 		req.ModelOrchestrator != "" || req.ModelCoder != "" || req.ModelReviewer != "" ||
-		req.MaxCapability != nil || req.MobParticipants != nil || len(req.MobPhases) > 0 || len(req.MobGuests) > 0 ||
+		req.MobParticipants != nil || len(req.MobPhases) > 0 || len(req.MobGuests) > 0 ||
 		req.Verify != nil || req.Assignee != "") {
 		writeError(w, http.StatusForbidden, ErrCodeHumanOnlyField,
 			"forbidden",
-			"autonomous, create_pr, await_ci, await_copilot_review, merge_pr, base_branch, vetted, model pins, max_capability, mob fields, verify, and assignee can only be set via the UI")
+			"autonomous, create_pr, await_ci, await_copilot_review, merge_pr, base_branch, vetted, model pins, mob fields, verify, and assignee can only be set via the UI")
 
 		return
 	}
@@ -519,7 +517,6 @@ func (h *cardHandlers) createCard(w http.ResponseWriter, r *http.Request) {
 		ModelOrchestrator:  req.ModelOrchestrator,
 		ModelCoder:         req.ModelCoder,
 		ModelReviewer:      req.ModelReviewer,
-		MaxCapability:      req.MaxCapability,
 		MobParticipants:    req.MobParticipants,
 		MobPhases:          req.MobPhases,
 		MobGuests:          req.MobGuests,
@@ -588,7 +585,6 @@ func (h *cardHandlers) patchCard(w http.ResponseWriter, r *http.Request) {
 		req.ModelOrchestrator != nil ||
 		req.ModelCoder != nil ||
 		req.ModelReviewer != nil ||
-		req.MaxCapability != nil ||
 		req.MobParticipants != nil ||
 		req.MobPhases != nil ||
 		req.MobGuests != nil ||
@@ -596,7 +592,7 @@ func (h *cardHandlers) patchCard(w http.ResponseWriter, r *http.Request) {
 		req.Assignee != nil) {
 		writeError(w, http.StatusForbidden, ErrCodeHumanOnlyField,
 			"forbidden",
-			"autonomous, create_pr, await_ci, await_copilot_review, merge_pr, vetted, base_branch, model pins, max_capability, mob fields, verify, and assignee can only be set via the UI")
+			"autonomous, create_pr, await_ci, await_copilot_review, merge_pr, vetted, base_branch, model pins, mob fields, verify, and assignee can only be set via the UI")
 
 		return
 	}
@@ -680,7 +676,6 @@ func (h *cardHandlers) patchCard(w http.ResponseWriter, r *http.Request) {
 		ModelOrchestrator:  req.ModelOrchestrator,
 		ModelCoder:         req.ModelCoder,
 		ModelReviewer:      req.ModelReviewer,
-		MaxCapability:      req.MaxCapability,
 		MobParticipants:    req.MobParticipants,
 		MobPhases:          req.MobPhases,
 		MobGuests:          req.MobGuests,

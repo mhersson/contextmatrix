@@ -99,33 +99,24 @@ stalled_check_interval: "1m"
 theme: "everforest"
 
 # LLM endpoint configuration.
-# CM uses this endpoint to read model metadata: building the agent selection
-# catalog (Artificial Analysis × endpoint fusion) and populating the chat model
-# picker when llm_endpoint.type is "openai".
+# CM reads the gateway's model list from it (prices, context windows and the
+# tool-capable models the pickers and runs offer) when type is set and a
+# backend is configured. With this block unset CM fetches no list.
 #
 # type selects the catalog dialect:
-#   "openrouter" (default) - fetches the public OpenRouter catalog; no auth
-#                            required for catalog reads. api_key is not used
-#                            for the catalog, but it is still forwarded to the
-#                            backends as their inference key (see below).
-#   "openai"               - fetches /v1/models from a private OpenAI-compatible
-#                            endpoint. api_key is sent as Bearer auth on every
-#                            catalog fetch and is a new secret surface - treat
-#                            it like a database password, not a public key.
+#   "openrouter" - fetches the public OpenRouter catalog; no auth required
+#                  for catalog reads. api_key is not used for the catalog,
+#                  but it is still forwarded to the backends as their
+#                  inference key (see below).
+#   "openai"     - fetches /v1/models from a private OpenAI-compatible
+#                  endpoint. api_key is sent as Bearer auth on every catalog
+#                  fetch and is a new secret surface - treat it like a
+#                  database password, not a public key.
 #
 # base_url is required for "openai" and should point to the base URL of the
 # inference endpoint (e.g. "https://your-llm-endpoint.example/v1"). For
-# "openrouter" it defaults to the canonical OpenRouter models URL and can
-# usually be omitted.
-#
-# reasoning_effort names the reasoning effort the gateway pins for the models
-# it serves when it does not let the caller choose ("openai" only). The
-# selection catalog then scores a served model from the Artificial Analysis
-# row for that effort (gpt-5.2 from gpt-5-2-medium rather than the family
-# base row) when the family has one; a served id that names its own effort
-# (gpt-5.2-high) wins over this value. One of: low, medium, high, xhigh,
-# minimal, reasoning, non-reasoning, thinking, adaptive. Leave unset when the
-# gateway honours the caller's effort. Not forwarded to the backends.
+# "openrouter" it can be omitted: CM always reads OpenRouter's public models
+# list, and the backends default to OpenRouter's API.
 #
 # This config is also forwarded verbatim to the active task/chat backend as
 # the `llm_endpoint` wire field on every trigger / chat-start call (see
@@ -139,13 +130,11 @@ theme: "everforest"
 # Env: CONTEXTMATRIX_LLM_ENDPOINT_TYPE
 #      CONTEXTMATRIX_LLM_ENDPOINT_BASE_URL
 #      CONTEXTMATRIX_LLM_ENDPOINT_API_KEY
-#      CONTEXTMATRIX_LLM_ENDPOINT_REASONING_EFFORT
 #
 # llm_endpoint:
 #   type: openai
 #   base_url: https://your-llm-endpoint.example/v1
 #   api_key: ""
-#   reasoning_effort: medium
 
 # Claude Code subscription channel (optional). When oauth_token is set, the
 # backends listed in `backends` can run Claude Code on a subscription instead
@@ -355,13 +344,9 @@ task_skills:
 #   CONTEXTMATRIX_BACKEND_<NAME>_ENABLED
 #   CONTEXTMATRIX_BACKEND_<NAME>_RECONCILE_INTERVAL         (agent only)
 #   CONTEXTMATRIX_BACKEND_<NAME>_DEFAULT_MODEL              (agent, chat and architect)
-#   CONTEXTMATRIX_BACKEND_<NAME>_AA_API_KEY                 (agent only)
-#   CONTEXTMATRIX_BACKEND_<NAME>_MODEL_ALLOWLIST            (agent only, comma-separated)
-#   CONTEXTMATRIX_BACKEND_<NAME>_CATALOG_QUALITY_FLOOR      (agent only)
 #   CONTEXTMATRIX_BACKEND_<NAME>_RESEARCH                   (architect only)
 #   CONTEXTMATRIX_BACKEND_<NAME>_RESEARCH_PROVIDER          (architect only)
 #   CONTEXTMATRIX_BACKEND_<NAME>_RESEARCH_API_KEY           (architect only)
-# The agent entry's favorites and model_priors maps are config-file only.
 backends: {}
 #  agent:
 #    # contextmatrix-agent: card execution only (no chat). Drives models over
@@ -386,49 +371,6 @@ backends: {}
 #    # has no internal loop). "0s" disables. Default: 60s.
 #    # Env: CONTEXTMATRIX_BACKEND_AGENT_RECONCILE_INTERVAL
 #    reconcile_interval: "60s"
-#
-#    # Artificial Analysis API key for live model catalog lookups. The free
-#    # tier (100 requests/day) is sufficient: a catalog refresh uses one
-#    # request per page of ~200 models, at most 4 refreshes per day.
-#    # Env: CONTEXTMATRIX_BACKEND_AGENT_AA_API_KEY
-#    aa_api_key: ""
-#
-#    # Trusted creator vendor prefixes (as seen in model slugs, e.g. qwen,
-#    # z-ai, moonshotai); empty = built-in default allowlist. Screens only the
-#    # rated candidate set and a vendor-screened model set, neither of which a
-#    # run, model list or pin check reads (see docs/model-selection.md).
-#    # model_priors entries below bypass it.
-#    # Env: CONTEXTMATRIX_BACKEND_AGENT_MODEL_ALLOWLIST (comma-separated)
-#    model_allowlist: []
-#
-#    # Minimum normalized quality score (0..1) for a model to stay in the
-#    # candidate pool. A model passes if EITHER its coder or reviewer prior
-#    # clears this floor - it does not need both roles above the threshold.
-#    # Applies to both catalog legs (OpenRouter and openai) and both roles.
-#    # 0 means unset (the unset representation, not the effective floor); the
-#    # modelcatalog Builder's <=0 fallback keeps the effective floor at 0.50.
-#    # Effective default: 0.50
-#    # Env: CONTEXTMATRIX_BACKEND_AGENT_CATALOG_QUALITY_FLOOR
-#    catalog_quality_floor: 0
-#
-#    # model_priors supplies a direct selection prior (0..1 normalized quality
-#    # score) for endpoint slugs that Artificial Analysis does not rate. Used
-#    # only when llm_endpoint.type is "openai". Every other served model is
-#    # joined to its AA family automatically; slugs in this map bypass that
-#    # join and the allowlist, and the values are used verbatim for the coder
-#    # and reviewer roles when the slug is tool-capable; for a tool-incapable
-#    # slug the entry is ignored and excluded.
-#    # Example: "model-b" is not in AA's catalog but the operator knows its quality.
-#    # model_priors:
-#    #   model-b: { coder: 0.91, reviewer: 0.88 }
-#
-#    # Optional per-tier model preferences. GET /api/app/config reports a
-#    # tier's bare list; no picker offers them and card triggers do not carry them.
-#    # Each tier accepts either a bare list (applies to all roles) or a role map.
-#    # favorites:
-#    #   complex: ["anthropic/claude-opus-4.8"]
-#    #   critical:
-#    #     reviewer: ["openai/gpt-5.5"]
 #
 #  chat:
 #    # contextmatrix-chat: global chat only (no card execution). Paired with
