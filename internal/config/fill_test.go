@@ -5,9 +5,9 @@ import (
 	"strings"
 )
 
-// fillTagged sets every string reachable from v whose yaml tag name accepts to
-// value(n), n counting from 1, allocating pointers, slice elements and map
-// entries on the way, and returns the values it set.
+// fillTagged sets every string or any field reachable from v whose yaml tag
+// name accepts to value(n), n counting from 1, allocating pointers, slice
+// elements and map entries on the way, and returns the values it set.
 func fillTagged(v reflect.Value, accepts func(name string) bool, value func(n int) string) []string {
 	var set []string
 
@@ -29,9 +29,10 @@ func fillTagged(v reflect.Value, accepts func(name string) bool, value func(n in
 				}
 
 				fv := v.Field(i)
-				if name, _, _ := strings.Cut(f.Tag.Get("yaml"), ","); fv.Kind() == reflect.String && accepts(name) {
+				if name, _, _ := strings.Cut(f.Tag.Get("yaml"), ","); accepts(name) &&
+					(fv.Kind() == reflect.String || fv.Kind() == reflect.Interface) {
 					s := value(len(set) + 1)
-					fv.SetString(s)
+					fv.Set(reflect.ValueOf(s).Convert(fv.Type()))
 					set = append(set, s)
 
 					continue

@@ -605,12 +605,10 @@ entry becomes `Primary` when none is marked; otherwise the singular `repo`
 becomes `[]Repo{{URL: repo, Primary: true}}`. Validation rejects duplicate
 names, empty URLs and more than one `Primary`.
 
-`Favorites` holds per-project overrides for the agent backend's model
-selector, keyed by complexity tier. Each `TierFavorites` is a bare list of
-model slugs (every role) or a `{coder: [...], reviewer: [...]}` map; the
-`favorites:` example under `backends.agent` in `config.yaml.example` shows
-the same shape. Card triggers do not carry favorites. `json:"-"`: no REST path
-writes it; hand-edit `.board.yaml`. See [model selection](model-selection.md#configuration-reference).
+`Favorites` holds per-project model preferences keyed by complexity tier.
+Each `TierFavorites` is a bare list of model slugs (every role) or a
+`{coder: [...], reviewer: [...]}` map. Card triggers do not carry favorites.
+`json:"-"`: no REST path writes it; hand-edit `.board.yaml`. See [model selection](model-selection.md#configuration-reference).
 
 **Immutable fields**: `id`, `project`, `created`, `source`.
 

@@ -557,19 +557,14 @@ never prices it. The agent caps a Sentinel run kind with the prices in
 | `claude_code.effort`                                              | unset                 | Claude Code's `--effort` for every start; a `claude_code` row's `effort` overrides it for that role                                                                                                     |
 | `backends.chat.default_model`, `backends.architect.default_model` | required when enabled | The model a new chat or blueprint on `endpoint` starts on when it names none; rows do not apply to sessions                                                                                             |
 
-These keys are still accepted but steer no run and no list: no trigger
-carries them, no list refresh fetches anything for them, and the model lists
-and the pin and row checks ignore them. What still reads each:
-
-| Key                                    | What still reads it                                                                                                       |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `backends.agent.aa_api_key`            | Only the check that keeps CM's secrets out of what Sentinel publishes                                                     |
-| `backends.agent.model_allowlist`       | Nothing                                                                                                                   |
-| `backends.agent.model_priors`          | Nothing                                                                                                                   |
-| `backends.agent.catalog_quality_floor` | Validated at startup (in `[0, 1)`); nothing else                                                                          |
-| `backends.agent.favorites`             | Each tier's bare list reaches `GET /api/app/config` as `favorites`, which the web UI does not read; runs never carry them |
-| `favorites` in a project `.board.yaml` | Parsed, and merged on a shared board; nothing else reads it                                                               |
-| `llm_endpoint.reasoning_effort`        | Validated at startup, an error unless `llm_endpoint.type` is `openai`; nothing else                                       |
+Retired keys: `backends.agent.aa_api_key`, `model_allowlist`,
+`catalog_quality_floor`, `model_priors` and `favorites`;
+`llm_endpoint.reasoning_effort`; and the environment variables listed in
+[Configuration](configuration.md#config-file-discovery). A config that still
+holds them loads; each one holding a value logs a startup warning naming the
+key, and none of them steers a run or a list. `favorites` in a
+project `.board.yaml` is parsed, and merged on a shared board; nothing else
+reads it.
 
 ## Failure modes
 

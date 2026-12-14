@@ -1322,8 +1322,10 @@ the UI's SSE updates. The enum lives in
 `backends` is a typed map with a closed set of three entry names, `agent`,
 `chat` and `architect`. Roles and callback paths are fixed. Backends are read once at
 startup; any change needs a restart. Decoding is strict: an unknown backend
-name, a leftover `runner` entry, or an unknown per-entry key fails startup.
-`config.yaml.example` carries the fully commented block; the keys are:
+name, a leftover `runner` entry, or an unknown per-entry key fails startup;
+the retired keys listed in [Configuration](configuration.md#config-file-discovery)
+decode and only log a warning. `config.yaml.example` carries the fully
+commented block; the keys are:
 
 | Key                                    | Entry                  | Default     | Notes                                                                                                                                    |
 | -------------------------------------- | ---------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1332,14 +1334,8 @@ name, a leftover `runner` entry, or an unknown per-entry key fails startup.
 | `backends.<name>.enabled`              | agent, chat, architect | `true`      | `false` keeps the block as an inert placeholder and skips its validation.                                                                |
 | `backends.<name>.default_model`        | agent, chat, architect | unset       | Optional on `agent` (empty `model` in the trigger); required on an enabled `chat` or `architect` entry.                                  |
 | `backends.agent.reconcile_interval`    | agent                  | `60s`       | Backstop sweep tick; `"0s"` disables. Rejected on the `chat` and `architect` entries.                                                    |
-| `backends.agent.aa_api_key`            | agent                  | unset       | Accepted and unused. See [model selection](model-selection.md#configuration-reference).                                                  |
-| `backends.agent.model_allowlist`       | agent                  | unset       | Accepted and unused. See [model selection](model-selection.md#configuration-reference).                                                  |
-| `backends.agent.catalog_quality_floor` | agent                  | `0`         | Must be in `[0, 1)`; otherwise unused.                                                                                                   |
-| `backends.agent.favorites`             | agent                  | none        | Per-tier preferred models, optionally per role. Card triggers do not carry them.                                                         |
-| `backends.agent.model_priors`          | agent                  | none        | Accepted and unused.                                                                                                                     |
 | `mcp_api_key`                          | global                 | unset       | Forwarded to workers so they can reach CM's MCP endpoint.                                                                                |
 | `llm_endpoint.{type,base_url,api_key}` | global                 | unset       | Forwarded on every trigger and chat start on the endpoint side of the LLM channel whenever `type` is set.                                |
-| `llm_endpoint.reasoning_effort`        | global                 | unset       | Accepted and unused; still validated (`openai` only, one of the values `config.yaml.example` lists). Not forwarded.                  |
 | `claude_code.oauth_token`              | global                 | unset       | Claude Code subscription token from `claude setup-token`; sent only in `claude_code` mode. See [Claude Code subscription mode](#claude-code-subscription-mode). |
 | `claude_code.backends`                 | global                 | `[]`        | Backend kinds (`agent`, `chat`, `architect`) that run Claude Code in `claude_code` mode; needs the token.                                |
 | `claude_code.default_model`            | global                 | `claude-sonnet-5-5` | An alias (`opus`, `sonnet`, `haiku`, `fable`) or a canonical Claude Code ID; the model of a `claude_code` start whose own model maps to neither. |
@@ -1353,7 +1349,9 @@ name, a leftover `runner` entry, or an unknown per-entry key fails startup.
 
 **Environment overrides** map to each entry as `CONTEXTMATRIX_BACKEND_<NAME>_*`
 (`<NAME>` is `AGENT`, `CHAT` or `ARCHITECT`); env values win over the file, and a backend
-can be configured through env alone. Unknown suffixes fail startup.
+can be configured through env alone. Unknown suffixes fail startup; the
+retired agent suffixes in [Configuration](configuration.md#config-file-discovery)
+only log a warning.
 
 | Suffix                   | Entries                |
 | ------------------------ | ---------------------- |
@@ -1362,9 +1360,6 @@ can be configured through env alone. Unknown suffixes fail startup.
 | `_ENABLED`               | agent, chat, architect |
 | `_DEFAULT_MODEL`         | agent, chat, architect |
 | `_RECONCILE_INTERVAL`    | agent                  |
-| `_AA_API_KEY`            | agent                  |
-| `_MODEL_ALLOWLIST`       | agent                  |
-| `_CATALOG_QUALITY_FLOOR` | agent                  |
 
 The related globals have their own names: `CONTEXTMATRIX_MCP_API_KEY`,
 `CONTEXTMATRIX_LLM_ENDPOINT_{TYPE,BASE_URL,API_KEY}`,

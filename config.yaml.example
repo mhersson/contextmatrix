@@ -118,10 +118,6 @@ theme: "everforest"
 # "openrouter" it defaults to the canonical OpenRouter models URL and can
 # usually be omitted.
 #
-# reasoning_effort is accepted and unused. It is still validated: "openai"
-# only, one of low, medium, high, xhigh, minimal, reasoning, non-reasoning,
-# thinking, adaptive. Not forwarded to the backends.
-#
 # This config is also forwarded verbatim to the active task/chat backend as
 # the `llm_endpoint` wire field on every trigger / chat-start call (see
 # docs/api-reference.md's Worker & Backend Endpoints section) - one admin-managed key,
@@ -134,13 +130,11 @@ theme: "everforest"
 # Env: CONTEXTMATRIX_LLM_ENDPOINT_TYPE
 #      CONTEXTMATRIX_LLM_ENDPOINT_BASE_URL
 #      CONTEXTMATRIX_LLM_ENDPOINT_API_KEY
-#      CONTEXTMATRIX_LLM_ENDPOINT_REASONING_EFFORT
 #
 # llm_endpoint:
 #   type: openai
 #   base_url: https://your-llm-endpoint.example/v1
 #   api_key: ""
-#   reasoning_effort: medium
 
 # Claude Code subscription channel (optional). When oauth_token is set, the
 # backends listed in `backends` can run Claude Code on a subscription instead
@@ -350,13 +344,9 @@ task_skills:
 #   CONTEXTMATRIX_BACKEND_<NAME>_ENABLED
 #   CONTEXTMATRIX_BACKEND_<NAME>_RECONCILE_INTERVAL         (agent only)
 #   CONTEXTMATRIX_BACKEND_<NAME>_DEFAULT_MODEL              (agent, chat and architect)
-#   CONTEXTMATRIX_BACKEND_<NAME>_AA_API_KEY                 (agent only)
-#   CONTEXTMATRIX_BACKEND_<NAME>_MODEL_ALLOWLIST            (agent only, comma-separated)
-#   CONTEXTMATRIX_BACKEND_<NAME>_CATALOG_QUALITY_FLOOR      (agent only)
 #   CONTEXTMATRIX_BACKEND_<NAME>_RESEARCH                   (architect only)
 #   CONTEXTMATRIX_BACKEND_<NAME>_RESEARCH_PROVIDER          (architect only)
 #   CONTEXTMATRIX_BACKEND_<NAME>_RESEARCH_API_KEY           (architect only)
-# The agent entry's favorites and model_priors maps are config-file only.
 backends: {}
 #  agent:
 #    # contextmatrix-agent: card execution only (no chat). Drives models over
@@ -381,30 +371,6 @@ backends: {}
 #    # has no internal loop). "0s" disables. Default: 60s.
 #    # Env: CONTEXTMATRIX_BACKEND_AGENT_RECONCILE_INTERVAL
 #    reconcile_interval: "60s"
-#
-#    # Accepted and unused (see docs/model-selection.md).
-#    # Env: CONTEXTMATRIX_BACKEND_AGENT_AA_API_KEY
-#    aa_api_key: ""
-#
-#    # Accepted and unused (see docs/model-selection.md).
-#    # Env: CONTEXTMATRIX_BACKEND_AGENT_MODEL_ALLOWLIST (comma-separated)
-#    model_allowlist: []
-#
-#    # Accepted and unused; still validated to be in [0, 1).
-#    # Env: CONTEXTMATRIX_BACKEND_AGENT_CATALOG_QUALITY_FLOOR
-#    catalog_quality_floor: 0
-#
-#    # model_priors is accepted and unused.
-#    # model_priors:
-#    #   model-b: { coder: 0.91, reviewer: 0.88 }
-#
-#    # Optional per-tier model preferences. GET /api/app/config reports a
-#    # tier's bare list; no picker offers them and card triggers do not carry them.
-#    # Each tier accepts either a bare list (applies to all roles) or a role map.
-#    # favorites:
-#    #   complex: ["anthropic/claude-opus-4.8"]
-#    #   critical:
-#    #     reviewer: ["openai/gpt-5.5"]
 #
 #  chat:
 #    # contextmatrix-chat: global chat only (no card execution). Paired with

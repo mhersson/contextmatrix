@@ -46,12 +46,30 @@ With no flag and no file in the XDG location the server logs
 `no config file found; use -config to specify a path` and exits 1.
 
 YAML decoding is strict: an unknown key fails startup with a `parse config`
-error naming the field. Four retired keys still decode so existing configs
-load: `cors_origin`, `mob.max_rounds`, the `best_of_n` block and the
-`token_costs` block (and the `CONTEXTMATRIX_CORS_ORIGIN`,
-`CONTEXTMATRIX_MOB_MAX_ROUNDS` and `CONTEXTMATRIX_BEST_OF_N_MAX_CANDIDATES`,
-`_DEFAULT_CANDIDATES` and `_OUTCOME_FLOOR` env vars). They have no effect and
-log a startup warning; delete them. An empty `token_costs: {}` logs nothing.
+error naming the field. Retired keys still decode so existing configs load:
+
+| Retired key                            | Retired env var                                     |
+| -------------------------------------- | --------------------------------------------------- |
+| `cors_origin`                          | `CONTEXTMATRIX_CORS_ORIGIN`                         |
+| `mob.max_rounds`                       | `CONTEXTMATRIX_MOB_MAX_ROUNDS`                      |
+| the `best_of_n` block                  | `CONTEXTMATRIX_BEST_OF_N_MAX_CANDIDATES`, `_DEFAULT_CANDIDATES`, `_OUTCOME_FLOOR` |
+| the `token_costs` block                | none                                                |
+| `backends.agent.aa_api_key`            | `CONTEXTMATRIX_BACKEND_AGENT_AA_API_KEY`            |
+| `backends.agent.model_allowlist`       | `CONTEXTMATRIX_BACKEND_AGENT_MODEL_ALLOWLIST`       |
+| `backends.agent.catalog_quality_floor` | `CONTEXTMATRIX_BACKEND_AGENT_CATALOG_QUALITY_FLOOR` |
+| `backends.agent.model_priors`          | none                                                |
+| `backends.agent.favorites`             | none                                                |
+| `llm_endpoint.reasoning_effort`        | `CONTEXTMATRIX_LLM_ENDPOINT_REASONING_EFFORT`       |
+
+They configure nothing and log a startup warning naming the key or variable;
+delete them. A retired variable set alone creates no backend entry. For the
+`token_costs` block, the six model-selection keys and their four variables,
+the warning names the key only, never the value, and a key left empty or zero
+as contextmatrix-setup installed it (`aa_api_key: ""`,
+`catalog_quality_floor: 0`, `model_allowlist: []`, `token_costs: {}`), or
+null, logs nothing. A leftover `aa_api_key` string still counts as one of CM's
+secret values, which [Sentinel](sentinel.md) never publishes.
+`contextmatrix config defaults` prints none of the retired keys.
 `mob.default_rounds` and `mob.checkpoint_rounds` accept 1..5 directly.
 
 Containers use rule 1 with a path that does not exist and configure
@@ -122,7 +140,6 @@ Exceptions to the rule:
 | `github.app.app_id`              | `CONTEXTMATRIX_GITHUB_APP_ID`              | No `APP_` segment                         |
 | `github.app.installation_id`     | `CONTEXTMATRIX_GITHUB_INSTALLATION_ID`     | No `APP_` segment                         |
 | `github.app.private_key_path`    | `CONTEXTMATRIX_GITHUB_PRIVATE_KEY_PATH`    | No `APP_` segment                         |
-| `backends.agent.model_allowlist` | `CONTEXTMATRIX_BACKEND_AGENT_MODEL_ALLOWLIST` | Comma-separated list                   |
 
 `CONTEXTMATRIX_CLAUDE_CODE_BACKENDS` takes a comma-separated list.
 
@@ -138,8 +155,7 @@ values fail validation at startup.
 
 No env override exists for `stalled_check_interval`,
 `chat.resume_budget_tokens`, `chat.rehydration_timeout`, `mob.guests`,
-`knowledge.providers`,
-`backends.agent.favorites`, `model_priors`, `jira.project_map`,
+`knowledge.providers`, `jira.project_map`,
 `jira.writeback.status_targets`, or the list form of `boards`. `CONTEXTMATRIX_BOARDS_*` applies to the single-repo form only;
 setting one while `boards` is a list is a startup error.
 
