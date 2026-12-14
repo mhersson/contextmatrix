@@ -54,7 +54,7 @@ func setCardDefaults(t *testing.T, server *httptest.Server, d *board.CardDefault
 func TestCreateCard_InheritsCardDefaultsWhenFieldsOmitted(t *testing.T) {
 	server := cardDefaultsServer(t)
 	setCardDefaults(t, server, &board.CardDefaults{
-		Autonomous: true, MaxCapability: true, MobParticipants: 3, MobPhases: []string{"review"},
+		Autonomous: true, MobParticipants: 3, MobPhases: []string{"review"},
 		CreatePR: new(false), AwaitCI: true, AwaitCopilotReview: true,
 	})
 
@@ -65,7 +65,6 @@ func TestCreateCard_InheritsCardDefaultsWhenFieldsOmitted(t *testing.T) {
 
 	card := decodeCard(t, resp)
 	assert.True(t, card.Autonomous)
-	assert.True(t, card.MaxCapability)
 	assert.Equal(t, 3, card.MobParticipants)
 	assert.Equal(t, []string{"review"}, card.MobPhases)
 	assert.False(t, card.CreatePR)
@@ -118,7 +117,6 @@ func TestCreateCard_AgentPresenceOfNullableFieldIsHumanOnly(t *testing.T) {
 		`{"title":"A","type":"task","priority":"medium","autonomous":false}`,
 		`{"title":"A","type":"task","priority":"medium","await_ci":false}`,
 		`{"title":"A","type":"task","priority":"medium","await_copilot_review":false}`,
-		`{"title":"A","type":"task","priority":"medium","max_capability":false}`,
 		`{"title":"A","type":"task","priority":"medium","mob_participants":0}`,
 	} {
 		resp := postCardAs(t, server.URL, body, "agent-1")

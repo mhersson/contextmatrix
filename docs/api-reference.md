@@ -1381,7 +1381,6 @@ omitted when zero or empty; the rest are always present.
 | `assignee?`                                                     | string                  | Multi mode username                                                                                                                                                 |
 | `autonomous`, `vetted`                                          | bool                    | Always present                                                                                                                                                      |
 | `model_orchestrator?`, `model_coder?`, `model_reviewer?`        | string                  | Model pins                                                                                                                                                          |
-| `max_capability?`                                               | bool                    |                                                                                                                                                                     |
 | `mob_participants?`, `mob_phases?`, `mob_guests?`               | int, string[], string[] |                                                                                                                                                                     |
 | `verify?`                                                       | object                  | Card-level verify override                                                                                                                                          |
 | `create_pr?`, `await_ci?`, `await_copilot_review?`, `merge_pr?` | bool                    |                                                                                                                                                                     |
@@ -1484,7 +1483,6 @@ Creates a card in the project's first state. Only `title` is required.
   "model_orchestrator": "",
   "model_coder": "",
   "model_reviewer": "",
-  "max_capability": false,
   "mob_participants": 0,
   "mob_phases": [],
   "mob_guests": [],
@@ -1492,8 +1490,8 @@ Creates a card in the project's first state. Only `title` is required.
 }
 ```
 
-`autonomous`, `create_pr`, `await_ci`, `await_copilot_review`, `max_capability`
-and `mob_participants` are nullable: omitted falls back to the project's
+`autonomous`, `create_pr`, `await_ci`, `await_copilot_review` and
+`mob_participants` are nullable: omitted falls back to the project's
 `card_defaults` (built-ins when unset: everything off, `create_pr` on) for
 top-level cards and to off for subtasks; any present value, `false` and `0`
 included, is explicit. `merge_pr` is nullable too, but has no `card_defaults`
@@ -1508,7 +1506,7 @@ names, so only the Jira import sets one.
 any of them, on create and PATCH alike): `autonomous`, `create_pr`,
 `await_ci`, `await_copilot_review`, `merge_pr`, `vetted`, `assignee`,
 `base_branch`, `model_orchestrator`, `model_coder`, `model_reviewer`,
-`max_capability`, `mob_participants`, `mob_phases`, `mob_guests`, `verify`.
+`mob_participants`, `mob_phases`, `mob_guests`, `verify`.
 The check runs before the card is loaded. Presence counts as setting for every
 PATCH field and for the nullable create fields - an agent sending
 `"autonomous": false` is rejected, omitting it is not.
@@ -1535,16 +1533,16 @@ Partial update - only keys present in the body are applied.
 { "state": "in_progress", "labels": ["urgent"], "depends_on": ["PROJ-001"], "skills_clear": true }
 ```
 
-| Field                                                                                                 | Semantics                                                                                                                  |
-| ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `title`, `type`, `state`, `priority`, `body`, `assignee`, `base_branch`, `phase`                      | string; `state` runs transition validation                                                                                 |
-| `labels`, `mob_phases`, `mob_guests`                                                                  | `[]` clears; omitted leaves unchanged                                                                                      |
-| `depends_on`                                                                                          | Replaces the list; `[]` clears; cycles, self, cross-project, or unknown IDs the change adds are 409 `DEPENDENCIES_NOT_MET` |
-| `skills`                                                                                              | Explicit list or `[]`                                                                                                      |
-| `skills_clear`                                                                                        | `true` resets `skills` to absent (project default) - JSON cannot distinguish an omitted key from `null`                    |
-| `autonomous`, `create_pr`, `await_ci`, `await_copilot_review`, `merge_pr`, `vetted`, `max_capability` | bool                                                                                                                       |
-| `model_orchestrator`, `model_coder`, `model_reviewer`, `mob_participants`                             | Pins and counts; mob fields are validated against the resulting card                                                       |
-| `verify`                                                                                              | Replaces the whole object; a zero-value object clears it                                                                   |
+| Field                                                                               | Semantics                                                                                                                  |
+| ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `title`, `type`, `state`, `priority`, `body`, `assignee`, `base_branch`, `phase`    | string; `state` runs transition validation                                                                                 |
+| `labels`, `mob_phases`, `mob_guests`                                                | `[]` clears; omitted leaves unchanged                                                                                      |
+| `depends_on`                                                                        | Replaces the list; `[]` clears; cycles, self, cross-project, or unknown IDs the change adds are 409 `DEPENDENCIES_NOT_MET` |
+| `skills`                                                                            | Explicit list or `[]`                                                                                                      |
+| `skills_clear`                                                                      | `true` resets `skills` to absent (project default) - JSON cannot distinguish an omitted key from `null`                    |
+| `autonomous`, `create_pr`, `await_ci`, `await_copilot_review`, `merge_pr`, `vetted` | bool                                                                                                                       |
+| `model_orchestrator`, `model_coder`, `model_reviewer`, `mob_participants`           | Pins and counts; mob fields are validated against the resulting card                                                       |
+| `verify`                                                                            | Replaces the whole object; a zero-value object clears it                                                                   |
 
 A `state` change goes through transition validation, and a card leaving
 `done` or `not_planned` is refused while a playbook holding it has a `running`

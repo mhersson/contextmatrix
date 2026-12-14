@@ -44,9 +44,9 @@ type CreateCardInput struct {
 	// create commit.
 	Custom map[string]any
 	Log    *board.ActivityEntry
-	// Autonomous, CreatePR, AwaitCI, AwaitCopilotReview, MaxCapability and
-	// MobParticipants are nullable: nil means "unset". At create, a top-level
-	// card fills unset fields from the project's card_defaults
+	// Autonomous, CreatePR, AwaitCI, AwaitCopilotReview and MobParticipants
+	// are nullable: nil means "unset". At create, a top-level card fills unset
+	// fields from the project's card_defaults
 	// (board.ResolveCardDefaults; built-ins when the project has none) and a
 	// subtask resolves them to off. An explicit value - including false / 0 -
 	// always wins. Callers that never set them (MCP create_card, the GitHub
@@ -66,9 +66,6 @@ type CreateCardInput struct {
 	ModelOrchestrator string
 	ModelCoder        string
 	ModelReviewer     string
-	// MaxCapability: human-set only, like the model pins. Card triggers do not
-	// carry it.
-	MaxCapability *bool
 	// Mob session fields: human-set only, like the model pins. 0 / nil means off.
 	MobParticipants *int
 	// MobPhases is honoured only alongside an explicit MobParticipants; when
@@ -116,9 +113,6 @@ type PatchCardInput struct {
 	ModelOrchestrator *string
 	ModelCoder        *string
 	ModelReviewer     *string
-	// MaxCapability: human-set only, like the model pins. nil = don't change;
-	// non-nil sets/clears the field.
-	MaxCapability *bool
 	// Mob session fields: human-set only. MobParticipants nil = don't change.
 	// MobPhases/MobGuests follow the Labels convention: nil = don't
 	// change, empty slice = clear.
@@ -788,7 +782,6 @@ func (s *CardService) buildNewCardFromInput(
 		ModelOrchestrator:  input.ModelOrchestrator,
 		ModelCoder:         input.ModelCoder,
 		ModelReviewer:      input.ModelReviewer,
-		MaxCapability:      valueOr(input.MaxCapability, defaults.maxCapability),
 		MobParticipants:    mobParticipants,
 		MobPhases:          mobPhases,
 		MobGuests:          input.MobGuests,
@@ -1326,10 +1319,6 @@ func (s *CardService) buildPatchApply(ctx context.Context, input PatchCardInput)
 
 		if input.ModelReviewer != nil {
 			card.ModelReviewer = *input.ModelReviewer
-		}
-
-		if input.MaxCapability != nil {
-			card.MaxCapability = *input.MaxCapability
 		}
 
 		if input.MobParticipants != nil {
@@ -2106,9 +2095,9 @@ func (s *CardService) validateModelPins(ctx context.Context, pins ...pinChange) 
 // createDefaults is the resolved fallback for every nullable automation field
 // on CreateCardInput.
 type createDefaults struct {
-	autonomous, createPR, awaitCI, awaitCopilotReview, maxCapability bool
-	mobParticipants                                                  int
-	mobPhases                                                        []string
+	autonomous, createPR, awaitCI, awaitCopilotReview bool
+	mobParticipants                                   int
+	mobPhases                                         []string
 }
 
 // resolveCreateDefaults picks what a new card falls back to for each
@@ -2128,7 +2117,6 @@ func resolveCreateDefaults(cfg *board.ProjectConfig, parentID string) createDefa
 		createPR:           d.CreatePROn(),
 		awaitCI:            d.AwaitCI,
 		awaitCopilotReview: d.AwaitCopilotReview,
-		maxCapability:      d.MaxCapability,
 		mobParticipants:    d.MobParticipants,
 		mobPhases:          d.MobPhases,
 	}

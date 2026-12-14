@@ -6,6 +6,7 @@ import (
 	"github.com/mhersson/contextmatrix/internal/board"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 func projCfg() *board.ProjectConfig {
@@ -136,6 +137,41 @@ func TestResolveProject_CardDefaultsLocalOnlyChangeKept(t *testing.T) {
 	assert.False(t, *got.CardDefaults.CreatePR)
 	assert.Equal(t, theirs.NextID, got.NextID)
 	assert.Empty(t, out.Resolutions)
+}
+
+// TestResolveProject_DropsFavoritesAndMaxCapability: this instance's write
+// already dropped favorites; an older peer still edits favorites and writes
+// card_defaults.max_capability. The merge keeps the peer's real changes and
+// carries neither key.
+func TestResolveProject_DropsFavoritesAndMaxCapability(t *testing.T) {
+	base := append(serializeProj(t, projCfg()), "favorites:\n  simple: [vendor/model-a]\n"...)
+	ours := projCfg()
+	ours.NextID = 6
+	theirs := projCfg()
+	theirs.Types = []string{"task", "bug"}
+	theirsData := append(serializeProj(t, theirs),
+		"card_defaults:\n  autonomous: true\n  max_capability: true\nfavorites:\n  simple: [vendor/model-b]\n"...)
+
+	out, err := Resolve(Input{
+		Path: "alpha/.board.yaml", Base: base,
+		Ours: serializeProj(t, ours), Theirs: theirsData,
+	}, testCtx())
+	require.NoError(t, err)
+
+	got, err := board.ParseProjectConfig(out.Content)
+	require.NoError(t, err)
+	assert.Equal(t, 6, got.NextID)
+	assert.ElementsMatch(t, []string{"task", "bug"}, got.Types)
+	require.NotNil(t, got.CardDefaults)
+	assert.True(t, got.CardDefaults.Autonomous)
+
+	var stored map[string]any
+	require.NoError(t, yaml.Unmarshal(out.Content, &stored))
+	assert.NotContains(t, stored, "favorites")
+
+	defaults, ok := stored["card_defaults"].(map[string]any)
+	require.True(t, ok)
+	assert.NotContains(t, defaults, "max_capability")
 }
 
 // TestResolveProject_POCOneSidedChangeKept pins that a one-sided poc change

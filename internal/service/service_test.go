@@ -65,6 +65,14 @@ func setupTest(t *testing.T) (*CardService, string, func()) {
 func setupTestTB(tb testing.TB) (*CardService, string, func()) {
 	tb.Helper()
 
+	return setupSeededTest(tb, nil)
+}
+
+// setupSeededTest is setupTest with seed run on the project directory before
+// the store loads it, so a test can place hand-written board files.
+func setupSeededTest(tb testing.TB, seed func(projectDir string)) (*CardService, string, func()) {
+	tb.Helper()
+
 	// Create temp directory
 	tmpDir := tb.TempDir()
 	boardsDir := filepath.Join(tmpDir, "boards")
@@ -74,6 +82,10 @@ func setupTestTB(tb testing.TB) (*CardService, string, func()) {
 	projectDir := filepath.Join(boardsDir, "test-project")
 	require.NoError(tb, os.MkdirAll(filepath.Join(projectDir, "tasks"), 0o755))
 	require.NoError(tb, board.SaveProjectConfig(projectDir, testProject()))
+
+	if seed != nil {
+		seed(projectDir)
+	}
 
 	// Create dependencies
 	store, err := storage.NewFilesystemStore(boardsDir)

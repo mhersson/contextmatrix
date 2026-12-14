@@ -1171,9 +1171,9 @@ A subscription usage limit parks work and never falls back to the endpoint.
 - **Human-only controls.** Only humans (no `X-Agent-ID`, or a `human:*`
   prefix) can trigger, stop, message, or promote a run, or set the
   run-control card fields (`autonomous`, `create_pr`, PR gates,
-  `base_branch`, model pins, `max_capability`, mob fields,
-  `verify`, `assignee`). A worker cannot escalate itself to autonomous mode;
-  promotion is verified server-side.
+  `base_branch`, model pins, mob fields, `verify`, `assignee`). A worker
+  cannot escalate itself to autonomous mode; promotion is verified
+  server-side.
 
 ### Global kill switch
 

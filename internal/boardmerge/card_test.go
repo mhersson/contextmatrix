@@ -1,11 +1,14 @@
 package boardmerge
 
 import (
+	"bytes"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"github.com/mhersson/contextmatrix/internal/board"
 )
@@ -807,6 +810,49 @@ func TestResolveCard_Shapes(t *testing.T) {
 		_, err := Resolve(Input{Path: "alpha/tasks/ALPHA-001.md", Ours: ours, Theirs: theirs}, c2)
 		require.Error(t, err)
 	})
+}
+
+// cardKeys decodes the YAML frontmatter of a card file into a map, so a test
+// can see every key the file holds, known to board.Card or not.
+func cardKeys(t *testing.T, data []byte) map[string]any {
+	t.Helper()
+
+	rest, ok := bytes.CutPrefix(data, []byte("---\n"))
+	require.True(t, ok)
+
+	fm, _, ok := bytes.Cut(rest, []byte("\n---"))
+	require.True(t, ok)
+
+	var keys map[string]any
+	require.NoError(t, yaml.Unmarshal(fm, &keys))
+
+	return keys
+}
+
+// TestResolveCard_DropsMaxCapability: an older peer may still write
+// max_capability; a three-way merge of card versions that all carry it
+// serialises the merged card without the key.
+func TestResolveCard_DropsMaxCapability(t *testing.T) {
+	withMaxCapability := func(c *board.Card) []byte {
+		rest, ok := bytes.CutPrefix(serialize(t, c), []byte("---\n"))
+		require.True(t, ok)
+
+		return slices.Concat([]byte("---\nmax_capability: true\n"), rest)
+	}
+
+	o, th := baseCard(), baseCard()
+	o.Title, th.Priority = "o", "high"
+
+	out, err := Resolve(Input{
+		Path: "alpha/tasks/ALPHA-001.md", Base: withMaxCapability(baseCard()),
+		Ours: withMaxCapability(o), Theirs: withMaxCapability(th),
+	}, testCtx())
+	require.NoError(t, err)
+
+	keys := cardKeys(t, out.Content)
+	assert.Equal(t, "o", keys["title"])
+	assert.Equal(t, "high", keys["priority"])
+	assert.NotContains(t, keys, "max_capability")
 }
 
 func TestMergeBuckets_KeepsBasis(t *testing.T) {

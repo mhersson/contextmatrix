@@ -562,9 +562,8 @@ Retired keys: `backends.agent.aa_api_key`, `model_allowlist`,
 `llm_endpoint.reasoning_effort`; and the environment variables listed in
 [Configuration](configuration.md#config-file-discovery). A config that still
 holds them loads; each one holding a value logs a startup warning naming the
-key, and none of them steers a run or a list. `favorites` in a
-project `.board.yaml` is parsed, and merged on a shared board; nothing else
-reads it.
+key, and none of them steers a run or a list. A `favorites` block in a
+project `.board.yaml` is ignored and dropped on the next write of the file.
 
 ## Failure modes
 

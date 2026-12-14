@@ -13,9 +13,9 @@ import (
 	"github.com/mhersson/contextmatrix/internal/board"
 )
 
-// TestCreateCardMob covers the create-time acceptance of the mob fields and
-// max_capability: valid values are persisted, invalid values return 400, and
-// non-human callers setting any of them get 403 HUMAN_ONLY_FIELD. Mirrors the
+// TestCreateCardMob covers the create-time acceptance of the mob fields:
+// valid values are persisted, invalid values return 400, and non-human
+// callers setting any of them get 403 HUMAN_ONLY_FIELD. Mirrors the
 // PATCH coverage in TestPatchCardMob_ValidationMatrix.
 func TestCreateCardMob(t *testing.T) {
 	svc, bus, cleanup := testSetup(t)
@@ -124,42 +124,5 @@ func TestCreateCardMob(t *testing.T) {
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&card))
 		assert.Equal(t, "Agent plain", card.Title)
 		assert.Zero(t, card.MobParticipants)
-	})
-
-	t.Run("create with max_capability=true persists the value", func(t *testing.T) {
-		body, _ := json.Marshal(createCardRequest{
-			Title:         "MaxCap create",
-			Type:          "task",
-			Priority:      "medium",
-			MaxCapability: new(true),
-		})
-
-		resp := postAs(t, string(body), "")
-		defer closeBody(t, resp.Body)
-
-		require.Equal(t, http.StatusCreated, resp.StatusCode)
-
-		var card board.Card
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&card))
-		assert.True(t, card.MaxCapability)
-	})
-
-	t.Run("create with max_capability=true as non-human agent returns 403 HUMAN_ONLY_FIELD", func(t *testing.T) {
-		body, _ := json.Marshal(createCardRequest{
-			Title:         "Agent max_cap",
-			Type:          "task",
-			Priority:      "medium",
-			MaxCapability: new(true),
-		})
-
-		resp := postAs(t, string(body), "agent:x")
-		defer closeBody(t, resp.Body)
-
-		assert.Equal(t, http.StatusForbidden, resp.StatusCode)
-
-		var apiErr APIError
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&apiErr))
-		assert.Equal(t, ErrCodeHumanOnlyField, apiErr.Code)
-		assert.Contains(t, apiErr.Details, "max_capability")
 	})
 }
