@@ -18,6 +18,7 @@ export default defineConfig({
     // preloads it on every page. Default splitting keeps the editor lazy.
   },
   test: {
+    server: { deps: { inline: ['@uiw/react-md-editor', '@uiw/react-markdown-preview'] } },
     environment: 'jsdom',
     globals: true,
     setupFiles: './src/test-setup.ts',
